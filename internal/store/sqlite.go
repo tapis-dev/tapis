@@ -350,8 +350,10 @@ func (s *Store) MonthlySpendUSD(ctx context.Context) (float64, error) {
 	monthPrefix := time.Now().UTC().Format("2006-01") + "%"
 	var sum float64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(token_cost_usd), 0) FROM extractions WHERE created_at LIKE ?
-	`, monthPrefix).Scan(&sum)
+		SELECT
+			COALESCE((SELECT SUM(token_cost_usd) FROM extractions WHERE created_at LIKE ?), 0) +
+			COALESCE((SELECT SUM(total_cost_usd) FROM eval_runs WHERE created_at LIKE ?), 0)
+	`, monthPrefix, monthPrefix).Scan(&sum)
 	return sum, err
 }
 

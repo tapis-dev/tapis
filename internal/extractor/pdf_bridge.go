@@ -16,7 +16,12 @@ import (
 	"unicode"
 )
 
-const maxPDFRasterPages = 4
+const (
+	maxPDFRasterPages       = 4
+	maxPDFRasterTotalBytes  = 16 << 20 // 16 MiB cumulative PNG cap
+	maxTotalPDFInflateBytes = 8 << 20  // 8 MiB cumulative zlib inflate budget
+	maxPDFStreamCount       = 256
+)
 
 // rasterizePDFWithPoppler converts up to maxPDFRasterPages pages of a PDF into PNG data URLs
 // using pdftoppm when poppler-utils is installed on the host/container.
@@ -43,6 +48,7 @@ func rasterizePDFWithPoppler(ctx context.Context, pdfBytes []byte) ([]string, er
 	cmd := exec.CommandContext(rCtx, bin,
 		"-png",
 		"-r", "150",
+		"-scale-to", "2048",
 		"-f", "1",
 		"-l", fmt.Sprintf("%d", maxPDFRasterPages),
 		inPath,
@@ -59,10 +65,15 @@ func rasterizePDFWithPoppler(ctx context.Context, pdfBytes []byte) ([]string, er
 	sort.Strings(matches)
 
 	urls := make([]string, 0, len(matches))
+	totalBytes := 0
 	for _, p := range matches {
 		imgBytes, err := os.ReadFile(p)
 		if err != nil || len(imgBytes) == 0 {
 			continue
+		}
+		totalBytes += len(imgBytes)
+		if totalBytes > maxPDFRasterTotalBytes {
+			break
 		}
 		urls = append(urls, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(imgBytes))
 	}
@@ -92,52 +103,70 @@ func extractPDFText(pdfBytes []byte) string {
 		}
 	}
 
-	// Scan stream ... endstream blocks.
+	// Scan stream ... endstream blocks with cumulative zlib inflate & stream-count caps.
 	cursor := 0
-	for cursor < len(pdfBytes) && out.Len() < 32000 {
+	streamsProcessed := 0
+	totalInflated := 0
+	for cursor < len(pdfBytes) && out.Len() < 32000 && streamsProcessed < maxPDFStreamCount && totalInflated < maxTotalPDFInflateBytes {
 		idx := bytes.Index(pdfBytes[cursor:], []byte("stream"))
 		if idx < 0 {
 			break
 		}
-		start := cursor + idx + len("stream")
-		// PDF streams start after \r\n or \n.
-		if start < len(pdfBytes) && pdfBytes[start] == '\r' {
-			start++
+		absPos := cursor + idx
+		// Avoid matching "endstream" or mid-word occurrences of "stream".
+		if absPos > 0 && !isPDFDelimiter(pdfBytes[absPos-1]) {
+			cursor = absPos + len("stream")
+			continue
 		}
-		if start < len(pdfBytes) && pdfBytes[start] == '\n' {
+		start := absPos + len("stream")
+		// PDF streams must be followed by \r\n or \n.
+		if start < len(pdfBytes) && pdfBytes[start] == '\r' && start+1 < len(pdfBytes) && pdfBytes[start+1] == '\n' {
+			start += 2
+		} else if start < len(pdfBytes) && pdfBytes[start] == '\n' {
 			start++
+		} else {
+			cursor = start
+			continue
 		}
 		endRel := bytes.Index(pdfBytes[start:], []byte("endstream"))
 		if endRel < 0 {
 			break
 		}
-		block := bytes.TrimSpace(pdfBytes[start : start+endRel])
+		block := pdfBytes[start : start+endRel]
+		// Strip only a single trailing PDF EOL before endstream so binary zlib trailers stay intact.
+		if bytes.HasSuffix(block, []byte("\r\n")) {
+			block = block[:len(block)-2]
+		} else if bytes.HasSuffix(block, []byte("\n")) || bytes.HasSuffix(block, []byte("\r")) {
+			block = block[:len(block)-1]
+		}
 		cursor = start + endRel + len("endstream")
+		streamsProcessed++
 
 		if len(block) == 0 {
 			continue
 		}
 		// Attempt zlib inflate first (FlateDecode is the most common PDF filter).
-		if zr, err := zlib.NewReader(bytes.NewReader(block)); err == nil {
-			inflated, rErr := io.ReadAll(io.LimitReader(zr, 2<<20))
-			_ = zr.Close()
-			if rErr == nil && len(inflated) > 0 {
-				collectFromStream(inflated)
-				continue
+		remaining := maxTotalPDFInflateBytes - totalInflated
+		limit := int64(2 << 20)
+		if int64(remaining) < limit {
+			limit = int64(remaining)
+		}
+		if limit > 0 {
+			if zr, err := zlib.NewReader(bytes.NewReader(block)); err == nil {
+				inflated, rErr := io.ReadAll(io.LimitReader(zr, limit))
+				_ = zr.Close()
+				totalInflated += len(inflated)
+				if rErr == nil && len(inflated) > 0 {
+					collectFromStream(inflated)
+					continue
+				}
 			}
 		}
 		collectFromStream(block)
 	}
 
-	// Fallback if PDF had inline text outside stream markers.
-	if out.Len() == 0 {
-		collectFromStream(pdfBytes)
-	}
-
 	res := strings.TrimSpace(out.String())
-	if len(res) > 32000 {
-		res = res[:32000]
-	}
+	res = truncateUTF8(res, 32000)
 	return res
 }
 

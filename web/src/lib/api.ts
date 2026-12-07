@@ -122,3 +122,46 @@ export async function apiFetch<T = Record<string, unknown>>(
     }
   }
 }
+
+/**
+ * Authenticated file download helper with global 401 session-expiry handling so
+ * expired sessions redirect cleanly instead of saving a JSON error as a .csv file.
+ */
+export async function apiDownload(
+  url: string,
+  fallbackFilename: string
+): Promise<{ ok: boolean; errorMessage: string }> {
+  try {
+    const response = await fetch(url, { credentials: "include" });
+    if (response.status === 401 && unauthorizedListener) {
+      unauthorizedListener();
+      return { ok: false, errorMessage: "Authentication required" };
+    }
+    if (!response.ok) {
+      const text = (await response.text()).trim();
+      let msg = `HTTP ${response.status}`;
+      try {
+        const parsed = JSON.parse(text) as { error?: string };
+        if (parsed.error) msg = parsed.error;
+      } catch {
+        if (text) msg = text.slice(0, 160);
+      }
+      return { ok: false, errorMessage: msg };
+    }
+    const blob = await response.blob();
+    const objURL = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objURL;
+    a.download = fallbackFilename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(objURL);
+    return { ok: true, errorMessage: "" };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: err instanceof Error ? err.message : "Download failed",
+    };
+  }
+}

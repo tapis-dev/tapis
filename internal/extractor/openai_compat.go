@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -34,7 +33,7 @@ func NewOpenAICompat(baseURL, apiKey, model string) *OpenAICompatExtractor {
 	return &OpenAICompatExtractor{
 		BaseURL: base,
 		APIKey:  strings.TrimSpace(apiKey),
-		Model:   model,
+		Model:   strings.TrimSpace(model),
 		Client:  &http.Client{Timeout: 60 * time.Second},
 	}
 }
@@ -45,7 +44,10 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 	start := time.Now()
 	systemPrompt := buildSystemPrompt(schema, hints)
 
-	userContent := buildUserContent(ctx, doc)
+	userContent, err := buildUserContent(ctx, doc)
+	if err != nil {
+		return plugin.ExtractionResult{}, err
+	}
 	payload := map[string]any{
 		"model": e.Model,
 		"messages": []map[string]any{
@@ -60,27 +62,20 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 	if err != nil {
 		return plugin.ExtractionResult{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.BaseURL+"/chat/completions", bytes.NewReader(body))
+	endpoint := e.BaseURL + "/chat/completions"
+	respBytes, err := doJSONWithRetry(ctx, e.Client, "openai_compat", e.APIKey, func(rCtx context.Context) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(rCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if e.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+e.APIKey)
+		}
+		return req, nil
+	})
 	if err != nil {
 		return plugin.ExtractionResult{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if e.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+e.APIKey)
-	}
-
-	resp, err := e.Client.Do(req)
-	if err != nil {
-		return plugin.ExtractionResult{}, fmt.Errorf("vlm request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return plugin.ExtractionResult{}, err
-	}
-	if resp.StatusCode >= 300 {
-		return plugin.ExtractionResult{}, fmt.Errorf("vlm endpoint returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
 	}
 
 	var completion struct {
@@ -106,7 +101,7 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 		return plugin.ExtractionResult{}, err
 	}
 
-	estCost := float64(completion.Usage.PromptTokens)*0.0000003 + float64(completion.Usage.CompletionTokens)*0.0000012
+	estCost := estimateTokenCost("openai_compat", e.BaseURL, e.Model, completion.Usage.PromptTokens, completion.Usage.CompletionTokens)
 
 	return plugin.ExtractionResult{
 		Model:         e.Model,
@@ -119,14 +114,14 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 	}, nil
 }
 
-func buildUserContent(ctx context.Context, doc plugin.RawDocument) any {
-	ct := strings.ToLower(doc.ContentType)
+func buildUserContent(ctx context.Context, doc plugin.RawDocument) (any, error) {
+	ct := normalizeMIME(doc.ContentType, doc.Bytes)
 	if strings.HasPrefix(ct, "image/") && ct != "image/svg+xml" {
 		dataURL := fmt.Sprintf("data:%s;base64,%s", ct, base64.StdEncoding.EncodeToString(doc.Bytes))
 		return []map[string]any{
 			{"type": "text", "text": fmt.Sprintf("Extract all schema fields from image %q.", doc.Filename)},
 			{"type": "image_url", "image_url": map[string]string{"url": dataURL}},
-		}
+		}, nil
 	}
 	if ct == "application/pdf" || strings.HasSuffix(strings.ToLower(doc.Filename), ".pdf") {
 		if pageURLs, err := rasterizePDFWithPoppler(ctx, doc.Bytes); err == nil && len(pageURLs) > 0 {
@@ -141,17 +136,13 @@ func buildUserContent(ctx context.Context, doc plugin.RawDocument) any {
 					"image_url": map[string]string{"url": u},
 				})
 			}
-			return parts
+			return parts, nil
 		}
 		if text := extractPDFText(doc.Bytes); text != "" {
-			return fmt.Sprintf("Extract all schema fields from PDF document %q (text extracted from PDF content streams):\n\n%s", doc.Filename, text)
+			return fmt.Sprintf("Extract all schema fields from PDF document %q (text extracted from PDF content streams):\n\n%s", doc.Filename, text), nil
 		}
-		return fmt.Sprintf("PDF document %q contains no selectable text streams and pdftoppm is unavailable to rasterize scanned pages. Install poppler-utils (pdftoppm) or switch provider to Gemini/Anthropic for native PDF vision.", doc.Filename)
+		return nil, fmt.Errorf("scanned PDF %q has no selectable text and pdftoppm is unavailable; install poppler-utils or use Gemini/Anthropic", doc.Filename)
 	}
-	// Fallback for text/JSON/CSV/SVG/raw bytes preview.
-	snippet := string(doc.Bytes)
-	if len(snippet) > 32000 {
-		snippet = snippet[:32000]
-	}
-	return fmt.Sprintf("Extract all schema fields from document %q (%s):\n\n%s", doc.Filename, doc.ContentType, snippet)
+	snippet := truncateUTF8(string(doc.Bytes), 32000)
+	return fmt.Sprintf("Extract all schema fields from document %q (%s):\n\n%s", doc.Filename, doc.ContentType, snippet), nil
 }

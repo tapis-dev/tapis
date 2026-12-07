@@ -1,0 +1,41 @@
+{
+  "template_id": "apac/my-sg-3way-invoice",
+  "cases": [
+    {
+      "name": "normalized RM currency, DMY date, and PO/DO uppercase pass 3-way invoice math",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "vendor_name": "  Selangor Precision Supply Sdn Bhd  ",
+        "invoice_number": " INV-3W-2026-01 ",
+        "po_number": " po-2026-8801 ",
+        "do_number": " do-2026-5501 ",
+        "invoice_date": "07/12/2026",
+        "currency": "RM",
+        "subtotal": "RM 1,000.00",
+        "tax": "RM 80.00",
+        "total": "RM 1,080.00",
+        "line_items": [
+          { "description": "  Steel Brackets  ", "qty": "10", "unit_price": "100.00", "amount": "1,000.00" }
+        ]
+      }
+    },
+    {
+      "name": "missing required PO/DO references and broken subtotal math intercepted",
+      "expect_pass": false,
+      "expect_rules": ["schema_required", "subtotal_plus_tax_equals_total"],
+      "data": {
+        "vendor_name": "Unmatched Vendor Sdn Bhd",
+        "invoice_number": "INV-3W-BAD",
+        "invoice_date": "07/12/2026",
+        "currency": "MYR",
+        "subtotal": 1000.0,
+        "tax": 80.0,
+        "total": 1200.0,
+        "line_items": [
+          { "description": "Parts", "qty": 10, "unit_price": 100.0, "amount": 1000.0 }
+        ]
+      }
+    }
+  ]
+}

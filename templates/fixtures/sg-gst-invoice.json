@@ -1,0 +1,62 @@
+{
+  "template_id": "apac/sg-gst-invoice",
+  "cases": [
+    {
+      "name": "valid 9% Singapore GST invoice with ACRA UEN auto-approves",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "vendor_name": "Marina Bay Engineering Pte Ltd",
+        "supplier_uen": "201912345K",
+        "invoice_number": "SG-2026-0192",
+        "invoice_date": "2026-12-01",
+        "currency": "SGD",
+        "gst_registered": true,
+        "subtotal": 2000.0,
+        "gst_amount": 180.0,
+        "total": 2180.0,
+        "line_items": [
+          { "description": "Precision Calibration", "qty": 2, "unit_price": 1000.0, "amount": 2000.0 }
+        ]
+      }
+    },
+    {
+      "name": "high-value SGD 16,350 invoice passes GST math but triggers review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "vendor_name": "Jurong Industrial Systems Pte Ltd",
+        "supplier_uen": "T20LL1234A",
+        "invoice_number": "SG-2026-0888",
+        "invoice_date": "2026-12-02",
+        "currency": "SGD",
+        "gst_registered": true,
+        "subtotal": 15000.0,
+        "gst_amount": 1350.0,
+        "total": 16350.0,
+        "line_items": [
+          { "description": "Automation Controller", "qty": 3, "unit_price": 5000.0, "amount": 15000.0 }
+        ]
+      }
+    },
+    {
+      "name": "invalid UEN and wrong 7% GST rate intercepted",
+      "expect_pass": false,
+      "expect_rules": ["acra_uen_format", "iras_gst_nine_percent"],
+      "data": {
+        "vendor_name": "Legacy Tax Co",
+        "supplier_uen": "INVALID-UEN",
+        "invoice_number": "SG-BAD-1",
+        "invoice_date": "2026-12-01",
+        "currency": "SGD",
+        "gst_registered": true,
+        "subtotal": 1000.0,
+        "gst_amount": 70.0,
+        "total": 1070.0,
+        "line_items": [
+          { "description": "Old Rate Service", "qty": 1, "unit_price": 1000.0, "amount": 1000.0 }
+        ]
+      }
+    }
+  ]
+}

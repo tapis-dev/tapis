@@ -6,8 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -34,7 +34,7 @@ func NewGemini(baseURL, apiKey, model string) *GeminiExtractor {
 	return &GeminiExtractor{
 		BaseURL: base,
 		APIKey:  strings.TrimSpace(apiKey),
-		Model:   model,
+		Model:   strings.TrimSpace(model),
 		Client:  &http.Client{Timeout: 60 * time.Second},
 	}
 }
@@ -48,7 +48,7 @@ func (g *GeminiExtractor) Extract(ctx context.Context, doc plugin.RawDocument, s
 	parts := []map[string]any{
 		{"text": fmt.Sprintf("Extract all schema fields from document %q.", doc.Filename)},
 	}
-	ct := strings.ToLower(doc.ContentType)
+	ct := normalizeMIME(doc.ContentType, doc.Bytes)
 	if ct == "application/pdf" || (strings.HasPrefix(ct, "image/") && ct != "image/svg+xml") {
 		parts = append(parts, map[string]any{
 			"inline_data": map[string]string{
@@ -57,10 +57,7 @@ func (g *GeminiExtractor) Extract(ctx context.Context, doc plugin.RawDocument, s
 			},
 		})
 	} else {
-		snippet := string(doc.Bytes)
-		if len(snippet) > 32000 {
-			snippet = snippet[:32000]
-		}
+		snippet := truncateUTF8(string(doc.Bytes), 32000)
 		parts = append(parts, map[string]any{"text": snippet})
 	}
 
@@ -81,52 +78,62 @@ func (g *GeminiExtractor) Extract(ctx context.Context, doc plugin.RawDocument, s
 		return plugin.ExtractionResult{}, err
 	}
 
-	endpoint := fmt.Sprintf("%s/models/%s:generateContent?key=%s", g.BaseURL, g.Model, g.APIKey)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	endpoint := fmt.Sprintf("%s/models/%s:generateContent", g.BaseURL, url.PathEscape(g.Model))
+	respBytes, err := doJSONWithRetry(ctx, g.Client, "gemini", g.APIKey, func(rCtx context.Context) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(rCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if g.APIKey != "" {
+			req.Header.Set("x-goog-api-key", g.APIKey)
+		}
+		return req, nil
+	})
 	if err != nil {
 		return plugin.ExtractionResult{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := g.Client.Do(req)
-	if err != nil {
-		return plugin.ExtractionResult{}, fmt.Errorf("gemini request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return plugin.ExtractionResult{}, err
-	}
-	if resp.StatusCode >= 300 {
-		return plugin.ExtractionResult{}, fmt.Errorf("gemini returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
 	}
 
 	var decoded struct {
 		Candidates []struct {
-			Content struct {
+			FinishReason string `json:"finishReason"`
+			Content      struct {
 				Parts []struct {
-					Text string `json:"text"`
+					Text    string `json:"text"`
+					Thought bool   `json:"thought"`
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
 		UsageMetadata struct {
 			PromptTokenCount     int `json:"promptTokenCount"`
 			CandidatesTokenCount int `json:"candidatesTokenCount"`
+			ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
 		} `json:"usageMetadata"`
 	}
 	if err := json.Unmarshal(respBytes, &decoded); err != nil {
 		return plugin.ExtractionResult{}, fmt.Errorf("decode gemini response: %w", err)
 	}
-	if len(decoded.Candidates) == 0 || len(decoded.Candidates[0].Content.Parts) == 0 {
+	if len(decoded.Candidates) == 0 {
 		return plugin.ExtractionResult{}, fmt.Errorf("gemini returned empty candidates")
 	}
+	var textBuilder strings.Builder
+	for _, p := range decoded.Candidates[0].Content.Parts {
+		if p.Thought {
+			continue
+		}
+		textBuilder.WriteString(p.Text)
+	}
+	rawText := strings.TrimSpace(textBuilder.String())
+	if rawText == "" {
+		return plugin.ExtractionResult{}, fmt.Errorf("gemini returned empty text (finishReason=%s)", decoded.Candidates[0].FinishReason)
+	}
 
-	data, confs, bboxes, minConf, err := parseStructuredJSON(decoded.Candidates[0].Content.Parts[0].Text)
+	data, confs, bboxes, minConf, err := parseStructuredJSON(rawText)
 	if err != nil {
 		return plugin.ExtractionResult{}, err
 	}
-	estCost := float64(decoded.UsageMetadata.PromptTokenCount)*0.00000015 + float64(decoded.UsageMetadata.CandidatesTokenCount)*0.0000006
+	outputTokens := decoded.UsageMetadata.CandidatesTokenCount + decoded.UsageMetadata.ThoughtsTokenCount
+	estCost := estimateTokenCost("gemini", g.BaseURL, g.Model, decoded.UsageMetadata.PromptTokenCount, outputTokens)
 
 	return plugin.ExtractionResult{
 		Model:         g.Model,

@@ -49,23 +49,44 @@ sink:
 interface PipelinesViewProps {
   pipelines: PipelineConfig[];
   activePipeline: string;
+  canManage?: boolean;
   t: UIStrings["pipelines"];
   onChanged: (selectedName?: string) => Promise<void>;
   onNotify: (msg: string, tone?: "success" | "error") => void;
 }
 
-export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotify }: PipelinesViewProps) {
+type PendingEditorAction =
+  | { type: "select"; pipeline: PipelineConfig }
+  | { type: "new" }
+  | { type: "template"; tmpl: TemplateSummary };
+
+export function PipelinesView({
+  pipelines,
+  activePipeline,
+  canManage = true,
+  t,
+  onChanged,
+  onNotify,
+}: PipelinesViewProps) {
   const [selectedName, setSelectedName] = useState<string>(activePipeline);
   const [yamlText, setYamlText] = useState<string>("");
+  const [baselineYaml, setBaselineYaml] = useState<string>("");
   const [saving, setSaving] = useState<boolean>(false);
+  const [deleting, setDeleting] = useState<boolean>(false);
   const [testing, setTesting] = useState<boolean>(false);
   const [previewResult, setPreviewResult] = useState<DryRunResult | null>(null);
   const [yamlErr, setYamlErr] = useState<string>("");
+  const [templateErr, setTemplateErr] = useState<string>("");
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [catFilter, setCatFilter] = useState<string>("all");
   const [loadedTemplateTitle, setLoadedTemplateTitle] = useState<string>("");
+  const [pendingAction, setPendingAction] = useState<PendingEditorAction | null>(null);
+  const [confirmDeleteName, setConfirmDeleteName] = useState<string | null>(null);
   const editorId = useId();
   const testFileInputRef = useRef<HTMLInputElement | null>(null);
+  const hydratedRef = useRef<boolean>(false);
+
+  const isDirty = yamlText !== baselineYaml;
 
   const categories = [
     { key: "all", label: t.catAll },
@@ -79,26 +100,108 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
     let cancelled = false;
     (async () => {
       const res = await apiFetch<{ templates?: TemplateSummary[] }>("/api/v1/templates");
-      if (res.ok && res.data && !cancelled) {
+      if (cancelled) return;
+      if (res.ok && res.data) {
         setTemplates(res.data.templates || []);
+        setTemplateErr("");
+      } else {
+        setTemplateErr(`${t.templateLoadErr} ${res.errorMessage}`);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [t.templateLoadErr]);
 
+  // Hydrate editor on first load or when the selected workflow disappears,
+  // without clobbering unsaved YAML edits during SSE refreshes.
   useEffect(() => {
     if (selectedName === "__new__") return;
+    if (pipelines.length === 0) return;
     const found = pipelines.find((p) => p.pipeline === selectedName) ?? pipelines[0];
-    if (found) {
+    if (!found) return;
+    const nextYaml = found.raw_yaml || "";
+    if (!hydratedRef.current) {
+      hydratedRef.current = true;
       setSelectedName(found.pipeline);
-      setYamlText(found.raw_yaml || "");
+      setYamlText(nextYaml);
+      setBaselineYaml(nextYaml);
       setYamlErr("");
       setLoadedTemplateTitle("");
       setPreviewResult(null);
+      return;
     }
-  }, [pipelines, selectedName]);
+    if (found.pipeline !== selectedName) {
+      // Previously selected workflow was deleted externally; switch only if clean.
+      if (!isDirty) {
+        setSelectedName(found.pipeline);
+        setYamlText(nextYaml);
+        setBaselineYaml(nextYaml);
+        setYamlErr("");
+        setLoadedTemplateTitle("");
+        setPreviewResult(null);
+      }
+      return;
+    }
+    if (!isDirty && nextYaml !== baselineYaml) {
+      setYamlText(nextYaml);
+      setBaselineYaml(nextYaml);
+    }
+  }, [pipelines, selectedName, isDirty, baselineYaml]);
+
+  useEffect(() => {
+    if (!pendingAction && !confirmDeleteName) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPendingAction(null);
+        setConfirmDeleteName(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pendingAction, confirmDeleteName]);
+
+  const applyEditorAction = (action: PendingEditorAction) => {
+    if (action.type === "select") {
+      const nextYaml = action.pipeline.raw_yaml || "";
+      hydratedRef.current = true;
+      setSelectedName(action.pipeline.pipeline);
+      setYamlText(nextYaml);
+      setBaselineYaml(nextYaml);
+      setYamlErr("");
+      setPreviewResult(null);
+      setLoadedTemplateTitle("");
+      return;
+    }
+    if (action.type === "new") {
+      hydratedRef.current = true;
+      setSelectedName("__new__");
+      setYamlText(STARTER_YAML);
+      setBaselineYaml("");
+      setYamlErr("");
+      setPreviewResult(null);
+      setLoadedTemplateTitle("");
+      return;
+    }
+    hydratedRef.current = true;
+    setSelectedName("__new__");
+    setYamlText(action.tmpl.raw_yaml);
+    setBaselineYaml("");
+    setYamlErr("");
+    setPreviewResult(null);
+    setLoadedTemplateTitle(`${action.tmpl.title} (${action.tmpl.id})`);
+  };
+
+  const requestEditorAction = (action: PendingEditorAction) => {
+    if (action.type === "select" && action.pipeline.pipeline === selectedName) {
+      return;
+    }
+    if (isDirty) {
+      setPendingAction(action);
+      return;
+    }
+    applyEditorAction(action);
+  };
 
   const visibleTemplates = useMemo(() => {
     if (catFilter === "all") return templates;
@@ -120,9 +223,10 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
       }
       const savedName = res.data?.pipeline?.pipeline;
       onNotify(`${t.savedToastPrefix} "${savedName}" ${t.savedToastSuffix}`);
+      setBaselineYaml(yamlText);
       setLoadedTemplateTitle("");
-      await onChanged(savedName);
       if (savedName) setSelectedName(savedName);
+      await onChanged(savedName);
     } finally {
       setSaving(false);
     }
@@ -163,22 +267,28 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
     }
   };
 
-  const handleDelete = async (name: string) => {
-    const res = await apiFetch(`/api/v1/pipelines/${encodeURIComponent(name)}`, { method: "DELETE" });
-    if (res.ok) {
-      onNotify(`${t.deletedToastPrefix} "${name}".`);
-      await onChanged();
-    } else {
-      onNotify(`${t.deleteFailedPrefix} ${res.errorMessage}`, "error");
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteName || deleting) return;
+    const targetName = confirmDeleteName;
+    setDeleting(true);
+    try {
+      const res = await apiFetch(`/api/v1/pipelines/${encodeURIComponent(targetName)}`, { method: "DELETE" });
+      if (res.ok) {
+        onNotify(`${t.deletedToastPrefix} "${targetName}".`);
+        setConfirmDeleteName(null);
+        setBaselineYaml(yamlText);
+        hydratedRef.current = false;
+        await onChanged();
+      } else {
+        onNotify(`${t.deleteFailedPrefix} ${res.errorMessage}`, "error");
+      }
+    } finally {
+      setDeleting(false);
     }
   };
 
   const handleLoadTemplate = (tmpl: TemplateSummary) => {
-    setSelectedName("__new__");
-    setYamlText(tmpl.raw_yaml);
-    setYamlErr("");
-    setPreviewResult(null);
-    setLoadedTemplateTitle(`${tmpl.title} (${tmpl.id})`);
+    requestEditorAction({ type: "template", tmpl });
   };
 
   return (
@@ -190,13 +300,8 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
             <button
               type="button"
               className="btn btn-sm btn-neon"
-              onClick={() => {
-                setSelectedName("__new__");
-                setYamlText(STARTER_YAML);
-                setYamlErr("");
-                setPreviewResult(null);
-                setLoadedTemplateTitle("");
-              }}
+              disabled={!canManage}
+              onClick={() => requestEditorAction({ type: "new" })}
             >
               <Plus size={13} aria-hidden="true" />
               {t.newTemplate}
@@ -210,13 +315,7 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
               <button
                 type="button"
                 className={`queue-card tone-approved ${selectedName === p.pipeline ? "selected" : ""}`}
-                onClick={() => {
-                  setSelectedName(p.pipeline);
-                  setYamlText(p.raw_yaml || "");
-                  setYamlErr("");
-                  setPreviewResult(null);
-                  setLoadedTemplateTitle("");
-                }}
+                onClick={() => requestEditorAction({ type: "select", pipeline: p })}
               >
                 <span className="queue-card-title">{p.pipeline}</span>
                 <span className="meta-row">
@@ -230,6 +329,18 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
       </section>
 
       <div style={{ display: "flex", flexDirection: "column", gap: "1rem", minWidth: 0 }}>
+        {!canManage && (
+          <div role="status" className="policy-strip mismatch">
+            <span>{t.readOnlyAdminNotice}</span>
+          </div>
+        )}
+
+        {templateErr && (
+          <div role="alert" className="validation-banner">
+            {templateErr}
+          </div>
+        )}
+
         {templates.length > 0 && (
           <section className="panel-card" aria-label={t.galleryTitle}>
             <div className="panel-heading">
@@ -237,7 +348,7 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
                 <Globe2 size={17} aria-hidden="true" />
                 {t.galleryTitle} ({visibleTemplates.length})
               </h2>
-              <div className="toolbar-group" role="group" aria-label="Filter templates by region or industry">
+              <div className="toolbar-group" role="group" aria-label={t.filterAriaLabel}>
                 {categories.map((cat) => (
                   <button
                     key={cat.key}
@@ -275,6 +386,7 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
                       <button
                         type="button"
                         className="btn btn-sm"
+                        disabled={!canManage}
                         onClick={() => handleLoadTemplate(tmpl)}
                       >
                         <Sparkles size={12} aria-hidden="true" />
@@ -293,6 +405,11 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
             <h2>
               <FileCode2 size={17} aria-hidden="true" />
               {t.studioTitle}
+              {isDirty && canManage && (
+                <span className="badge badge-warn" style={{ marginLeft: "0.45rem" }}>
+                  {t.unsavedBadge}
+                </span>
+              )}
             </h2>
             <div className="toolbar-group">
               <input
@@ -309,7 +426,7 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={testing || saving}
+                disabled={testing || saving || deleting}
                 onClick={() => void handlePreviewTest()}
               >
                 <FlaskConical size={13} aria-hidden="true" />
@@ -318,31 +435,34 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={testing || saving}
+                disabled={testing || saving || deleting}
                 onClick={() => testFileInputRef.current?.click()}
               >
                 <Upload size={13} aria-hidden="true" />
                 {t.testFile}
               </button>
-              {selectedName !== "__new__" && pipelines.length > 1 && (
+              {canManage && selectedName !== "__new__" && pipelines.length > 1 && (
                 <button
                   type="button"
                   className="btn btn-sm btn-danger-outline"
-                  onClick={() => void handleDelete(selectedName)}
+                  disabled={saving || deleting}
+                  onClick={() => setConfirmDeleteName(selectedName)}
                 >
                   <Trash2 size={13} aria-hidden="true" />
                   {t.deleteBtn}
                 </button>
               )}
-              <button
-                type="button"
-                className="btn btn-sm btn-neon"
-                disabled={saving}
-                onClick={() => void handleSave()}
-              >
-                <CheckCircle2 size={14} aria-hidden="true" />
-                {t.saveActivate}
-              </button>
+              {canManage && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-neon"
+                  disabled={saving || deleting}
+                  onClick={() => void handleSave()}
+                >
+                  <CheckCircle2 size={14} aria-hidden="true" />
+                  {t.saveActivate}
+                </button>
+              )}
             </div>
           </div>
 
@@ -431,11 +551,85 @@ export function PipelinesView({ pipelines, activePipeline, t, onChanged, onNotif
                 border: "1.5px solid var(--border-strong)",
               }}
               value={yamlText}
-              onChange={(e) => setYamlText(e.target.value)}
+              readOnly={!canManage}
+              onChange={(e) => {
+                if (canManage) setYamlText(e.target.value);
+              }}
             />
           </div>
         </section>
       </div>
+
+      {pendingAction && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pipeline-unsaved-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPendingAction(null);
+          }}
+        >
+          <div className="modal-card">
+            <h3 id="pipeline-unsaved-title">{t.unsavedTitle}</h3>
+            <p>{t.unsavedDesc}</p>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-sm" onClick={() => setPendingAction(null)}>
+                {t.stayBtn}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger-outline"
+                onClick={() => {
+                  const next = pendingAction;
+                  setPendingAction(null);
+                  applyEditorAction(next);
+                }}
+              >
+                {t.discardBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteName && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pipeline-delete-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deleting) setConfirmDeleteName(null);
+          }}
+        >
+          <div className="modal-card">
+            <h3 id="pipeline-delete-title">{t.deleteConfirmTitle}</h3>
+            <p>
+              {t.deleteConfirmDesc} (<code className="mono">{confirmDeleteName}</code>)
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={deleting}
+                onClick={() => setConfirmDeleteName(null)}
+              >
+                {t.cancelBtn}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger-outline"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                {t.confirmDeleteBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

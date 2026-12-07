@@ -145,10 +145,19 @@ export interface UIStrings {
     deleteBtn: string;
     notePrefix: string;
     byPrefix: string;
+    emptyVal: string;
+    deleteConfirmTitle: string;
+    deleteConfirmDesc: string;
+    confirmDeleteBtn: string;
+    cancelBtn: string;
+    deletedToast: string;
+    deleteFailedPrefix: string;
   };
   deliveries: {
     title: string;
     exportCsv: string;
+    exportJsonl: string;
+    exportFailedPrefix: string;
     colDoc: string;
     colKey: string;
     colDest: string;
@@ -157,6 +166,9 @@ export interface UIStrings {
     colDetail: string;
     colAction: string;
     retryBtn: string;
+    replayBtn: string;
+    retryOkPrefix: string;
+    retryFailPrefix: string;
     empty: string;
   };
   pipelines: {
@@ -196,12 +208,28 @@ export interface UIStrings {
     testDoneSuffix: string;
     deletedToastPrefix: string;
     deleteFailedPrefix: string;
+    unsavedTitle: string;
+    unsavedDesc: string;
+    discardBtn: string;
+    stayBtn: string;
+    deleteConfirmTitle: string;
+    deleteConfirmDesc: string;
+    confirmDeleteBtn: string;
+    cancelBtn: string;
+    readOnlyAdminNotice: string;
+    filterAriaLabel: string;
+    templateLoadErr: string;
+    unsavedBadge: string;
   };
   evals: {
     title: string;
     badge: string;
     providerLabel: string;
     defaultProvider: string;
+    providerDemo: string;
+    providerGemini: string;
+    providerAnthropic: string;
+    providerOpenAI: string;
     modelLabel: string;
     modelPlaceholder: string;
     runBtn: string;
@@ -213,6 +241,15 @@ export interface UIStrings {
     colRulePass: string;
     colCost: string;
     colSpeed: string;
+    colDetails: string;
+    detailsBtn: string;
+    hideDetailsBtn: string;
+    mismatchLabel: string;
+    docErrorLabel: string;
+    noMismatches: string;
+    testFailedPrefix: string;
+    testCompletePrefix: string;
+    loadErrPrefix: string;
     empty: string;
   };
   settings: {
@@ -246,6 +283,23 @@ export interface UIStrings {
     messagingEndpoints: string;
     csvExportEndpoint: string;
     cliReference: string;
+    purgeConfirmTitle: string;
+    purgeConfirmDesc: string;
+    confirmPurgeBtn: string;
+    cancelBtn: string;
+    invalidCapErr: string;
+    invalidUrlErr: string;
+    unsavedTestWarning: string;
+    accessDeniedNotice: string;
+    savedToast: string;
+    saveFailedPrefix: string;
+    connectedPrefix: string;
+    failedPrefix: string;
+    alertSentToast: string;
+    alertFailedPrefix: string;
+    purgedPrefix: string;
+    purgedSuffix: string;
+    purgeFailedPrefix: string;
   };
   auth: {
     connecting: string;
@@ -396,10 +450,19 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       deleteBtn: "Delete",
       notePrefix: "Note:",
       byPrefix: "by",
+      emptyVal: "empty",
+      deleteConfirmTitle: "Delete Vendor Learning Rule",
+      deleteConfirmDesc: "Removing this rule means Tapis will stop applying these past corrections automatically for this vendor.",
+      confirmDeleteBtn: "Confirm Delete",
+      cancelBtn: "Cancel",
+      deletedToast: "Deleted vendor learning rule.",
+      deleteFailedPrefix: "Delete failed:",
     },
     deliveries: {
       title: "Sync & Export History",
       exportCsv: "Export Flat CSV (Accounting)",
+      exportJsonl: "Export JSONL",
+      exportFailedPrefix: "Export failed:",
       colDoc: "Document",
       colKey: "Unique Record Key",
       colDest: "Destination",
@@ -408,6 +471,9 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       colDetail: "Result / Error",
       colAction: "Action",
       retryBtn: "Retry Sync",
+      replayBtn: "Re-sync",
+      retryOkPrefix: "Sync retried successfully for",
+      retryFailPrefix: "Retry failed:",
       empty: "No synced records yet.",
     },
     pipelines: {
@@ -447,12 +513,28 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       testDoneSuffix: "nothing saved or exported.",
       deletedToastPrefix: "Deleted workflow",
       deleteFailedPrefix: "Delete failed:",
+      unsavedTitle: "Unsaved Workflow Changes",
+      unsavedDesc: "You have unsaved YAML edits in the editor. Switching now will discard your changes.",
+      discardBtn: "Discard & Continue",
+      stayBtn: "Keep Editing",
+      deleteConfirmTitle: "Delete Workflow",
+      deleteConfirmDesc: "Are you sure you want to remove this workflow? Existing processed documents remain in the database.",
+      confirmDeleteBtn: "Delete Workflow",
+      cancelBtn: "Cancel",
+      readOnlyAdminNotice: "Read-only mode: sign in with an admin role to edit, test, or delete workflow YAML definitions.",
+      filterAriaLabel: "Filter templates by region or industry",
+      templateLoadErr: "Could not load template gallery:",
+      unsavedBadge: "UNSAVED",
     },
     evals: {
       title: "Accuracy Benchmark",
       badge: "COMPARE AI MODELS SAFELY",
       providerLabel: "AI Provider to Test",
       defaultProvider: "Workflow Default (auto)",
+      providerDemo: "Built-in Demo",
+      providerGemini: "Google Gemini",
+      providerAnthropic: "Anthropic Claude",
+      providerOpenAI: "OpenAI-Compatible / Ollama",
       modelLabel: "Model Name Override (optional)",
       modelPlaceholder: "e.g. gemini-2.5-flash, gpt-4o-mini",
       runBtn: "Run Accuracy Test",
@@ -464,6 +546,15 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       colRulePass: "Rule Pass Rate",
       colCost: "Total Cost",
       colSpeed: "Avg Speed",
+      colDetails: "Details",
+      detailsBtn: "Inspect",
+      hideDetailsBtn: "Hide",
+      mismatchLabel: "Field mismatches",
+      docErrorLabel: "Document error",
+      noMismatches: "All checked fields matched approved values.",
+      testFailedPrefix: "Accuracy test failed:",
+      testCompletePrefix: "Accuracy test complete:",
+      loadErrPrefix: "Failed to load benchmark runs:",
       empty: "No benchmark runs yet. Approve at least one document in Review Inbox, then click Run Accuracy Test.",
     },
     settings: {
@@ -497,6 +588,23 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       messagingEndpoints: "Messaging & Email Intake Webhooks (Telegram / WhatsApp / Email)",
       csvExportEndpoint: "Flat Accounting CSV Export (AutoCount / SQL Accounting / Xero)",
       cliReference: "Batch Folder Upload & Template Test CLI",
+      purgeConfirmTitle: "Delete Expired Original Files",
+      purgeConfirmDesc: "This permanently removes original PDF/image files past each workflow's retention_days limit. Extracted database records stay intact.",
+      confirmPurgeBtn: "Delete Expired Files",
+      cancelBtn: "Cancel",
+      invalidCapErr: "Monthly AI spend limit must be a valid number greater than or equal to 0.",
+      invalidUrlErr: "URLs must start with http:// or https://.",
+      unsavedTestWarning: "You have unsaved API key or endpoint edits. Click Save Settings first so Test AI Connection uses your new values.",
+      accessDeniedNotice: "Admin access required to view or modify AI keys, spend limits, and alert webhooks.",
+      savedToast: "AI model, spend limit, and alert settings saved.",
+      saveFailedPrefix: "Save failed:",
+      connectedPrefix: "CONNECTED:",
+      failedPrefix: "FAILED:",
+      alertSentToast: "Test alert sent to your configured webhook URL.",
+      alertFailedPrefix: "Alert test failed:",
+      purgedPrefix: "Cleanup complete:",
+      purgedSuffix: "expired original file(s) removed.",
+      purgeFailedPrefix: "Cleanup failed:",
     },
     auth: {
       connecting: "Connecting to Tapis workbench...",
@@ -651,10 +759,19 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       deleteBtn: "删除",
       notePrefix: "备注：",
       byPrefix: "审核人",
+      emptyVal: "空",
+      deleteConfirmTitle: "删除供应商纠错规则",
+      deleteConfirmDesc: "删除后，后续收到该供应商的单据时将不再自动应用这条历史纠错规则。",
+      confirmDeleteBtn: "确认删除",
+      cancelBtn: "取消",
+      deletedToast: "已删除该条供应商纠错规则。",
+      deleteFailedPrefix: "删除失败：",
     },
     deliveries: {
       title: "同步与导出记录",
       exportCsv: "导出扁平会计 CSV",
+      exportJsonl: "导出 JSONL",
+      exportFailedPrefix: "导出失败：",
       colDoc: "单据编号",
       colKey: "防重复单号键",
       colDest: "目标去向",
@@ -663,6 +780,9 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       colDetail: "结果 / 错误说明",
       colAction: "操作",
       retryBtn: "重新同步",
+      replayBtn: "再次同步",
+      retryOkPrefix: "已重新同步单据",
+      retryFailPrefix: "重试失败：",
       empty: "暂无同步导出记录。",
     },
     pipelines: {
@@ -702,12 +822,28 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       testDoneSuffix: "未写入数据库或导出。",
       deletedToastPrefix: "已删除工作流",
       deleteFailedPrefix: "删除失败：",
+      unsavedTitle: "工作流 YAML 尚未保存",
+      unsavedDesc: "你在编辑器中有尚未保存的修改，立即切换将丢失当前草稿。",
+      discardBtn: "放弃修改并继续",
+      stayBtn: "留在此页",
+      deleteConfirmTitle: "删除工作流",
+      deleteConfirmDesc: "确认删除此工作流配置吗？已处理的历史单据记录仍保留在数据库中。",
+      confirmDeleteBtn: "确认删除",
+      cancelBtn: "取消",
+      readOnlyAdminNotice: "当前为只读模式：需要管理员角色才能修改、试跑或删除工作流 YAML。",
+      filterAriaLabel: "按地区或行业筛选工作流模板",
+      templateLoadErr: "模板画廊加载失败：",
+      unsavedBadge: "未保存",
     },
     evals: {
       title: "模型准确率评测",
       badge: "切换模型前先跑基准测试",
       providerLabel: "待测 AI 服务商",
       defaultProvider: "工作流默认（自动）",
+      providerDemo: "内置演示模式",
+      providerGemini: "Google Gemini",
+      providerAnthropic: "Anthropic Claude",
+      providerOpenAI: "OpenAI 兼容接口 / Ollama",
       modelLabel: "指定模型名称（选填）",
       modelPlaceholder: "例如 gemini-2.5-flash, gpt-4o-mini",
       runBtn: "运行准确率测试",
@@ -719,6 +855,15 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       colRulePass: "规则通过率",
       colCost: "总费用",
       colSpeed: "平均耗时",
+      colDetails: "详情",
+      detailsBtn: "查看差异",
+      hideDetailsBtn: "收起",
+      mismatchLabel: "字段差异明细",
+      docErrorLabel: "单据报错",
+      noMismatches: "所有核验字段均与人工通过结果一致。",
+      testFailedPrefix: "准确率测试失败：",
+      testCompletePrefix: "准确率测试完成：",
+      loadErrPrefix: "加载评测记录失败：",
       empty: "暂无评测记录。先在审核收件箱至少通过 1 张单据，再点击“运行准确率测试”。",
     },
     settings: {
@@ -752,6 +897,23 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       messagingEndpoints: "聊天与邮件收单 Webhook（Telegram / WhatsApp / Email）",
       csvExportEndpoint: "扁平会计 CSV 导出接口（适配 AutoCount / SQL Accounting / Xero）",
       cliReference: "批量文件夹上传与模板自测命令",
+      purgeConfirmTitle: "确认清理过期原件",
+      purgeConfirmDesc: "此操作将永久删除磁盘上超过各工作流 retention_days 留存期限的原始 PDF/图片文件，数据库结构化审计记录保持不变。",
+      confirmPurgeBtn: "确认清理",
+      cancelBtn: "取消",
+      invalidCapErr: "每月 AI 费用上限必须是大于等于 0 的有效数字。",
+      invalidUrlErr: "地址必须以 http:// 或 https:// 开头。",
+      unsavedTestWarning: "你输入了尚未保存的密钥或接口地址，请先点击“保存设置”再测试连接。",
+      accessDeniedNotice: "需要管理员权限才能查看或修改 AI 密钥、费用上限与告警配置。",
+      savedToast: "AI 模型、费用上限与告警配置已保存。",
+      saveFailedPrefix: "保存失败：",
+      connectedPrefix: "连接成功：",
+      failedPrefix: "连接失败：",
+      alertSentToast: "测试告警已发送至配置的 Webhook 地址。",
+      alertFailedPrefix: "测试告警失败：",
+      purgedPrefix: "清理完成：已删除",
+      purgedSuffix: "份过期原件。",
+      purgeFailedPrefix: "清理失败：",
     },
     auth: {
       connecting: "正在连接 Tapis 工作台...",
@@ -906,10 +1068,19 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       deleteBtn: "Padam",
       notePrefix: "Nota:",
       byPrefix: "oleh",
+      emptyVal: "kosong",
+      deleteConfirmTitle: "Padam Peraturan Pembekal",
+      deleteConfirmDesc: "Memadam peraturan ini bermakna Tapis tidak lagi akan menggunakan pembetulan lalu secara automatik untuk pembekal ini.",
+      confirmDeleteBtn: "Sahkan Padam",
+      cancelBtn: "Batal",
+      deletedToast: "Peraturan pembekal dipadam.",
+      deleteFailedPrefix: "Gagal memadam:",
     },
     deliveries: {
       title: "Rekod Segerak & Eksport",
       exportCsv: "Eksport CSV Perakaunan",
+      exportJsonl: "Eksport JSONL",
+      exportFailedPrefix: "Eksport gagal:",
       colDoc: "Dokumen",
       colKey: "Kunci Unik Rekod",
       colDest: "Destinasi",
@@ -918,6 +1089,9 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       colDetail: "Keputusan / Ralat",
       colAction: "Tindakan",
       retryBtn: "Cuba Semula",
+      replayBtn: "Segerak Semula",
+      retryOkPrefix: "Segerak semula berjaya untuk",
+      retryFailPrefix: "Cuba semula gagal:",
       empty: "Tiada rekod segerak lagi.",
     },
     pipelines: {
@@ -957,12 +1131,28 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       testDoneSuffix: "tiada data disimpan atau dieksport.",
       deletedToastPrefix: "Aliran kerja dipadam",
       deleteFailedPrefix: "Gagal memadam:",
+      unsavedTitle: "Perubahan Aliran Belum Disimpan",
+      unsavedDesc: "Anda mempunyai suntingan YAML belum disimpan. Menukar sekarang akan membuang perubahan anda.",
+      discardBtn: "Buang & Teruskan",
+      stayBtn: "Terus Menyunting",
+      deleteConfirmTitle: "Padam Aliran Kerja",
+      deleteConfirmDesc: "Adakah anda pasti mahu memadam aliran kerja ini? Dokumen sedia ada kekal dalam pangkalan data.",
+      confirmDeleteBtn: "Padam Aliran",
+      cancelBtn: "Batal",
+      readOnlyAdminNotice: "Mod baca sahaja: log masuk sebagai pentadbir untuk menyunting, menguji atau memadam YAML aliran kerja.",
+      filterAriaLabel: "Tapis templat mengikut wilayah atau industri",
+      templateLoadErr: "Gagal memuatkan galeri templat:",
+      unsavedBadge: "BELUM DISIMPAN",
     },
     evals: {
       title: "Penanda Aras Ketepatan",
       badge: "BANDINGKAN MODEL AI DENGAN SELAMAT",
       providerLabel: "Pembekal AI Untuk Diuji",
       defaultProvider: "Lalai Aliran (auto)",
+      providerDemo: "Demo Terbina",
+      providerGemini: "Google Gemini",
+      providerAnthropic: "Anthropic Claude",
+      providerOpenAI: "Serasi OpenAI / Ollama",
       modelLabel: "Nama Model (pilihan)",
       modelPlaceholder: "cth. gemini-2.5-flash, gpt-4o-mini",
       runBtn: "Jalankan Ujian Ketepatan",
@@ -974,6 +1164,15 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       colRulePass: "Kadar Lulus Peraturan",
       colCost: "Jumlah Kos",
       colSpeed: "Purata Masa",
+      colDetails: "Butiran",
+      detailsBtn: "Lihat",
+      hideDetailsBtn: "Sembunyi",
+      mismatchLabel: "Perbezaan medan",
+      docErrorLabel: "Ralat dokumen",
+      noMismatches: "Semua medan sepadan dengan nilai yang diluluskan.",
+      testFailedPrefix: "Ujian ketepatan gagal:",
+      testCompletePrefix: "Ujian ketepatan selesai:",
+      loadErrPrefix: "Gagal memuatkan rekod ujian:",
       empty: "Tiada rekod ujian lagi. Luluskan sekurang-kurangnya satu dokumen dahulu, kemudian klik Jalankan Ujian Ketepatan.",
     },
     settings: {
@@ -1007,6 +1206,23 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       messagingEndpoints: "Webhook Mesej & E-mel (Telegram / WhatsApp / Email)",
       csvExportEndpoint: "Eksport CSV Perakaunan (AutoCount / SQL Accounting / Xero)",
       cliReference: "Muat Naik Folder Berkelompok & Ujian Templat CLI",
+      purgeConfirmTitle: "Padam Fail Asal Tamat Tempoh",
+      purgeConfirmDesc: "Tindakan ini memadam fail PDF/imej asal yang melepasi had retention_days secara kekal. Rekod pangkalan data kekal selamat.",
+      confirmPurgeBtn: "Padam Fail Tamat Tempoh",
+      cancelBtn: "Batal",
+      invalidCapErr: "Had kos bulanan mestilah nombor sah lebih besar atau sama dengan 0.",
+      invalidUrlErr: "URL mesti bermula dengan http:// atau https://.",
+      unsavedTestWarning: "Anda mempunyai kunci API atau URL belum disimpan. Klik Simpan Tetapan dahulu sebelum menguji sambungan.",
+      accessDeniedNotice: "Akses pentadbir diperlukan untuk melihat atau mengubah tetapan kunci AI dan amaran.",
+      savedToast: "Tetapan model AI, had kos dan amaran telah disimpan.",
+      saveFailedPrefix: "Gagal menyimpan:",
+      connectedPrefix: "DISAMBUNG:",
+      failedPrefix: "GAGAL:",
+      alertSentToast: "Amaran ujian telah dihantar ke URL webhook anda.",
+      alertFailedPrefix: "Ujian amaran gagal:",
+      purgedPrefix: "Pembersihan selesai:",
+      purgedSuffix: "fail asal tamat tempoh dipadam.",
+      purgeFailedPrefix: "Pembersihan gagal:",
     },
     auth: {
       connecting: "Menyambung ke workbench Tapis...",

@@ -35,14 +35,19 @@ func TestAllEmbeddedTemplatesParseAndValidate(t *testing.T) {
 }
 
 func TestTemplateVerificationFixtures(t *testing.T) {
+	allTemplates, err := List()
+	if err != nil {
+		t.Fatalf("List(): %v", err)
+	}
 	matches, err := filepath.Glob(filepath.Join("fixtures", "*.json"))
 	if err != nil {
 		t.Fatalf("glob fixtures: %v", err)
 	}
-	if len(matches) < 4 {
-		t.Fatalf("expected at least 4 fixture suites, got %d", len(matches))
+	if len(matches) < len(allTemplates) {
+		t.Fatalf("expected every embedded template (%d) to have a fixture suite, found %d", len(allTemplates), len(matches))
 	}
 
+	covered := make(map[string]bool, len(matches))
 	for _, path := range matches {
 		suite, err := validator.LoadFixtureSuite(path)
 		if err != nil {
@@ -52,6 +57,7 @@ func TestTemplateVerificationFixtures(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("fixture %s references unknown template %q", path, suite.TemplateID)
 		}
+		covered[tmpl.ID] = true
 		cfg, err := pipeline.Parse([]byte(tmpl.RawYAML))
 		if err != nil {
 			t.Fatalf("parse template %s: %v", tmpl.ID, err)
@@ -61,6 +67,11 @@ func TestTemplateVerificationFixtures(t *testing.T) {
 			if !res.Passed {
 				t.Errorf("[%s] %s FAILED: %s", tmpl.ID, res.Name, res.Detail)
 			}
+		}
+	}
+	for _, tmpl := range allTemplates {
+		if !covered[tmpl.ID] {
+			t.Errorf("embedded template %q is missing a verification fixture under templates/fixtures/", tmpl.ID)
 		}
 	}
 }

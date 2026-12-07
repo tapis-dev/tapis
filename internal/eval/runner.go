@@ -9,12 +9,17 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/tapis-dev/tapis/internal/extractor"
+	"github.com/tapis-dev/tapis/internal/normalizer"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/store"
 	"github.com/tapis-dev/tapis/internal/validator"
 )
+
+const evalPerDocTimeout = 90 * time.Second
 
 // RunGolden evaluates a candidate ExtractorPlugin against all approved/delivered
 // golden documents stored for a pipeline, computing exact field-level accuracy,
@@ -28,10 +33,19 @@ func RunGolden(ctx context.Context, st *store.Store, cfg *pipeline.Config, ext p
 		return nil, fmt.Errorf("no approved/delivered golden documents found for pipeline %q (approve at least 1 document first)", cfg.Pipeline)
 	}
 
+	var monthlyCap, baseSpend float64
+	if ext.Name() != "demo" {
+		if rt, err := st.GetSettings(ctx); err == nil && rt.MonthlyCapUSD > 0 {
+			monthlyCap = rt.MonthlyCapUSD
+			baseSpend, _ = st.MonthlySpendUSD(ctx)
+		}
+	}
+
 	var (
 		totalFields   int
 		matchedFields int
 		passedDocs    int
+		succeededDocs int
 		totalCost     float64
 		totalLatency  int64
 		results       = make([]map[string]any, 0, len(docs))
@@ -41,13 +55,50 @@ func RunGolden(ctx context.Context, st *store.Store, cfg *pipeline.Config, ext p
 		return st.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
 	}
 
+	countExpectedFields := func(doc store.DocumentRecord) int {
+		n := 0
+		for field, spec := range cfg.Schema {
+			if spec.Type == "array" {
+				continue
+			}
+			if _, ok := doc.FinalData[field]; ok {
+				n++
+			}
+		}
+		return n
+	}
+
 	for _, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			break
+		}
+		if monthlyCap > 0 && baseSpend+totalCost >= monthlyCap {
+			results = append(results, map[string]any{
+				"document_id": doc.ID,
+				"filename":    doc.Filename,
+				"error":       fmt.Sprintf("stopped early: monthly spend cap reached ($%.4f / $%.4f)", baseSpend+totalCost, monthlyCap),
+			})
+			break
+		}
+
 		raw, err := os.ReadFile(doc.BlobPath)
 		if err != nil {
+			results = append(results, map[string]any{
+				"document_id": doc.ID,
+				"filename":    doc.Filename,
+				"error":       "original document file unavailable: " + err.Error(),
+			})
+			totalFields += countExpectedFields(doc)
 			continue
 		}
-		hints, _ := st.ListVendorHints(ctx, cfg.Pipeline, doc.VendorKey, 3)
-		res, err := ext.Extract(ctx, plugin.RawDocument{
+
+		var hints []plugin.CorrectionHint
+		if cfg.Extractor.UseVendorMemory && strings.TrimSpace(doc.VendorKey) != "" {
+			hints, _ = st.ListVendorHints(ctx, cfg.Pipeline, doc.VendorKey, 3)
+		}
+
+		docCtx, cancel := context.WithTimeout(ctx, evalPerDocTimeout)
+		res, err := ext.Extract(docCtx, plugin.RawDocument{
 			ID:          doc.ID,
 			Pipeline:    cfg.Pipeline,
 			Filename:    doc.Filename,
@@ -56,19 +107,29 @@ func RunGolden(ctx context.Context, st *store.Store, cfg *pipeline.Config, ext p
 			BlobPath:    doc.BlobPath,
 			Bytes:       raw,
 		}, cfg.SchemaAsMap(), hints)
+		cancel()
 		if err != nil {
 			results = append(results, map[string]any{
 				"document_id": doc.ID,
 				"filename":    doc.Filename,
 				"error":       err.Error(),
 			})
+			totalFields += countExpectedFields(doc)
 			continue
 		}
 
-		valErrs := validator.EvaluateWithLookup(cfg, res.Data, lookup)
+		// Mirror production normalization & QR decoding before evaluating validators and field accuracy.
+		res.Data = normalizer.Apply(cfg, res.Data)
+		if qrCodes := extractor.DecodeQRCodes(ctx, doc.ContentType, raw); len(qrCodes) > 0 {
+			res.Data["_qr_codes"] = qrCodes
+			res.Data["_qr_first"] = qrCodes[0]
+		}
+
+		valErrs := validator.EvaluateWithOptions(ctx, cfg, res.Data, validator.Options{Lookup: lookup})
 		if len(valErrs) == 0 {
 			passedDocs++
 		}
+		succeededDocs++
 		totalCost += res.TokenCostUSD
 		totalLatency += res.LatencyMS
 
@@ -114,15 +175,18 @@ func RunGolden(ctx context.Context, st *store.Store, cfg *pipeline.Config, ext p
 		})
 	}
 
+	if len(results) == 0 {
+		return nil, fmt.Errorf("no readable golden documents found for pipeline %q", cfg.Pipeline)
+	}
+
 	fieldAcc := 0.0
 	if totalFields > 0 {
 		fieldAcc = float64(matchedFields) / float64(totalFields)
 	}
-	valPass := 0.0
+	valPass := float64(passedDocs) / float64(len(results))
 	avgLat := int64(0)
-	if len(results) > 0 {
-		valPass = float64(passedDocs) / float64(len(results))
-		avgLat = totalLatency / int64(len(results))
+	if succeededDocs > 0 {
+		avgLat = totalLatency / int64(succeededDocs)
 	}
 
 	var idBuf [8]byte
@@ -159,12 +223,19 @@ func valuesEqual(a, b any, fieldType string) bool {
 func parseNum(v any) (float64, bool) {
 	switch t := v.(type) {
 	case float64:
-		return t, true
+		return t, !math.IsNaN(t) && !math.IsInf(t, 0)
+	case float32:
+		f := float64(t)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
 	case int:
+		return float64(t), true
+	case int64:
+		return float64(t), true
+	case uint64:
 		return float64(t), true
 	case string:
 		f, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(t), ",", ""), 64)
-		return f, err == nil
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 	default:
 		return 0, false
 	}

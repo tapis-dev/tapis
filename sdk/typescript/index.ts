@@ -1,71 +1,400 @@
 export interface TapisClientOptions {
   baseUrl?: string;
+  /** Single admin token or multi-user RBAC password/token. */
+  token?: string;
+  /** Optional username when connecting to a multi-user RBAC Tapis server (TAPIS_USERS). */
+  username?: string;
+  /** Default request timeout in milliseconds (default: 60000). */
+  timeoutMs?: number;
+}
+
+export interface ValidationErrorItem {
+  rule: string;
+  field: string;
+  message: string;
+  severity?: string;
+}
+
+export interface TapisDocument {
+  id: string;
+  pipeline_name: string;
+  filename: string;
+  content_type?: string;
+  status: string;
+  vendor_key: string;
+  idempotency_key: string;
+  final_data: Record<string, unknown>;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface IngestResult {
-  document: {
-    id: string;
-    pipeline_name: string;
-    filename: string;
-    status: string;
-    vendor_key: string;
-    idempotency_key: string;
-    final_data: Record<string, unknown>;
-  };
+  document: TapisDocument;
+  documents?: IngestResult[];
+  split_count?: number;
   deduplicated?: boolean;
+  validation_errors?: ValidationErrorItem[];
+  review_triggers?: Array<{ name?: string; message: string }>;
+}
+
+export interface RouteIngestResult {
+  routed_pipeline: string;
+  matched_keywords?: string[];
+  split_count?: number;
+  document?: IngestResult;
+  documents?: IngestResult[];
+}
+
+export interface ApproveOptions {
+  note?: string;
+  reviewer?: string;
+  /** Override soft/hard validation errors when permitted by role (admin/manager). */
+  force?: boolean;
+  /** Opt in to saving vendor field edits into Vendor Learning Rules (default: false). */
+  saveMemory?: boolean;
+}
+
+export class TapisError extends Error {
+  readonly status: number;
+  readonly payload?: unknown;
+  readonly validationErrors: ValidationErrorItem[];
+
+  constructor(message: string, status: number, payload?: unknown) {
+    super(message);
+    this.name = "TapisError";
+    this.status = status;
+    this.payload = payload;
+    if (
+      payload &&
+      typeof payload === "object" &&
+      Array.isArray((payload as Record<string, unknown>).validation_errors)
+    ) {
+      this.validationErrors = (payload as Record<string, unknown>)
+        .validation_errors as ValidationErrorItem[];
+    } else {
+      this.validationErrors = [];
+    }
+  }
 }
 
 export class TapisClient {
   private readonly baseUrl: string;
+  private readonly token: string;
+  private readonly username: string;
+  private readonly timeoutMs: number;
 
   constructor(opts: TapisClientOptions = {}) {
     this.baseUrl = (opts.baseUrl ?? "http://localhost:8080").replace(/\/+$/, "");
+    this.token = (opts.token ?? "").trim();
+    this.username = (opts.username ?? "").trim();
+    this.timeoutMs = opts.timeoutMs ?? 60_000;
   }
+
+  private authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const headers: Record<string, string> = { ...extra };
+    if (this.token) {
+      if (this.username) {
+        headers["X-Tapis-Token"] = this.token;
+        headers["X-Tapis-User"] = this.username;
+      } else {
+        headers["Authorization"] = `Bearer ${this.token}`;
+      }
+    }
+    return headers;
+  }
+
+  private async request(
+    path: string,
+    init: RequestInit = {},
+    timeoutMs = this.timeoutMs,
+  ): Promise<Response> {
+    const controller = new AbortController();
+    const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const mergedHeaders = new Headers(init.headers);
+      for (const [k, v] of Object.entries(this.authHeaders())) {
+        if (!mergedHeaders.has(k)) {
+          mergedHeaders.set(k, v);
+        }
+      }
+      const res = await fetch(`${this.baseUrl}${path}`, {
+        ...init,
+        headers: mergedHeaders,
+        signal: init.signal ?? controller.signal,
+      });
+      if (!res.ok) {
+        let payload: unknown;
+        let msg = `Tapis request failed: HTTP ${res.status}`;
+        const raw = await res.text();
+        if (raw) {
+          try {
+            payload = JSON.parse(raw);
+            if (payload && typeof payload === "object" && typeof (payload as Record<string, unknown>).error === "string") {
+              msg = (payload as Record<string, unknown>).error as string;
+            } else {
+              msg = raw;
+            }
+          } catch {
+            msg = raw;
+          }
+        }
+        throw new TapisError(msg, res.status, payload);
+      }
+      return res;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
+  private async requestJSON<T>(
+    path: string,
+    init: RequestInit = {},
+    timeoutMs = this.timeoutMs,
+  ): Promise<T> {
+    const res = await this.request(path, init, timeoutMs);
+    return (await res.json()) as T;
+  }
+
+  private toBlob(data: Blob | Uint8Array): Blob {
+    if (data instanceof Blob) return data;
+    const copy = new Uint8Array(data.byteLength);
+    copy.set(data);
+    return new Blob([copy]);
+  }
+
+  // ---- Health & Metrics ----
 
   async health(): Promise<{ status: string; service: string; version: string }> {
-    const res = await fetch(`${this.baseUrl}/api/v1/health`);
-    if (!res.ok) throw new Error(`Tapis health failed: HTTP ${res.status}`);
-    return res.json();
+    return this.requestJSON("/api/v1/health");
   }
 
-  async ingestBlob(pipeline: string, filename: string, data: Blob | Uint8Array): Promise<IngestResult> {
-    const form = new FormData();
-    const blob = data instanceof Blob ? data : new Blob([data]);
-    form.append("file", blob, filename);
-    const res = await fetch(`${this.baseUrl}/api/v1/pipelines/${encodeURIComponent(pipeline)}/ingest`, {
-      method: "POST",
-      body: form,
-    });
-    if (!res.ok) throw new Error(`Tapis ingest failed: ${await res.text()}`);
-    return res.json();
+  async metrics(pipeline?: string): Promise<Record<string, unknown>> {
+    const qs = pipeline ? `?pipeline=${encodeURIComponent(pipeline)}` : "";
+    return this.requestJSON(`/api/v1/metrics${qs}`);
   }
 
-  async approve(documentId: string, data: Record<string, unknown>, note = "", reviewer = "sdk"): Promise<IngestResult> {
-    const res = await fetch(`${this.baseUrl}/api/v1/documents/${encodeURIComponent(documentId)}/approve`, {
+  // ---- Pipelines & Templates ----
+
+  async listPipelines(): Promise<{ pipelines: Record<string, unknown>[] }> {
+    return this.requestJSON("/api/v1/pipelines");
+  }
+
+  async upsertPipeline(yaml: string): Promise<{ pipeline: Record<string, unknown> }> {
+    return this.requestJSON("/api/v1/pipelines", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ data, note, reviewer }),
+      body: JSON.stringify({ yaml }),
     });
-    if (!res.ok) throw new Error(`Tapis approve failed: ${await res.text()}`);
-    return res.json();
   }
 
-  async listDocuments(pipeline?: string, status?: string): Promise<{ documents: IngestResult["document"][] }> {
+  async deletePipeline(name: string): Promise<{ deleted: string }> {
+    return this.requestJSON(`/api/v1/pipelines/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async dryRunPipeline(
+    yaml: string,
+    file?: { filename: string; data: Blob | Uint8Array },
+  ): Promise<Record<string, unknown>> {
+    if (file) {
+      const form = new FormData();
+      form.append("yaml", yaml);
+      form.append("file", this.toBlob(file.data), file.filename);
+      return this.requestJSON("/api/v1/pipelines/dry-run", { method: "POST", body: form }, 90_000);
+    }
+    return this.requestJSON(
+      "/api/v1/pipelines/dry-run",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ yaml, use_sample: true }),
+      },
+      60_000,
+    );
+  }
+
+  async listTemplates(): Promise<{ templates: Record<string, unknown>[] }> {
+    return this.requestJSON("/api/v1/templates");
+  }
+
+  // ---- Ingestion & Exports ----
+
+  async ingestBlob(
+    pipeline: string,
+    filename: string,
+    data: Blob | Uint8Array,
+    opts: { split?: boolean } = {},
+  ): Promise<IngestResult> {
+    const form = new FormData();
+    form.append("file", this.toBlob(data), filename);
+    const qs = opts.split ? "?split=true" : "";
+    return this.requestJSON(
+      `/api/v1/pipelines/${encodeURIComponent(pipeline)}/ingest${qs}`,
+      { method: "POST", body: form },
+      90_000,
+    );
+  }
+
+  async routeIngest(
+    filename: string,
+    data: Blob | Uint8Array,
+    opts: { split?: boolean } = {},
+  ): Promise<RouteIngestResult> {
+    const form = new FormData();
+    form.append("file", this.toBlob(data), filename);
+    const qs = opts.split ? "?split=true" : "";
+    return this.requestJSON(`/api/v1/route/ingest${qs}`, { method: "POST", body: form }, 90_000);
+  }
+
+  async loadSample(pipeline: string): Promise<IngestResult> {
+    return this.requestJSON(`/api/v1/pipelines/${encodeURIComponent(pipeline)}/sample`, {
+      method: "POST",
+    });
+  }
+
+  async exportPipeline(pipeline: string, format: "csv_flat" | "jsonl" = "csv_flat"): Promise<string> {
+    const res = await this.request(
+      `/api/v1/pipelines/${encodeURIComponent(pipeline)}/export?format=${encodeURIComponent(format)}`,
+    );
+    return res.text();
+  }
+
+  // ---- Documents & Visual HITL Review ----
+
+  async listDocuments(
+    pipeline?: string,
+    status?: string,
+    limit?: number,
+  ): Promise<{ documents: TapisDocument[] }> {
     const params = new URLSearchParams();
     if (pipeline) params.set("pipeline", pipeline);
     if (status) params.set("status", status);
-    const res = await fetch(`${this.baseUrl}/api/v1/documents?${params.toString()}`);
-    if (!res.ok) throw new Error(`Tapis listDocuments failed: HTTP ${res.status}`);
-    return res.json();
+    if (limit && limit > 0) params.set("limit", String(limit));
+    const qs = params.toString();
+    return this.requestJSON(`/api/v1/documents${qs ? `?${qs}` : ""}`);
   }
 
-  async runEval(pipeline: string, provider = "", model = ""): Promise<Record<string, unknown>> {
-    const res = await fetch(`${this.baseUrl}/api/v1/eval/run`, {
+  async getDocument(documentId: string): Promise<Record<string, unknown>> {
+    return this.requestJSON(`/api/v1/documents/${encodeURIComponent(documentId)}`);
+  }
+
+  async getDocumentFile(documentId: string): Promise<ArrayBuffer> {
+    const res = await this.request(`/api/v1/documents/${encodeURIComponent(documentId)}/file`);
+    return res.arrayBuffer();
+  }
+
+  async approve(
+    documentId: string,
+    data: Record<string, unknown>,
+    noteOrOpts: string | ApproveOptions = "",
+    reviewer = "sdk",
+  ): Promise<IngestResult> {
+    const opts: ApproveOptions =
+      typeof noteOrOpts === "string" ? { note: noteOrOpts, reviewer } : noteOrOpts;
+    return this.requestJSON(`/api/v1/documents/${encodeURIComponent(documentId)}/approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pipeline, provider, model }),
+      body: JSON.stringify({
+        data,
+        note: opts.note ?? "",
+        reviewer: opts.reviewer ?? "sdk",
+        force: Boolean(opts.force),
+        save_memory: Boolean(opts.saveMemory),
+      }),
     });
-    if (!res.ok) throw new Error(`Tapis runEval failed: ${await res.text()}`);
-    return res.json();
+  }
+
+  async reject(documentId: string, reason: string, reviewer = "sdk"): Promise<IngestResult> {
+    return this.requestJSON(`/api/v1/documents/${encodeURIComponent(documentId)}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason, reviewer }),
+    });
+  }
+
+  async reextract(documentId: string): Promise<IngestResult> {
+    return this.requestJSON(
+      `/api/v1/documents/${encodeURIComponent(documentId)}/reextract`,
+      { method: "POST" },
+      90_000,
+    );
+  }
+
+  async retryDelivery(documentId: string): Promise<Record<string, unknown>> {
+    return this.requestJSON(`/api/v1/documents/${encodeURIComponent(documentId)}/retry-delivery`, {
+      method: "POST",
+    });
+  }
+
+  // ---- Deliveries & Vendor Learning Rules ----
+
+  async listDeliveries(pipeline?: string): Promise<{ deliveries: Record<string, unknown>[] }> {
+    const qs = pipeline ? `?pipeline=${encodeURIComponent(pipeline)}` : "";
+    return this.requestJSON(`/api/v1/deliveries${qs}`);
+  }
+
+  async listCorrections(pipeline?: string): Promise<{ corrections: Record<string, unknown>[] }> {
+    const qs = pipeline ? `?pipeline=${encodeURIComponent(pipeline)}` : "";
+    return this.requestJSON(`/api/v1/corrections${qs}`);
+  }
+
+  async deleteCorrection(id: number | string): Promise<{ deleted: string }> {
+    return this.requestJSON(`/api/v1/corrections/${encodeURIComponent(String(id))}`, {
+      method: "DELETE",
+    });
+  }
+
+  // ---- Golden Evals ----
+
+  async listEvalRuns(pipeline?: string): Promise<{ runs: Record<string, unknown>[] }> {
+    const qs = pipeline ? `?pipeline=${encodeURIComponent(pipeline)}` : "";
+    return this.requestJSON(`/api/v1/eval/runs${qs}`);
+  }
+
+  async runEval(pipeline: string, provider = "", model = "", limit = 50): Promise<Record<string, unknown>> {
+    return this.requestJSON(
+      "/api/v1/eval/run",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pipeline, provider, model, limit }),
+      },
+      120_000,
+    );
+  }
+
+  // ---- Settings & Compliance (Admin) ----
+
+  async getSettings(): Promise<Record<string, unknown>> {
+    return this.requestJSON("/api/v1/settings");
+  }
+
+  async saveSettings(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.requestJSON("/api/v1/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async testProvider(provider = "", model = ""): Promise<Record<string, unknown>> {
+    return this.requestJSON("/api/v1/settings/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, model }),
+    });
+  }
+
+  async testAlert(webhookUrl = ""): Promise<Record<string, unknown>> {
+    return this.requestJSON("/api/v1/settings/test-alert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ webhook_url: webhookUrl }),
+    });
+  }
+
+  async purgeExpired(): Promise<{ purged_files: number }> {
+    return this.requestJSON("/api/v1/compliance/purge-expired", { method: "POST" });
   }
 }

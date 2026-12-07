@@ -1083,6 +1083,10 @@ body {
   vertical-align: middle;
 }
 
+.table-wrapper .btn {
+  white-space: nowrap;
+}
+
 .cell-input {
   width: 100%;
   min-width: 48px;

@@ -39,7 +39,7 @@ import { PipelinesView } from "./components/PipelinesView";
 import { SettingsView } from "./components/SettingsView";
 import { MESSAGES, readSavedLocale, saveLocale } from "./i18n";
 import type { Locale, UIStrings } from "./i18n";
-import { apiFetch, registerUnauthorizedHandler } from "./lib/api";
+import { apiDownload, apiFetch, registerUnauthorizedHandler } from "./lib/api";
 import type {
   BoundingBox,
   CorrectionRecord,
@@ -245,6 +245,8 @@ export default function App() {
   const [rejectModalOpen, setRejectModalOpen] = useState<boolean>(false);
   const [rejectReason, setRejectReason] = useState<string>("");
   const [pendingSwitchId, setPendingSwitchId] = useState<string | null>(null);
+  const [deleteCorrectionTarget, setDeleteCorrectionTarget] = useState<CorrectionRecord | null>(null);
+  const [deletingCorrection, setDeletingCorrection] = useState<boolean>(false);
   const [activeField, setActiveField] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>("");
@@ -814,9 +816,9 @@ export default function App() {
         method: "POST",
       });
       if (res.ok) {
-        notify(`Sync retried successfully for ${docId}.`);
+        notify(`${t.deliveries.retryOkPrefix} ${docId}.`);
       } else {
-        notify(`Retry failed: ${res.errorMessage}`, "error");
+        notify(`${t.deliveries.retryFailPrefix} ${res.errorMessage}`, "error");
       }
       await fetchOverview(activePipeline, statusFilter, selectedId);
     } finally {
@@ -824,16 +826,39 @@ export default function App() {
     }
   };
 
-  const handleDeleteCorrection = async (id: string) => {
-    const res = await apiFetch(`/api/v1/corrections/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    if (res.ok) {
-      notify("Deleted vendor learning rule.");
-      await fetchOverview(activePipeline, statusFilter, selectedId);
-    } else {
-      notify(`Delete failed: ${res.errorMessage}`, "error");
+  const handleConfirmDeleteCorrection = async () => {
+    if (!deleteCorrectionTarget || deletingCorrection) return;
+    setDeletingCorrection(true);
+    try {
+      const res = await apiFetch(`/api/v1/corrections/${encodeURIComponent(deleteCorrectionTarget.id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setDeleteCorrectionTarget(null);
+        notify(t.memory.deletedToast);
+        await fetchOverview(activePipeline, statusFilter, selectedId);
+      } else {
+        notify(`${t.memory.deleteFailedPrefix} ${res.errorMessage}`, "error");
+      }
+    } finally {
+      setDeletingCorrection(false);
     }
+  };
+
+  const handleExportDownload = async (format: "csv_flat" | "jsonl") => {
+    const ext = format === "jsonl" ? "jsonl" : "csv";
+    const url = `/api/v1/pipelines/${encodeURIComponent(activePipeline)}/export?format=${format}&status=DELIVERED`;
+    const res = await apiDownload(url, `${activePipeline}_export.${ext}`);
+    if (!res.ok) {
+      notify(`${t.deliveries.exportFailedPrefix} ${res.errorMessage}`, "error");
+    }
+  };
+
+  const formatDiffValue = (v: unknown) => {
+    if (v === undefined || v === null || v === "") return t.memory.emptyVal;
+    if (Array.isArray(v)) return `[${v.length} items]`;
+    if (typeof v === "object") return JSON.stringify(v);
+    return String(v);
   };
 
   const updateArrayCell = (
@@ -2059,7 +2084,8 @@ export default function App() {
                         <button
                           type="button"
                           className="btn btn-sm btn-danger-outline"
-                          onClick={() => void handleDeleteCorrection(c.id)}
+                          disabled={deletingCorrection}
+                          onClick={() => setDeleteCorrectionTarget(c)}
                         >
                           <Trash2 size={13} aria-hidden="true" />
                           {t.memory.deleteBtn}
@@ -2068,9 +2094,9 @@ export default function App() {
                       {c.diff_fields.map((f) => (
                         <div className="diff-chip" key={f}>
                           <strong>{humanizeField(f)}:</strong>
-                          <span className="diff-old">{String(c.before_data?.[f] ?? "empty")}</span>
+                          <span className="diff-old">{formatDiffValue(c.before_data?.[f])}</span>
                           <ArrowRight size={12} aria-hidden="true" />
-                          <span className="diff-new">{String(c.after_data?.[f] ?? "empty")}</span>
+                          <span className="diff-new">{formatDiffValue(c.after_data?.[f])}</span>
                         </div>
                       ))}
                       {c.note && (
@@ -2091,6 +2117,7 @@ export default function App() {
           <PipelinesView
             pipelines={pipelines}
             activePipeline={activePipeline}
+            canManage={!authRequired || authRole === "admin"}
             t={t.pipelines}
             onChanged={async (nextName) => {
               const target = nextName || activePipeline;
@@ -2111,14 +2138,24 @@ export default function App() {
                   <Database size={17} aria-hidden="true" />
                   {t.deliveries.title} ({deliveries.length})
                 </h2>
-                <a
-                  className="btn btn-sm btn-neon"
-                  href={`/api/v1/pipelines/${encodeURIComponent(activePipeline)}/export?format=csv_flat&status=DELIVERED`}
-                  download
-                >
-                  <Download size={13} aria-hidden="true" />
-                  {t.deliveries.exportCsv}
-                </a>
+                <div className="toolbar-group">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void handleExportDownload("jsonl")}
+                  >
+                    <Download size={13} aria-hidden="true" />
+                    {t.deliveries.exportJsonl}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-neon"
+                    onClick={() => void handleExportDownload("csv_flat")}
+                  >
+                    <Download size={13} aria-hidden="true" />
+                    {t.deliveries.exportCsv}
+                  </button>
+                </div>
               </div>
               <div className="table-wrapper">
                 <table>
@@ -2137,7 +2174,19 @@ export default function App() {
                   <tbody>
                     {deliveries.map((d) => (
                       <tr key={d.id}>
-                        <td className="mono">{d.document_id}</td>
+                        <td className="mono">
+                          <button
+                            type="button"
+                            className="btn-link-reset mono"
+                            onClick={() => {
+                              setActiveTab("workbench");
+                              setStatusFilter("");
+                              setSelectedId(d.document_id);
+                            }}
+                          >
+                            {d.document_id}
+                          </button>
+                        </td>
                         <td>
                           <span className="hash-chip">{d.idempotency_key}</span>
                         </td>
@@ -2148,7 +2197,9 @@ export default function App() {
                           <DocStatusBadge status={d.status} labels={t.statuses} />
                         </td>
                         <td className="mono">{d.attempts}</td>
-                        <td>{d.last_error || d.detail || `HTTP ${d.status_code}`}</td>
+                        <td>
+                          {d.last_error || d.detail || (d.status_code > 0 ? `HTTP ${d.status_code}` : "-")}
+                        </td>
                         <td>
                           <button
                             type="button"
@@ -2157,7 +2208,7 @@ export default function App() {
                             onClick={() => void handleRetryDelivery(d.document_id)}
                           >
                             <RefreshCw size={12} aria-hidden="true" />
-                            {t.deliveries.retryBtn}
+                            {d.status === "DELIVERED" ? t.deliveries.replayBtn : t.deliveries.retryBtn}
                           </button>
                         </td>
                       </tr>
@@ -2251,6 +2302,42 @@ export default function App() {
                 }}
               >
                 {t.inspector.discardSwitchBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {deleteCorrectionTarget && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-correction-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDeleteCorrectionTarget(null);
+          }}
+        >
+          <div className="modal-card">
+            <h3 id="delete-correction-title">
+              {t.memory.deleteConfirmTitle} ({deleteCorrectionTarget.vendor_key})
+            </h3>
+            <p>{t.memory.deleteConfirmDesc}</p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setDeleteCorrectionTarget(null)}
+              >
+                {t.memory.cancelBtn}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger-outline"
+                disabled={deletingCorrection}
+                onClick={() => void handleConfirmDeleteCorrection()}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                {t.memory.confirmDeleteBtn}
               </button>
             </div>
           </div>

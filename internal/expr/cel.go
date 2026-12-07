@@ -1,24 +1,32 @@
 package expr
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
-const defaultCostLimit = 50000
+const (
+	defaultCostLimit       = 50000
+	maxCELExprBytes        = 4096
+	maxProgramCacheEntries = 1024
+)
 
 var (
-	envOnce      sync.Once
-	sharedEnv    *cel.Env
-	sharedEnvErr error
-	programCache sync.Map // map[string]cel.Program
+	envOnce           sync.Once
+	sharedEnv         *cel.Env
+	sharedEnvErr      error
+	programCache      sync.Map // map[string]cel.Program
+	programCacheCount atomic.Int64
 )
 
 func getEnv() (*cel.Env, error) {
@@ -43,18 +51,34 @@ func getEnv() (*cel.Env, error) {
 				),
 			),
 			cel.Function("abs",
-				cel.Overload("abs_double",
-					[]*cel.Type{cel.DoubleType}, cel.DoubleType,
+				cel.Overload("abs_dyn",
+					[]*cel.Type{cel.DynType}, cel.DoubleType,
 					cel.UnaryBinding(func(v ref.Val) ref.Val {
 						return types.Double(math.Abs(anyToFloat(v.Value())))
 					}),
 				),
 			),
 			cel.Function("round2",
-				cel.Overload("round2_double",
-					[]*cel.Type{cel.DoubleType}, cel.DoubleType,
+				cel.Overload("round2_dyn",
+					[]*cel.Type{cel.DynType}, cel.DoubleType,
 					cel.UnaryBinding(func(v ref.Val) ref.Val {
 						return types.Double(math.Round(anyToFloat(v.Value())*100) / 100)
+					}),
+				),
+			),
+			cel.Function("get_list",
+				cel.Overload("get_list_map_str",
+					[]*cel.Type{mapDynType, cel.StringType}, cel.ListType(cel.DynType),
+					cel.BinaryBinding(func(mVal, kVal ref.Val) ref.Val {
+						m, ok := extractStringMap(mVal.Value())
+						if !ok {
+							return types.DefaultTypeAdapter.NativeToValue([]any{})
+						}
+						raw, exists := m[anyToString(kVal.Value())]
+						if !exists || isNullValue(raw) {
+							return types.DefaultTypeAdapter.NativeToValue([]any{})
+						}
+						return types.DefaultTypeAdapter.NativeToValue(raw)
 					}),
 				),
 			),
@@ -195,6 +219,9 @@ func Compile(source string) (cel.Program, error) {
 	if trimmed == "" {
 		return nil, fmt.Errorf("expression cannot be empty")
 	}
+	if len(trimmed) > maxCELExprBytes {
+		return nil, fmt.Errorf("expression exceeds %d byte limit", maxCELExprBytes)
+	}
 	if cached, ok := programCache.Load(trimmed); ok {
 		return cached.(cel.Program), nil
 	}
@@ -213,7 +240,11 @@ func Compile(source string) (cel.Program, error) {
 	if err != nil {
 		return nil, fmt.Errorf("build cel program: %w", err)
 	}
-	programCache.Store(trimmed, prg)
+	if programCacheCount.Load() < maxProgramCacheEntries {
+		if _, loaded := programCache.LoadOrStore(trimmed, prg); !loaded {
+			programCacheCount.Add(1)
+		}
+	}
 	return prg, nil
 }
 
@@ -294,27 +325,61 @@ func ValidateLuhn(raw string) bool {
 	return sum%10 == 0
 }
 
-func anyToFloat(v any) float64 {
+func isNullValue(v any) bool {
+	if v == nil {
+		return true
+	}
 	switch x := v.(type) {
-	case nil:
+	case structpb.NullValue, types.Null:
+		return true
+	case ref.Val:
+		return x == types.NullValue || isNullValue(x.Value())
+	default:
+		return false
+	}
+}
+
+func anyToFloat(v any) float64 {
+	if isNullValue(v) {
 		return 0
+	}
+	switch x := v.(type) {
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0
+		}
 		return x
 	case float32:
-		return float64(x)
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0
+		}
+		return f
 	case int:
+		return float64(x)
+	case int32:
 		return float64(x)
 	case int64:
 		return float64(x)
+	case uint:
+		return float64(x)
+	case uint32:
+		return float64(x)
 	case uint64:
 		return float64(x)
+	case json.Number:
+		f, err := x.Float64()
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0
+		}
+		return f
 	case string:
 		s := strings.ReplaceAll(strings.TrimSpace(x), ",", "")
 		if s == "" {
 			return 0
 		}
 		f, err := strconv.ParseFloat(s, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			return 0
 		}
 		return f
@@ -326,9 +391,10 @@ func anyToFloat(v any) float64 {
 }
 
 func anyToString(v any) string {
-	switch x := v.(type) {
-	case nil:
+	if isNullValue(v) {
 		return ""
+	}
+	switch x := v.(type) {
 	case string:
 		return strings.TrimSpace(x)
 	case ref.Val:
@@ -339,9 +405,10 @@ func anyToString(v any) string {
 }
 
 func anyToBool(v any) bool {
-	switch x := v.(type) {
-	case nil:
+	if isNullValue(v) {
 		return false
+	}
+	switch x := v.(type) {
 	case bool:
 		return x
 	case string:
@@ -352,7 +419,7 @@ func anyToBool(v any) bool {
 	case int64:
 		return x != 0
 	case float64:
-		return x != 0
+		return !math.IsNaN(x) && x != 0
 	case ref.Val:
 		return anyToBool(x.Value())
 	default:
@@ -361,7 +428,7 @@ func anyToBool(v any) bool {
 }
 
 func extractStringMap(v any) (map[string]any, bool) {
-	if v == nil {
+	if isNullValue(v) {
 		return nil, false
 	}
 	switch m := v.(type) {
@@ -370,7 +437,11 @@ func extractStringMap(v any) (map[string]any, bool) {
 	case map[ref.Val]ref.Val:
 		out := make(map[string]any, len(m))
 		for k, val := range m {
-			out[anyToString(k.Value())] = val.Value()
+			if val == types.NullValue || isNullValue(val) {
+				out[anyToString(k.Value())] = nil
+			} else {
+				out[anyToString(k.Value())] = val.Value()
+			}
 		}
 		return out, true
 	default:

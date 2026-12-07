@@ -1,11 +1,30 @@
 package extractor
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"math"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
+	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/plugin"
+)
+
+const (
+	maxExtractorRespBytes  = 4 << 20 // 4 MiB
+	maxErrorSnippetBytes   = 512
+	defaultRetryAttempts   = 3
+	maxRetryAfterWait      = 10 * time.Second
 )
 
 func buildSystemPrompt(schema map[string]any, hints []plugin.CorrectionHint) string {
@@ -51,11 +70,206 @@ Schema:
 %s`, string(schemaJSON), extraBuilder.String())
 }
 
+// doJSONWithRetry executes an HTTP JSON call with bounded exponential backoff retries on
+// transient status codes (408, 429, 500, 502, 503, 504, 529) and transient network errors.
+// It scrubs any API secret from returned error messages and caps error snippets at 512 bytes.
+func doJSONWithRetry(
+	ctx context.Context,
+	client *http.Client,
+	providerLabel string,
+	secret string,
+	buildReq func(ctx context.Context) (*http.Request, error),
+) ([]byte, error) {
+	if client == nil {
+		client = &http.Client{Timeout: 60 * time.Second}
+	}
+	var lastErr error
+	for attempt := 0; attempt < defaultRetryAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		req, err := buildReq(ctx)
+		if err != nil {
+			return nil, sanitizeSecretError(fmt.Errorf("%s build request: %w", providerLabel, err), secret)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = sanitizeSecretError(fmt.Errorf("%s request failed: %w", providerLabel, err), secret)
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil, lastErr
+			}
+			if attempt < defaultRetryAttempts-1 {
+				if waitErr := sleepWithContext(ctx, retryBackoff(attempt, "")); waitErr != nil {
+					return nil, waitErr
+				}
+				continue
+			}
+			return nil, lastErr
+		}
+
+		respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, maxExtractorRespBytes))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			lastErr = sanitizeSecretError(fmt.Errorf("%s read response: %w", providerLabel, readErr), secret)
+			if attempt < defaultRetryAttempts-1 {
+				if waitErr := sleepWithContext(ctx, retryBackoff(attempt, "")); waitErr != nil {
+					return nil, waitErr
+				}
+				continue
+			}
+			return nil, lastErr
+		}
+
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return respBytes, nil
+		}
+
+		snippet := truncateUTF8(strings.TrimSpace(string(respBytes)), maxErrorSnippetBytes)
+		lastErr = sanitizeSecretError(fmt.Errorf("%s returned HTTP %d: %s", providerLabel, resp.StatusCode, snippet), secret)
+		if isRetryableStatus(resp.StatusCode) && attempt < defaultRetryAttempts-1 {
+			if waitErr := sleepWithContext(ctx, retryBackoff(attempt, resp.Header.Get("Retry-After"))); waitErr != nil {
+				return nil, waitErr
+			}
+			continue
+		}
+		return nil, lastErr
+	}
+	return nil, lastErr
+}
+
+func isRetryableStatus(code int) bool {
+	switch code {
+	case http.StatusRequestTimeout,
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+		529: // Anthropic Overloaded
+		return true
+	default:
+		return false
+	}
+}
+
+func retryBackoff(attempt int, retryAfterHeader string) time.Duration {
+	if ra := strings.TrimSpace(retryAfterHeader); ra != "" {
+		if secs, err := strconv.Atoi(ra); err == nil && secs > 0 {
+			d := time.Duration(secs) * time.Second
+			if d > maxRetryAfterWait {
+				return maxRetryAfterWait
+			}
+			return d
+		}
+	}
+	d := 300 * time.Millisecond * time.Duration(1<<attempt)
+	if d > maxRetryAfterWait {
+		return maxRetryAfterWait
+	}
+	return d
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func sanitizeSecretError(err error, secret string) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.URL != "" {
+		if parsed, pErr := url.Parse(ue.URL); pErr == nil && parsed.RawQuery != "" {
+			q := parsed.Query()
+			if q.Has("key") {
+				q.Set("key", "REDACTED")
+				parsed.RawQuery = q.Encode()
+				msg = strings.ReplaceAll(msg, ue.URL, parsed.String())
+			}
+		}
+	}
+	if s := strings.TrimSpace(secret); s != "" && len(s) >= 4 {
+		msg = strings.ReplaceAll(msg, s, "[REDACTED]")
+	}
+	return errors.New(msg)
+}
+
+func normalizeMIME(contentType string, raw []byte) string {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err == nil && mediaType != "" {
+		ct := strings.ToLower(strings.TrimSpace(mediaType))
+		if ct != "application/octet-stream" {
+			return ct
+		}
+	}
+	if bytes.HasPrefix(raw, []byte("%PDF-")) {
+		return "application/pdf"
+	}
+	return strings.ToLower(strings.TrimSpace(contentType))
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes || maxBytes <= 0 {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// estimateTokenCost returns an approximate USD cost per call by provider/model prefix.
+// Local loopback endpoints (Ollama/vLLM) always report $0.00.
+func estimateTokenCost(provider, baseURL, model string, inputTokens, outputTokens int) float64 {
+	if baseURL != "" && netguard.IsLoopbackURL(baseURL) {
+		return 0
+	}
+	m := strings.ToLower(strings.TrimSpace(model))
+	var inPerM, outPerM float64
+	switch provider {
+	case "gemini":
+		switch {
+		case strings.Contains(m, "pro"):
+			inPerM, outPerM = 1.25, 10.0
+		default: // flash / flash-lite
+			inPerM, outPerM = 0.15, 0.60
+		}
+	case "anthropic":
+		switch {
+		case strings.Contains(m, "opus"):
+			inPerM, outPerM = 15.0, 75.0
+		case strings.Contains(m, "haiku"):
+			inPerM, outPerM = 0.80, 4.0
+		default: // sonnet
+			inPerM, outPerM = 3.0, 15.0
+		}
+	default: // openai_compat
+		switch {
+		case strings.Contains(m, "gpt-4o-mini"), strings.Contains(m, "mini"), strings.Contains(m, "nano"):
+			inPerM, outPerM = 0.15, 0.60
+		case strings.Contains(m, "gpt-4o"), strings.Contains(m, "gpt-4.1"):
+			inPerM, outPerM = 2.50, 10.0
+		default:
+			inPerM, outPerM = 0.30, 1.20
+		}
+	}
+	return (float64(inputTokens)*inPerM + float64(outputTokens)*outPerM) / 1_000_000.0
+}
+
 func parseStructuredJSON(raw string) (map[string]any, map[string]float64, map[string]plugin.BoundingBox, float64, error) {
-	cleaned := stripJSONFences(raw)
+	cleaned := extractJSONPayload(raw)
 
 	var envelope struct {
-		Data          map[string]any             `json:"data"`
+		Data          *map[string]any            `json:"data"`
 		Confidences   map[string]float64         `json:"confidences"`
 		BoundingBoxes map[string]json.RawMessage `json:"bounding_boxes"`
 	}
@@ -63,37 +277,90 @@ func parseStructuredJSON(raw string) (map[string]any, map[string]float64, map[st
 		return nil, nil, nil, 0, fmt.Errorf("decode extractor json: %w", err)
 	}
 	if envelope.Data == nil {
-		envelope.Data = map[string]any{}
+		return nil, nil, nil, 0, fmt.Errorf("extractor json missing required top-level \"data\" object")
 	}
-	if envelope.Confidences == nil {
-		envelope.Confidences = map[string]float64{}
+	data := *envelope.Data
+	if data == nil {
+		data = map[string]any{}
+	}
+	confs := make(map[string]float64, len(envelope.Confidences))
+	for k, c := range envelope.Confidences {
+		confs[k] = clampUnit(c)
 	}
 
 	bboxes := parseBoundingBoxes(envelope.BoundingBoxes)
 	minConf := 1.0
-	if len(envelope.Confidences) == 0 {
+	if len(confs) == 0 {
 		minConf = 0.85
 	} else {
-		for _, c := range envelope.Confidences {
+		for _, c := range confs {
 			if c < minConf {
 				minConf = c
 			}
 		}
 	}
-	return envelope.Data, envelope.Confidences, bboxes, minConf, nil
+	return data, confs, bboxes, minConf, nil
 }
 
-func stripJSONFences(s string) string {
+// extractJSONPayload recovers a JSON object from raw model output even when wrapped
+// in markdown fences or surrounded by preamble/trailing prose.
+func extractJSONPayload(s string) string {
 	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "```") {
-		if nl := strings.Index(s, "\n"); nl >= 0 {
-			s = s[nl+1:]
+	// 1. Check for any fenced ```json ... ``` or ``` ... ``` block anywhere in the text.
+	if start := strings.Index(s, "```"); start >= 0 {
+		rest := s[start+3:]
+		// Strip optional language tag on the same line (e.g. ```json\n or ```json {)
+		if nl := strings.IndexAny(rest, "\n{"); nl >= 0 {
+			if rest[nl] == '\n' {
+				rest = rest[nl+1:]
+			} else {
+				rest = rest[nl:]
+			}
 		}
-		if end := strings.LastIndex(s, "```"); end >= 0 {
-			s = s[:end]
+		if end := strings.Index(rest, "```"); end >= 0 {
+			candidate := strings.TrimSpace(rest[:end])
+			if strings.HasPrefix(candidate, "{") {
+				return candidate
+			}
 		}
 	}
-	return strings.TrimSpace(s)
+	// 2. If already pure JSON object, return directly.
+	if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") {
+		return s
+	}
+	// 3. Extract the first balanced outermost JSON object `{...}` respecting strings & escapes.
+	first := strings.IndexByte(s, '{')
+	if first < 0 {
+		return s
+	}
+	depth := 0
+	inStr := false
+	escaped := false
+	for i := first; i < len(s); i++ {
+		ch := s[i]
+		if inStr {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inStr = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(s[first : i+1])
+			}
+		}
+	}
+	return s
 }
 
 func parseBoundingBoxes(raw map[string]json.RawMessage) map[string]plugin.BoundingBox {
@@ -118,13 +385,19 @@ func parseBoundingBoxes(raw map[string]json.RawMessage) map[string]plugin.Boundi
 			if coords[2] > 1.0 || coords[3] > 1.0 {
 				scale = 1000.0
 			}
-			out[field] = clampBox(plugin.BoundingBox{
-				Page:   1,
-				X:      coords[1] / scale,
-				Y:      coords[0] / scale,
-				Width:  (coords[3] - coords[1]) / scale,
-				Height: (coords[2] - coords[0]) / scale,
-			})
+			ymin := clampUnit(coords[0] / scale)
+			xmin := clampUnit(coords[1] / scale)
+			ymax := clampUnit(coords[2] / scale)
+			xmax := clampUnit(coords[3] / scale)
+			if ymax > ymin && xmax > xmin {
+				out[field] = clampBox(plugin.BoundingBox{
+					Page:   1,
+					X:      xmin,
+					Y:      ymin,
+					Width:  xmax - xmin,
+					Height: ymax - ymin,
+				})
+			}
 		}
 	}
 	if len(out) == 0 {
@@ -133,19 +406,26 @@ func parseBoundingBoxes(raw map[string]json.RawMessage) map[string]plugin.Boundi
 	return out
 }
 
-func clampBox(b plugin.BoundingBox) plugin.BoundingBox {
-	clamp := func(v float64) float64 {
-		if v < 0 {
-			return 0
-		}
-		if v > 1 {
-			return 1
-		}
-		return v
+func clampUnit(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
 	}
-	b.X = clamp(b.X)
-	b.Y = clamp(b.Y)
-	b.Width = clamp(b.Width)
-	b.Height = clamp(b.Height)
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+func clampBox(b plugin.BoundingBox) plugin.BoundingBox {
+	b.X = clampUnit(b.X)
+	b.Y = clampUnit(b.Y)
+	b.Width = clampUnit(b.Width)
+	b.Height = clampUnit(b.Height)
+	if b.X+b.Width > 1 {
+		b.Width = 1 - b.X
+	}
+	if b.Y+b.Height > 1 {
+		b.Height = 1 - b.Y
+	}
 	return b
 }

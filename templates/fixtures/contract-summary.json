@@ -1,0 +1,52 @@
+{
+  "template_id": "global/contract-summary",
+  "cases": [
+    {
+      "name": "standard non-renewing SaaS agreement below $50k passes cleanly",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "counterparty_name": "CloudDocs Inc",
+        "contract_title": "Annual SaaS Subscription Order Form",
+        "contract_type": "SaaS",
+        "effective_date": "2026-12-01",
+        "expiration_date": "2027-11-30",
+        "currency": "USD",
+        "annual_contract_value": 24000.0,
+        "auto_renew": false,
+        "notice_period_days": 30,
+        "governing_law": "Singapore"
+      }
+    },
+    {
+      "name": "auto-renewing agreement triggers legal review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "counterparty_name": "Enterprise Data Corp",
+        "contract_title": "Master Services Agreement",
+        "contract_type": "MSA",
+        "effective_date": "2026-12-01",
+        "currency": "USD",
+        "annual_contract_value": 18000.0,
+        "auto_renew": true,
+        "governing_law": "Delaware"
+      }
+    },
+    {
+      "name": "negative ACV and unsupported contract_type intercepted",
+      "expect_pass": false,
+      "expect_rules": ["schema_enum", "non_negative_acv"],
+      "data": {
+        "counterparty_name": "Sketchy Vendor LLC",
+        "contract_title": "Side Letter",
+        "contract_type": "Informal",
+        "effective_date": "2026-12-01",
+        "currency": "USD",
+        "annual_contract_value": -500.0,
+        "auto_renew": false,
+        "governing_law": "Singapore"
+      }
+    }
+  ]
+}

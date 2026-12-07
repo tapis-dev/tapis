@@ -13,9 +13,12 @@ import (
 )
 
 var (
-	dmyNumericRe = regexp.MustCompile(`^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})$`)
-	isoDateRe    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	dmyWordRe    = regexp.MustCompile(`(?i)^(\d{1,2})[\s\-/.]+([a-z]+)[\s\-/.,]+(\d{2,4})$`)
+	dmyNumericRe  = regexp.MustCompile(`^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2}|\d{4})$`)
+	ymdSlashRe    = regexp.MustCompile(`^(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})$`)
+	isoDateRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	dmyWordRe     = regexp.MustCompile(`(?i)^(\d{1,2})(?:st|nd|rd|th)?[\s\-/.]+([a-z]+)[\s\-/.,]+(\d{2}|\d{4})$`)
+	mdyWordRe     = regexp.MustCompile(`(?i)^([a-z]+)[\s.\-]+(\d{1,2})(?:st|nd|rd|th)?[,\s]+(\d{2}|\d{4})$`)
+	trailingTimeRe = regexp.MustCompile(`(?i)(?:T|\s+)\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:AM|PM|UTC|GMT|Z|[+-]\d{2}:?\d{2}))?$`)
 )
 
 // Malay + English month abbreviations/names mapped to 1..12.
@@ -146,10 +149,15 @@ func applyOps(val any, fieldType string, ops []string) any {
 	return cur
 }
 
-// NormalizeCurrency maps common MY/SG/Global symbols and names to ISO 4217 codes.
+// NormalizeCurrency maps common global symbols and names to ISO 4217 codes.
 func NormalizeCurrency(raw string) string {
 	s := strings.ToUpper(strings.TrimSpace(raw))
-	s = strings.Trim(s, "().:")
+	s = strings.Trim(s, ".:")
+	if s == "MYR (RM)" || s == "RM (MYR)" {
+		return "MYR"
+	}
+	s = strings.Trim(s, "()")
+	s = strings.TrimSpace(s)
 	switch s {
 	case "RM", "MYR", "MYR (RM)", "RINGGIT", "MALAYSIAN RINGGIT":
 		return "MYR"
@@ -163,6 +171,8 @@ func NormalizeCurrency(raw string) string {
 		return "GBP"
 	case "A$", "AU$", "AUD":
 		return "AUD"
+	case "CA$", "CAD":
+		return "CAD"
 	case "¥", "JPY":
 		return "JPY"
 	case "RMB", "CNY":
@@ -178,11 +188,29 @@ func NormalizeCurrency(raw string) string {
 	}
 }
 
-// NormalizeDMYToISO converts MY/SG DD/MM/YYYY and English/Malay month dates to YYYY-MM-DD.
+// NormalizeDMYToISO converts DD/MM/YYYY, YYYY/MM/DD, timestamps, and English/Malay month dates to YYYY-MM-DD.
 func NormalizeDMYToISO(raw string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" || isoDateRe.MatchString(s) {
+	if s == "" {
 		return s
+	}
+	s = strings.TrimSpace(trailingTimeRe.ReplaceAllString(s, ""))
+	if isoDateRe.MatchString(s) {
+		if _, err := time.Parse("2006-01-02", s); err == nil {
+			return s
+		}
+		return raw
+	}
+	if m := ymdSlashRe.FindStringSubmatch(s); len(m) == 4 {
+		yr, _ := strconv.Atoi(m[1])
+		mon, _ := strconv.Atoi(m[2])
+		day, _ := strconv.Atoi(m[3])
+		if day >= 1 && day <= 31 && mon >= 1 && mon <= 12 {
+			t := time.Date(yr, time.Month(mon), day, 0, 0, 0, 0, time.UTC)
+			if t.Day() == day && int(t.Month()) == mon {
+				return t.Format("2006-01-02")
+			}
+		}
 	}
 	if m := dmyNumericRe.FindStringSubmatch(s); len(m) == 4 {
 		day, _ := strconv.Atoi(m[1])
@@ -212,30 +240,91 @@ func NormalizeDMYToISO(raw string) string {
 			}
 		}
 	}
+	if m := mdyWordRe.FindStringSubmatch(s); len(m) == 4 {
+		mon, ok := monthLookup[strings.ToLower(m[1])]
+		day, _ := strconv.Atoi(m[2])
+		yr, _ := strconv.Atoi(m[3])
+		if yr < 100 {
+			yr += 2000
+		}
+		if ok && day >= 1 && day <= 31 {
+			t := time.Date(yr, mon, day, 0, 0, 0, 0, time.UTC)
+			if t.Day() == day && t.Month() == mon {
+				return t.Format("2006-01-02")
+			}
+		}
+	}
 	return s
 }
 
-// CleanNumber parses formatted monetary strings like "RM 1,240.50" or "S$500.00".
+var currencyTokens = []string{
+	"MYR", "SGD", "USD", "EUR", "GBP", "AUD", "CAD", "JPY", "CNY", "RMB",
+	"SG$", "US$", "AU$", "CA$", "RM", "S$", "A$", "$", "€", "£", "¥",
+}
+
+// CleanNumber parses formatted monetary strings like "RM 1,240.50", "-RM 50.00", "(1,240.50)", or "500.00 MYR".
 func CleanNumber(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0, false
+		}
 		return x, true
 	case float32:
-		return float64(x), true
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	case int:
+		return float64(x), true
+	case int32:
 		return float64(x), true
 	case int64:
 		return float64(x), true
+	case uint:
+		return float64(x), true
+	case uint32:
+		return float64(x), true
+	case uint64:
+		return float64(x), true
 	case string:
 		s := strings.TrimSpace(x)
-		for _, prefix := range []string{"MYR", "SGD", "USD", "EUR", "GBP", "RM", "S$", "SG$", "US$", "$", "€", "£"} {
-			s = strings.TrimSpace(strings.TrimPrefix(strings.ToUpper(s), prefix))
-		}
-		s = strings.ReplaceAll(s, ",", "")
-		s = strings.ReplaceAll(s, " ", "")
-		f, err := strconv.ParseFloat(s, 64)
-		if err != nil {
+		if s == "" {
 			return 0, false
+		}
+		neg := false
+		if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") {
+			neg = true
+			s = strings.TrimSpace(s[1 : len(s)-1])
+		}
+		if strings.HasPrefix(s, "-") {
+			neg = !neg
+			s = strings.TrimSpace(s[1:])
+		} else if strings.HasPrefix(s, "+") {
+			s = strings.TrimSpace(s[1:])
+		}
+		upper := strings.ToUpper(s)
+		for _, tok := range currencyTokens {
+			if strings.HasPrefix(upper, tok) {
+				upper = strings.TrimSpace(strings.TrimPrefix(upper, tok))
+			}
+			if strings.HasSuffix(upper, tok) {
+				upper = strings.TrimSpace(strings.TrimSuffix(upper, tok))
+			}
+		}
+		if strings.HasPrefix(upper, "-") {
+			neg = !neg
+			upper = strings.TrimSpace(upper[1:])
+		}
+		upper = strings.ReplaceAll(upper, ",", "")
+		upper = strings.ReplaceAll(upper, " ", "")
+		f, err := strconv.ParseFloat(upper, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		if neg {
+			f = -f
 		}
 		return f, true
 	default:

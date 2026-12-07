@@ -2,13 +2,27 @@ services:
   tapis:
     build: .
     container_name: tapis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
-      - "8080:8080"
+      # Bound to loopback by default; set TAPIS_BIND_HOST=0.0.0.0 with TAPIS_AUTH_TOKEN/TAPIS_USERS for LAN exposure.
+      - "${TAPIS_BIND_HOST:-127.0.0.1}:8080:8080"
     environment:
       # Optional BYOK vision model configuration (leave empty to use built-in demo extractor)
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - TAPIS_API_BASE=${TAPIS_API_BASE:-}
       - TAPIS_API_KEY=${TAPIS_API_KEY:-}
-      - TAPIS_MODEL=${TAPIS_MODEL:-gpt-4o-mini}
+      - TAPIS_MODEL=${TAPIS_MODEL:-}
+      # Optional authentication, encryption at rest, and ops notifications
+      - TAPIS_AUTH_TOKEN=${TAPIS_AUTH_TOKEN:-}
+      - TAPIS_USERS=${TAPIS_USERS:-}
+      - TAPIS_MASTER_KEY=${TAPIS_MASTER_KEY:-}
+      - TAPIS_ALERT_WEBHOOK_URL=${TAPIS_ALERT_WEBHOOK_URL:-}
+      - TAPIS_PUBLIC_URL=${TAPIS_PUBLIC_URL:-}
     volumes:
       - tapis_data:/data
       - ./examples/pipelines:/app/examples/pipelines:ro

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useState } from "react";
-import { CheckCircle2, FlaskConical, Play, XCircle } from "lucide-react";
+import { Fragment, useCallback, useEffect, useId, useState } from "react";
+import { CheckCircle2, ChevronDown, ChevronRight, FlaskConical, Play, XCircle } from "lucide-react";
 import type { UIStrings } from "../i18n";
 import { apiFetch } from "../lib/api";
 import type { EvalRunRecord } from "../types";
@@ -15,6 +15,8 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
   const [provider, setProvider] = useState<string>("");
   const [model, setModel] = useState<string>("");
   const [running, setRunning] = useState<boolean>(false);
+  const [inlineErr, setInlineErr] = useState<string>("");
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const provId = useId();
   const modelId = useId();
 
@@ -24,8 +26,11 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
     );
     if (res.ok && res.data) {
       setRuns(res.data.runs || []);
+      setInlineErr("");
+    } else {
+      setInlineErr(`${t.loadErrPrefix} ${res.errorMessage}`);
     }
-  }, [activePipeline]);
+  }, [activePipeline, t.loadErrPrefix]);
 
   useEffect(() => {
     void loadRuns();
@@ -34,6 +39,7 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
   const handleRun = async (e: React.FormEvent) => {
     e.preventDefault();
     setRunning(true);
+    setInlineErr("");
     try {
       const res = await apiFetch<EvalRunRecord>("/api/v1/eval/run", {
         method: "POST",
@@ -47,12 +53,15 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
         timeoutMs: 120_000,
       });
       if (!res.ok || !res.data) {
-        onNotify(`Accuracy test failed: ${res.errorMessage}`, "error");
+        const msg = `${t.testFailedPrefix} ${res.errorMessage}`;
+        setInlineErr(msg);
+        onNotify(msg, "error");
         return;
       }
       onNotify(
-        `Accuracy test complete: ${(res.data.field_accuracy * 100).toFixed(1)}% field accuracy across ${res.data.sample_count} approved doc(s).`
+        `${t.testCompletePrefix} ${(res.data.field_accuracy * 100).toFixed(1)}% (${res.data.sample_count})`
       );
+      setExpandedRunId(res.data.id);
       await loadRuns();
     } finally {
       setRunning(false);
@@ -70,20 +79,27 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
           <span className="badge badge-ink">{t.badge}</span>
         </div>
 
+        {inlineErr && (
+          <div role="alert" className="validation-banner" style={{ marginBottom: "0.85rem" }}>
+            {inlineErr}
+          </div>
+        )}
+
         <form onSubmit={(e) => void handleRun(e)} style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "flex-end", marginBottom: "1rem" }}>
           <div className="field-card" style={{ minWidth: "180px" }}>
             <label htmlFor={provId}>{t.providerLabel}</label>
             <select
               id={provId}
               className="pipeline-select"
+              disabled={running}
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
             >
               <option value="">{t.defaultProvider}</option>
-              <option value="demo">Built-in Demo</option>
-              <option value="gemini">Google Gemini</option>
-              <option value="anthropic">Anthropic Claude</option>
-              <option value="openai_compat">OpenAI-Compatible / Ollama</option>
+              <option value="demo">{t.providerDemo}</option>
+              <option value="gemini">{t.providerGemini}</option>
+              <option value="anthropic">{t.providerAnthropic}</option>
+              <option value="openai_compat">{t.providerOpenAI}</option>
             </select>
           </div>
           <div className="field-card" style={{ minWidth: "220px" }}>
@@ -91,6 +107,7 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
             <input
               id={modelId}
               type="text"
+              disabled={running}
               placeholder={t.modelPlaceholder}
               value={model}
               onChange={(e) => setModel(e.target.value)}
@@ -114,36 +131,95 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
                 <th scope="col">{t.colRulePass}</th>
                 <th scope="col">{t.colCost}</th>
                 <th scope="col">{t.colSpeed}</th>
+                <th scope="col">{t.colDetails}</th>
               </tr>
             </thead>
             <tbody>
-              {runs.map((r) => (
-                <tr key={r.id}>
-                  <td className="mono">{r.id}</td>
-                  <td>
-                    <span className="hash-chip">
-                      {r.provider} / {r.model}
-                    </span>
-                  </td>
-                  <td className="mono">{r.sample_count}</td>
-                  <td>
-                    <span className={`badge ${r.field_accuracy >= 0.95 ? "badge-neon" : "badge-warn"}`}>
-                      {r.field_accuracy >= 0.95 ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
-                      {(r.field_accuracy * 100).toFixed(1)}%
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`badge ${r.validator_pass >= 0.95 ? "badge-neon" : "badge-danger"}`}>
-                      {(r.validator_pass * 100).toFixed(1)}%
-                    </span>
-                  </td>
-                  <td className="mono">${r.total_cost_usd.toFixed(4)}</td>
-                  <td className="mono">{r.avg_latency_ms}ms</td>
-                </tr>
-              ))}
+              {runs.map((r) => {
+                const expanded = expandedRunId === r.id;
+                const docResults = r.results ?? [];
+                return (
+                  <Fragment key={r.id}>
+                    <tr>
+                      <td className="mono">{r.id}</td>
+                      <td>
+                        <span className="hash-chip">
+                          {r.provider} / {r.model}
+                        </span>
+                      </td>
+                      <td className="mono">{r.sample_count}</td>
+                      <td>
+                        <span className={`badge ${r.field_accuracy >= 0.95 ? "badge-neon" : "badge-warn"}`}>
+                          {r.field_accuracy >= 0.95 ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
+                          {(r.field_accuracy * 100).toFixed(1)}%
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`badge ${r.validator_pass >= 0.95 ? "badge-neon" : "badge-danger"}`}>
+                          {(r.validator_pass * 100).toFixed(1)}%
+                        </span>
+                      </td>
+                      <td className="mono">${r.total_cost_usd.toFixed(4)}</td>
+                      <td className="mono">{r.avg_latency_ms}ms</td>
+                      <td>
+                        {docResults.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            aria-expanded={expanded}
+                            onClick={() => setExpandedRunId(expanded ? null : r.id)}
+                          >
+                            {expanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+                            {expanded ? t.hideDetailsBtn : t.detailsBtn}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                    {expanded && (
+                      <tr>
+                        <td colSpan={8} style={{ background: "var(--surface-subtle)", padding: "0.75rem 0.9rem" }}>
+                          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                            {docResults.map((dr, idx) => (
+                              <div key={`${dr.document_id}-${idx}`} className="field-card" style={{ padding: "0.55rem 0.7rem" }}>
+                                <div className="field-head">
+                                  <strong className="mono" style={{ fontSize: "0.78rem" }}>
+                                    {dr.filename} ({dr.document_id})
+                                  </strong>
+                                  {dr.error ? (
+                                    <span className="badge badge-danger">{t.docErrorLabel}</span>
+                                  ) : (
+                                    <span className="badge badge-neutral mono">
+                                      {((dr.field_accuracy ?? 0) * 100).toFixed(0)}% | {dr.latency_ms ?? 0}ms
+                                    </span>
+                                  )}
+                                </div>
+                                {dr.error ? (
+                                  <span className="field-err-msg">{dr.error}</span>
+                                ) : dr.mismatches && dr.mismatches.length > 0 ? (
+                                  <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem", marginTop: "0.25rem", fontSize: "0.78rem" }}>
+                                    <strong>{t.mismatchLabel}:</strong>
+                                    {dr.mismatches.map((mm, mIdx) => (
+                                      <div key={`${mm.field}-${mIdx}`} className="mono">
+                                        {mm.field}: <span style={{ color: "var(--danger-ink)" }}>{String(mm.got ?? "")}</span> -&gt;{" "}
+                                        <span style={{ color: "#15803d" }}>{String(mm.expected ?? "")}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span style={{ fontSize: "0.76rem", color: "var(--ink-muted)" }}>{t.noMismatches}</span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
               {runs.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ color: "var(--ink-muted)", padding: "1.2rem" }}>
+                  <td colSpan={8} style={{ color: "var(--ink-muted)", padding: "1.2rem" }}>
                     {t.empty}
                   </td>
                 </tr>

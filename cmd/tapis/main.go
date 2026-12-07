@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -111,6 +114,15 @@ func (s *stringSliceFlag) Set(v string) error {
 	return nil
 }
 
+// parseFlags parses a subcommand FlagSet and treats -h/--help as a clean exit (help=true, err=nil).
+func parseFlags(fs *flag.FlagSet, args []string) (bool, error) {
+	err := fs.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return true, nil
+	}
+	return false, err
+}
+
 func runUp(args []string) error {
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	addr := fs.String("addr", ":8080", "HTTP listen address")
@@ -120,8 +132,10 @@ func runUp(args []string) error {
 	usersSpec := fs.String("users", "", "Optional multi-user RBAC spec 'user:pass:role,...' (defaults to TAPIS_USERS env)")
 	var pipelines stringSliceFlag
 	fs.Var(&pipelines, "pipeline", "Path to pipeline YAML file (repeatable)")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseFlags(fs, args); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 
 	if len(pipelines) == 0 {
@@ -186,6 +200,9 @@ func runUp(args []string) error {
 		Addr:              *addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return ctx
+		},
 	}
 
 	mode := "demo (configure BYOK in Settings UI or set GEMINI_API_KEY / ANTHROPIC_API_KEY / TAPIS_API_KEY)"
@@ -225,6 +242,7 @@ func runUp(args []string) error {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
 
 	select {
 	case err := <-errCh:
@@ -239,10 +257,20 @@ func runUp(args []string) error {
 }
 
 func runValidate(args []string) error {
-	if len(args) == 0 {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Usage: tapis validate <pipeline.yaml> [more.yaml...]")
+	}
+	if help, err := parseFlags(fs, args); err != nil {
+		return err
+	} else if help {
+		return nil
+	}
+	paths := fs.Args()
+	if len(paths) == 0 {
 		return fmt.Errorf("provide at least one pipeline YAML path")
 	}
-	for _, path := range args {
+	for _, path := range paths {
 		cfg, err := pipeline.LoadFile(path)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
@@ -262,20 +290,28 @@ func runIngest(args []string) error {
 	dirPath := fs.String("dir", "", "Path to a directory of files for batch ingestion")
 	concurrency := fs.Int("concurrency", 4, "Parallel upload workers when using --dir")
 	serverURL := fs.String("server", "http://localhost:8080", "Running Tapis server URL")
-	token := fs.String("token", "", "Optional Bearer token (defaults to TAPIS_AUTH_TOKEN env)")
-	if err := fs.Parse(args); err != nil {
+	token := fs.String("token", "", "Optional API token (defaults to TAPIS_AUTH_TOKEN env)")
+	username := fs.String("user", "", "Optional username when connecting to a multi-user RBAC server (TAPIS_USERS)")
+	if help, err := parseFlags(fs, args); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 	resolvedToken := strings.TrimSpace(*token)
 	if resolvedToken == "" {
 		resolvedToken = strings.TrimSpace(os.Getenv("TAPIS_AUTH_TOKEN"))
 	}
+	resolvedUser := strings.TrimSpace(*username)
 	if strings.TrimSpace(*filePath) == "" && strings.TrimSpace(*dirPath) == "" {
 		return fmt.Errorf("either --file or --dir is required")
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	client := &http.Client{Timeout: 90 * time.Second}
+
 	if *filePath != "" {
-		out, err := uploadSingleFile(*serverURL, *pipe, *filePath, resolvedToken, *autoRoute, *splitPDF)
+		out, err := uploadSingleFile(ctx, client, *serverURL, *pipe, *filePath, resolvedUser, resolvedToken, *autoRoute, *splitPDF)
 		if err != nil {
 			return err
 		}
@@ -325,26 +361,18 @@ func runIngest(args []string) error {
 		go func() {
 			defer wg.Done()
 			for f := range jobs {
-				out, err := uploadSingleFile(*serverURL, *pipe, f, resolvedToken, *autoRoute, *splitPDF)
+				if ctx.Err() != nil {
+					return
+				}
+				out, err := uploadSingleFile(ctx, client, *serverURL, *pipe, f, resolvedUser, resolvedToken, *autoRoute, *splitPDF)
 				mu.Lock()
 				if err != nil {
 					failedCount++
 					fmt.Printf("ERR  %s -> %v\n", filepath.Base(f), err)
 				} else {
 					okCount++
-					var res struct {
-						Document struct {
-							ID     string `json:"id"`
-							Status string `json:"status"`
-						} `json:"document"`
-						Deduplicated bool `json:"deduplicated"`
-					}
-					_ = json.Unmarshal(out, &res)
-					note := res.Document.Status
-					if res.Deduplicated {
-						note += " (dedup)"
-					}
-					fmt.Printf("OK   %s -> %s [%s]\n", filepath.Base(f), res.Document.ID, note)
+					id, note := summarizeIngestResponse(out)
+					fmt.Printf("OK   %s -> %s [%s]\n", filepath.Base(f), id, note)
 				}
 				mu.Unlock()
 			}
@@ -352,13 +380,65 @@ func runIngest(args []string) error {
 	}
 	wg.Wait()
 	fmt.Printf("\nBatch complete: %d ingested, %d failed (total %d)\n", okCount, failedCount, len(files))
+	if ctx.Err() != nil {
+		return fmt.Errorf("interrupted: %w", ctx.Err())
+	}
 	if failedCount > 0 {
 		return fmt.Errorf("%d file(s) failed", failedCount)
 	}
 	return nil
 }
 
-func uploadSingleFile(serverURL, pipe, filePath, token string, autoRoute, splitPDF bool) ([]byte, error) {
+func summarizeIngestResponse(out []byte) (string, string) {
+	var parsed struct {
+		RoutedPipeline string `json:"routed_pipeline"`
+		SplitCount     int    `json:"split_count"`
+		Deduplicated   bool   `json:"deduplicated"`
+		Document       struct {
+			ID           string `json:"id"`
+			Status       string `json:"status"`
+			Deduplicated bool   `json:"deduplicated"`
+			Document     *struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+			} `json:"document"`
+		} `json:"document"`
+	}
+	_ = json.Unmarshal(out, &parsed)
+
+	id := parsed.Document.ID
+	status := parsed.Document.Status
+	dedup := parsed.Deduplicated
+	if id == "" && parsed.Document.Document != nil {
+		id = parsed.Document.Document.ID
+		status = parsed.Document.Document.Status
+		dedup = dedup || parsed.Document.Deduplicated
+	}
+	if id == "" {
+		id = "(unknown)"
+	}
+	parts := make([]string, 0, 3)
+	if parsed.RoutedPipeline != "" {
+		parts = append(parts, "pipeline="+parsed.RoutedPipeline)
+	}
+	if status != "" {
+		parts = append(parts, status)
+	}
+	if parsed.SplitCount > 1 {
+		parts = append(parts, fmt.Sprintf("%d split pages", parsed.SplitCount))
+	}
+	if dedup {
+		parts = append(parts, "dedup")
+	}
+	return id, strings.Join(parts, ", ")
+}
+
+func uploadSingleFile(
+	ctx context.Context,
+	client *http.Client,
+	serverURL, pipe, filePath, username, token string,
+	autoRoute, splitPDF bool,
+) ([]byte, error) {
 	raw, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, err
@@ -376,30 +456,35 @@ func uploadSingleFile(serverURL, pipe, filePath, token string, autoRoute, splitP
 		return nil, err
 	}
 
-	endpoint := strings.TrimRight(serverURL, "/") + "/api/v1/pipelines/" + pipe + "/ingest"
+	endpoint := strings.TrimRight(serverURL, "/") + "/api/v1/pipelines/" + url.PathEscape(pipe) + "/ingest"
 	if autoRoute {
 		endpoint = strings.TrimRight(serverURL, "/") + "/api/v1/route/ingest"
 	}
 	if splitPDF {
 		endpoint += "?split=true"
 	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, &buf)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &buf)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		if username != "" {
+			req.Header.Set("X-Tapis-User", username)
+			req.Header.Set("X-Tapis-Token", token)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 	}
 
-	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 
 	out, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 300 {
+	if resp.StatusCode == http.StatusMultiStatus || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(out)))
 	}
 	return out, nil
@@ -412,8 +497,10 @@ func runEval(args []string) error {
 	provider := fs.String("provider", "", "Override provider (demo | gemini | anthropic | openai_compat)")
 	model := fs.String("model", "", "Override model identifier")
 	limit := fs.Int("limit", 50, "Max golden documents to evaluate")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseFlags(fs, args); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 
 	st, err := store.Open(*dbPath)
@@ -429,7 +516,8 @@ func runEval(args []string) error {
 		GeminiKey:    os.Getenv("GEMINI_API_KEY"),
 		AnthropicKey: os.Getenv("ANTHROPIC_API_KEY"),
 	})
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	if err := eng.LoadPersistedPipelines(ctx); err != nil {
 		return err
 	}
@@ -440,6 +528,9 @@ func runEval(args []string) error {
 
 	ext, resolvedModel, err := eng.SelectExtractorChecked(ctx, cfg, *provider, *model)
 	if err != nil {
+		return err
+	}
+	if err := eng.CheckMonthlyCap(ctx, ext); err != nil {
 		return err
 	}
 	run, err := eval.RunGolden(ctx, st, cfg, ext, resolvedModel, *limit)
@@ -461,8 +552,10 @@ func runEval(args []string) error {
 func runTemplates(args []string) error {
 	fs := flag.NewFlagSet("templates", flag.ContinueOnError)
 	category := fs.String("category", "", "Filter by category (global | apac | eu | logistics)")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseFlags(fs, args); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 	list, err := templates.List()
 	if err != nil {
@@ -487,8 +580,10 @@ func runInit(args []string) error {
 	tmplID := fs.String("template", "global/ap-invoice", "Template ID or pipeline name (run `tapis templates` to list)")
 	outPath := fs.String("out", "", "Output YAML file path (defaults to ./<pipeline>.yaml)")
 	force := fs.Bool("force", false, "Overwrite output file if it already exists")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseFlags(fs, args); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 	tmpl, ok, err := templates.Get(*tmplID)
 	if err != nil {
@@ -523,8 +618,10 @@ func runTest(args []string) error {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	pipePath := fs.String("pipeline", "", "Path to pipeline YAML file (optional if fixture specifies template_id)")
 	fixturePath := fs.String("fixture", "", "Path to JSON fixture file with pass/fail cases")
-	if err := fs.Parse(args); err != nil {
+	if help, err := parseFlags(fs, args); err != nil {
 		return err
+	} else if help {
+		return nil
 	}
 	if strings.TrimSpace(*fixturePath) == "" {
 		return fmt.Errorf("--fixture is required (e.g. tapis test --fixture templates/fixtures/eu-vat-invoice.json)")

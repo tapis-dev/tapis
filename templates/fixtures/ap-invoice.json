@@ -1,0 +1,59 @@
+{
+  "template_id": "global/ap-invoice",
+  "cases": [
+    {
+      "name": "standard AP invoice reconciles lines, tax, and dates cleanly",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "vendor_name": "Northstar Cloud Infrastructure Ltd",
+        "invoice_number": "INV-2026-4410",
+        "invoice_date": "2026-12-01",
+        "due_date": "2026-12-31",
+        "currency": "USD",
+        "subtotal": 1000.0,
+        "tax": 80.0,
+        "total": 1080.0,
+        "line_items": [
+          { "description": "Compute Nodes", "qty": 2, "unit_price": 500.0, "amount": 1000.0 }
+        ]
+      }
+    },
+    {
+      "name": "high-value $27,500 invoice passes math but triggers finance approval",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "vendor_name": "Global Hardware Supply Corp",
+        "invoice_number": "INV-2026-8800",
+        "invoice_date": "2026-12-02",
+        "due_date": "2027-01-01",
+        "currency": "USD",
+        "subtotal": 25000.0,
+        "tax": 2500.0,
+        "total": 27500.0,
+        "line_items": [
+          { "description": "Server Rack Bundle", "qty": 5, "unit_price": 5000.0, "amount": 25000.0 }
+        ]
+      }
+    },
+    {
+      "name": "due date earlier than invoice date and mismatched total intercepted",
+      "expect_pass": false,
+      "expect_rules": ["subtotal_plus_tax_equals_total", "due_date_not_before_invoice_date"],
+      "data": {
+        "vendor_name": "Broken Dates Inc",
+        "invoice_number": "INV-BAD-01",
+        "invoice_date": "2026-12-05",
+        "due_date": "2026-11-20",
+        "currency": "USD",
+        "subtotal": 500.0,
+        "tax": 50.0,
+        "total": 600.0,
+        "line_items": [
+          { "description": "Consulting", "qty": 1, "unit_price": 500.0, "amount": 500.0 }
+        ]
+      }
+    }
+  ]
+}

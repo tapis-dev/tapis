@@ -1,0 +1,60 @@
+{
+  "template_id": "global/purchase-order",
+  "cases": [
+    {
+      "name": "standard FOB purchase order auto-approves",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "po_number": "PO-2026-1001",
+        "buyer_name": "Apex Manufacturing Pte Ltd",
+        "supplier_name": "Pacific Components Sdn Bhd",
+        "order_date": "2026-12-01",
+        "delivery_date": "2026-12-20",
+        "currency": "USD",
+        "incoterms": "FOB",
+        "urgent_order": false,
+        "total_amount": 3500.0,
+        "line_items": [
+          { "sku": "CAP-100", "description": "Capacitor Reel", "qty": 10, "unit_price": 350.0, "amount": 3500.0 }
+        ]
+      }
+    },
+    {
+      "name": "urgent purchase order forces procurement lead review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "po_number": "PO-2026-1002",
+        "buyer_name": "Apex Manufacturing Pte Ltd",
+        "supplier_name": "Pacific Components Sdn Bhd",
+        "order_date": "2026-12-03",
+        "currency": "USD",
+        "incoterms": "DDP",
+        "urgent_order": true,
+        "total_amount": 1200.0,
+        "line_items": [
+          { "sku": "AIR-99", "description": "Expedited Replacement Valve", "qty": 2, "unit_price": 600.0, "amount": 1200.0 }
+        ]
+      }
+    },
+    {
+      "name": "invalid incoterms and mismatched line total rejected",
+      "expect_pass": false,
+      "expect_rules": ["schema_enum", "po_lines_sum_to_total"],
+      "data": {
+        "po_number": "PO-BAD-1",
+        "buyer_name": "Apex Manufacturing Pte Ltd",
+        "supplier_name": "Pacific Components Sdn Bhd",
+        "order_date": "2026-12-03",
+        "currency": "USD",
+        "incoterms": "UNKNOWN_TERM",
+        "urgent_order": false,
+        "total_amount": 900.0,
+        "line_items": [
+          { "sku": "X-1", "description": "Mismatch Part", "qty": 1, "unit_price": 500.0, "amount": 500.0 }
+        ]
+      }
+    }
+  ]
+}
