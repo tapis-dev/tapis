@@ -1,0 +1,159 @@
+package sink
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/tapis-dev/tapis/internal/pipeline"
+	"github.com/tapis-dev/tapis/internal/plugin"
+)
+
+// NewFromConfig builds a SinkPlugin from a pipeline SinkConfig.
+func NewFromConfig(cfg pipeline.SinkConfig) (plugin.SinkPlugin, error) {
+	switch cfg.Type {
+	case "jsonl":
+		return NewJSONL(cfg.Path), nil
+	case "webhook":
+		return NewWebhook(cfg.URL, cfg.Headers), nil
+	default:
+		return nil, fmt.Errorf("unsupported sink type %q", cfg.Type)
+	}
+}
+
+// JSONLSink appends idempotent JSON Lines records to a local file.
+type JSONLSink struct {
+	Path string
+	mu   sync.Mutex
+}
+
+func NewJSONL(path string) *JSONLSink {
+	return &JSONLSink{Path: path}
+}
+
+func (s *JSONLSink) Name() string { return "jsonl" }
+
+func (s *JSONLSink) Deliver(_ context.Context, idempotencyKey string, data map[string]any) (plugin.DeliveryResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
+		return plugin.DeliveryResult{}, fmt.Errorf("mkdir sink dir: %w", err)
+	}
+
+	// Idempotent check: skip duplicate write if idempotency_key already exists in file.
+	if existing, _ := s.hasKey(idempotencyKey); existing {
+		return plugin.DeliveryResult{
+			SinkType:       s.Name(),
+			IdempotencyKey: idempotencyKey,
+			StatusCode:     200,
+			Detail:         "already delivered (idempotent no-op)",
+		}, nil
+	}
+
+	f, err := os.OpenFile(s.Path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return plugin.DeliveryResult{}, err
+	}
+	defer f.Close()
+
+	envelope := map[string]any{
+		"idempotency_key": idempotencyKey,
+		"delivered_at":    time.Now().UTC().Format(time.RFC3339),
+		"data":            data,
+	}
+	line, err := json.Marshal(envelope)
+	if err != nil {
+		return plugin.DeliveryResult{}, err
+	}
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		return plugin.DeliveryResult{}, err
+	}
+	return plugin.DeliveryResult{
+		SinkType:       s.Name(),
+		IdempotencyKey: idempotencyKey,
+		StatusCode:     200,
+		Detail:         "appended to " + s.Path,
+	}, nil
+}
+
+func (s *JSONLSink) hasKey(key string) (bool, error) {
+	f, err := os.Open(s.Path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var row struct {
+			IdempotencyKey string `json:"idempotency_key"`
+		}
+		if json.Unmarshal(sc.Bytes(), &row) == nil && row.IdempotencyKey == key {
+			return true, nil
+		}
+	}
+	return false, sc.Err()
+}
+
+// WebhookSink delivers validated records via HTTP POST with an Idempotency-Key header.
+type WebhookSink struct {
+	URL     string
+	Headers map[string]string
+	Client  *http.Client
+}
+
+func NewWebhook(url string, headers map[string]string) *WebhookSink {
+	return &WebhookSink{
+		URL:     url,
+		Headers: headers,
+		Client:  &http.Client{Timeout: 20 * time.Second},
+	}
+}
+
+func (w *WebhookSink) Name() string { return "webhook" }
+
+func (w *WebhookSink) Deliver(ctx context.Context, idempotencyKey string, data map[string]any) (plugin.DeliveryResult, error) {
+	body, err := json.Marshal(map[string]any{
+		"idempotency_key": idempotencyKey,
+		"delivered_at":    time.Now().UTC().Format(time.RFC3339),
+		"data":            data,
+	})
+	if err != nil {
+		return plugin.DeliveryResult{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
+	if err != nil {
+		return plugin.DeliveryResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", idempotencyKey)
+	for k, v := range w.Headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := w.Client.Do(req)
+	if err != nil {
+		return plugin.DeliveryResult{}, err
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+
+	res := plugin.DeliveryResult{
+		SinkType:       w.Name(),
+		IdempotencyKey: idempotencyKey,
+		StatusCode:     resp.StatusCode,
+		Detail:         string(respBody),
+	}
+	if resp.StatusCode >= 300 {
+		return res, fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
+	}
+	return res, nil
+}

@@ -1,0 +1,36 @@
+.PHONY: all build build-web build-go test race vet check up clean
+
+BINARY := bin/tapis
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
+LDFLAGS := -s -w -X main.version=$(VERSION)
+
+all: build
+
+build-web:
+	cd web && pnpm install --frozen-lockfile || pnpm install
+	cd web && pnpm build
+	rm -rf internal/webui/dist/*
+	cp -R web/dist/* internal/webui/dist/
+	touch internal/webui/dist/.gitkeep
+
+build-go:
+	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/tapis
+
+build: build-web build-go
+
+test:
+	go test ./...
+
+race:
+	go test -race -count=1 ./...
+
+vet:
+	go vet ./...
+
+check: vet race
+
+up: build
+	./$(BINARY) up --pipeline examples/pipelines/supplier_invoices.yaml
+
+clean:
+	rm -rf bin/ data/ tapis.db tapis.db-shm tapis.db-wal web/dist/

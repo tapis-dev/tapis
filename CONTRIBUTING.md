@@ -1,0 +1,60 @@
+# Contributing to Tapis
+
+Thank you for considering contributing to **Tapis** (`tapis.dev`)!
+
+We welcome bug reports, hard document test cases, UI improvements, documentation fixes, and new plugins (`SourcePlugin`, `ExtractorPlugin`, `ValidatorPlugin`, `SinkPlugin`).
+
+## Local Development Setup
+
+Requirements:
+- Go 1.24+
+- Node.js 20+ and `pnpm` 9+ (only needed when editing `web/`)
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/tapis-dev/tapis.git
+cd tapis
+
+# 2. Run all Go tests with the race detector
+make test
+
+# 3. Build frontend + single Go binary
+make build
+
+# 4. Start Tapis locally with the sample invoice pipeline
+./bin/tapis up --pipeline examples/pipelines/supplier_invoices.yaml
+```
+
+For frontend hot-reload during UI development:
+
+```bash
+# Terminal 1: Go API server on :8080
+go run ./cmd/tapis up --pipeline examples/pipelines/supplier_invoices.yaml
+
+# Terminal 2: Vite dev server on :5173 (proxies /api to :8080)
+cd web && pnpm install && pnpm dev
+```
+
+## Architectural Principles
+
+To keep Tapis clean, fast, and universally useful:
+
+1. **Keep the core vendor-agnostic**: Region-specific tax rules, ERP adapters, or proprietary connectors belong in plugins implementing `internal/plugin/interfaces.go`, never hardcoded inside the core state machine.
+2. **Deterministic validation first**: Never rely solely on an LLM's self-reported confidence score when a mathematical or structural invariant can be checked deterministically.
+3. **Zero-CGO single binary**: Keep `go build ./cmd/tapis` working without C toolchains (`CGO_ENABLED=0`).
+4. **Tests required**: Every bug fix or new validator/sink must include table-driven unit tests passing under `go test -race ./...`.
+
+## Pull Request Workflow
+
+1. Fork the repo and create a descriptive branch (`feat/postgres-sink`, `fix/subtotal-tolerance`).
+2. Keep commits focused and well-scoped.
+3. Run `make check` (`go vet ./...`, `go test -race ./...`, and web typecheck/build if `web/` changed).
+4. Open a Pull Request using the PR template and link any related issue.
+
+## Challenging Tapis with Messy Documents
+
+Real-world messy PDFs and mobile photos are the best fuel for improving Tapis. If you have a redacted sample document (multilingual receipts, skewed scans, multi-page tables) that trips up extraction or validation, please open a **Hard Document Challenge** issue with redacted fixtures.
+
+## Code of Conduct
+
+Please note that this project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).

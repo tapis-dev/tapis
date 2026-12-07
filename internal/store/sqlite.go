@@ -1,0 +1,571 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/tapis-dev/tapis/internal/plugin"
+	"github.com/tapis-dev/tapis/internal/store/migrations"
+	_ "modernc.org/sqlite"
+)
+
+const (
+	StatusIngested       = "INGESTED"
+	StatusExtracting     = "EXTRACTING"
+	StatusValidating     = "VALIDATING"
+	StatusNeedsReview    = "NEEDS_REVIEW"
+	StatusApprovedAuto   = "APPROVED_AUTO"
+	StatusApprovedHuman  = "APPROVED_HUMAN"
+	StatusRejected       = "REJECTED"
+	StatusDelivering     = "DELIVERING"
+	StatusDelivered      = "DELIVERED"
+	StatusDeliveryFailed = "DELIVERY_FAILED"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type PipelineRecord struct {
+	Name        string `json:"name"`
+	Version     int    `json:"version"`
+	Description string `json:"description"`
+	ConfigYAML  string `json:"config_yaml"`
+	Enabled     bool   `json:"enabled"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+type DocumentRecord struct {
+	ID             string            `json:"id"`
+	PipelineName   string            `json:"pipeline_name"`
+	SHA256         string            `json:"sha256"`
+	Filename       string            `json:"filename"`
+	ContentType    string            `json:"content_type"`
+	BlobPath       string            `json:"blob_path"`
+	SourceMeta     map[string]string `json:"source_meta"`
+	Status         string            `json:"status"`
+	VendorKey      string            `json:"vendor_key"`
+	IdempotencyKey string            `json:"idempotency_key"`
+	FinalData      map[string]any    `json:"final_data"`
+	RejectReason   string            `json:"reject_reason,omitempty"`
+	CreatedAt      string            `json:"created_at"`
+	UpdatedAt      string            `json:"updated_at"`
+}
+
+type ExtractionRecord struct {
+	ID               string                        `json:"id"`
+	DocumentID       string                        `json:"document_id"`
+	Attempt          int                           `json:"attempt"`
+	Model            string                        `json:"model"`
+	Data             map[string]any                `json:"data"`
+	Confidences      map[string]float64            `json:"confidences"`
+	BoundingBoxes    map[string]plugin.BoundingBox `json:"bounding_boxes,omitempty"`
+	ValidationErrors []plugin.ValidationError      `json:"validation_errors"`
+	MinConfidence    float64                       `json:"min_confidence"`
+	TokenCostUSD     float64                       `json:"token_cost_usd"`
+	LatencyMS        int64                         `json:"latency_ms"`
+	CreatedAt        string                        `json:"created_at"`
+}
+
+type CorrectionRecord struct {
+	ID           string         `json:"id"`
+	PipelineName string         `json:"pipeline_name"`
+	VendorKey    string         `json:"vendor_key"`
+	DocumentID   string         `json:"document_id"`
+	BeforeData   map[string]any `json:"before_data"`
+	AfterData    map[string]any `json:"after_data"`
+	DiffFields   []string       `json:"diff_fields"`
+	Note         string         `json:"note,omitempty"`
+	Reviewer     string         `json:"reviewer"`
+	CreatedAt    string         `json:"created_at"`
+}
+
+type DeliveryRecord struct {
+	ID             string `json:"id"`
+	DocumentID     string `json:"document_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+	SinkType       string `json:"sink_type"`
+	Status         string `json:"status"`
+	Attempts       int    `json:"attempts"`
+	StatusCode     int    `json:"status_code"`
+	Detail         string `json:"detail,omitempty"`
+	LastError      string `json:"last_error,omitempty"`
+	CreatedAt      string `json:"created_at"`
+	UpdatedAt      string `json:"updated_at"`
+}
+
+type Metrics struct {
+	TotalDocuments   int     `json:"total_documents"`
+	NeedsReview      int     `json:"needs_review"`
+	AutoApproved     int     `json:"auto_approved"`
+	HumanApproved    int     `json:"human_approved"`
+	Delivered        int     `json:"delivered"`
+	Rejected         int     `json:"rejected"`
+	DeliveryFailed   int     `json:"delivery_failed"`
+	STPRate          float64 `json:"stp_rate"`
+	TotalCorrections int     `json:"total_corrections"`
+	TotalCostUSD     float64 `json:"total_cost_usd"`
+}
+
+// Store wraps SQLite persistence for Tapis.
+type Store struct {
+	db *sql.DB
+}
+
+// Open initializes a pure-Go SQLite store with WAL mode and runs embedded migrations.
+func Open(path string) (*Store, error) {
+	if path != ":memory:" && !strings.HasPrefix(path, "file:") {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, fmt.Errorf("create db directory: %w", err)
+		}
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+	}
+	// Single writer connection keeps SQLite lock-free under concurrent HTTP requests.
+	db.SetMaxOpenConns(1)
+
+	pragmas := []string{
+		"PRAGMA journal_mode=WAL;",
+		"PRAGMA foreign_keys=ON;",
+		"PRAGMA busy_timeout=5000;",
+		"PRAGMA synchronous=NORMAL;",
+	}
+	for _, p := range pragmas {
+		if _, err := db.Exec(p); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("exec pragma %q: %w", p, err)
+		}
+	}
+
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	entries, err := fs.ReadDir(migrations.FS, ".")
+	if err != nil {
+		return fmt.Errorf("read migrations: %w", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			return fmt.Errorf("read migration %s: %w", name, err)
+		}
+		if _, err := s.db.Exec(string(raw)); err != nil {
+			return fmt.Errorf("apply migration %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func nowUTC() string {
+	return time.Now().UTC().Format(time.RFC3339Nano)
+}
+
+func (s *Store) UpsertPipeline(ctx context.Context, rec PipelineRecord) error {
+	now := nowUTC()
+	enabled := 0
+	if rec.Enabled {
+		enabled = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO pipelines (name, version, description, config_yaml, enabled, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET
+			version = excluded.version,
+			description = excluded.description,
+			config_yaml = excluded.config_yaml,
+			enabled = excluded.enabled,
+			updated_at = excluded.updated_at
+	`, rec.Name, rec.Version, rec.Description, rec.ConfigYAML, enabled, now, now)
+	return err
+}
+
+func (s *Store) ListPipelines(ctx context.Context) ([]PipelineRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT name, version, description, config_yaml, enabled, created_at, updated_at
+		FROM pipelines ORDER BY name ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]PipelineRecord, 0)
+	for rows.Next() {
+		var r PipelineRecord
+		var enabled int
+		if err := rows.Scan(&r.Name, &r.Version, &r.Description, &r.ConfigYAML, &enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		r.Enabled = enabled == 1
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) FindDocumentBySHA256(ctx context.Context, pipelineName, sha256 string) (*DocumentRecord, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
+		       status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
+		FROM documents WHERE pipeline_name = ? AND sha256 = ?
+	`, pipelineName, sha256)
+	return scanDocument(row)
+}
+
+func (s *Store) HasOtherDocumentWithIdempotencyKey(ctx context.Context, pipelineName, idempotencyKey, excludeDocID string) (bool, error) {
+	if strings.TrimSpace(idempotencyKey) == "" {
+		return false, nil
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(1) FROM documents
+		WHERE pipeline_name = ? AND idempotency_key = ? AND id != ? AND status != ?
+	`, pipelineName, idempotencyKey, excludeDocID, StatusRejected).Scan(&count)
+	return count > 0, err
+}
+
+func (s *Store) CreateDocument(ctx context.Context, doc DocumentRecord) error {
+	now := nowUTC()
+	metaBytes, _ := json.Marshal(doc.SourceMeta)
+	if len(metaBytes) == 0 || string(metaBytes) == "null" {
+		metaBytes = []byte("{}")
+	}
+	finalBytes, _ := json.Marshal(doc.FinalData)
+	if len(finalBytes) == 0 || string(finalBytes) == "null" {
+		finalBytes = []byte("{}")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO documents (
+			id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
+			status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, doc.ID, doc.PipelineName, doc.SHA256, doc.Filename, doc.ContentType, doc.BlobPath,
+		string(metaBytes), doc.Status, doc.VendorKey, doc.IdempotencyKey, string(finalBytes),
+		doc.RejectReason, now, now)
+	return err
+}
+
+func (s *Store) UpdateDocumentState(ctx context.Context, docID, status, vendorKey, idempotencyKey string, finalData map[string]any, rejectReason string) error {
+	finalBytes, _ := json.Marshal(finalData)
+	if len(finalBytes) == 0 || string(finalBytes) == "null" {
+		finalBytes = []byte("{}")
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE documents
+		SET status = ?, vendor_key = ?, idempotency_key = ?, final_json = ?, reject_reason = ?, updated_at = ?
+		WHERE id = ?
+	`, status, vendorKey, idempotencyKey, string(finalBytes), rejectReason, nowUTC(), docID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) GetDocument(ctx context.Context, docID string) (*DocumentRecord, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
+		       status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
+		FROM documents WHERE id = ?
+	`, docID)
+	return scanDocument(row)
+}
+
+func (s *Store) ListDocuments(ctx context.Context, pipelineName, status string, limit int) ([]DocumentRecord, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var clauses []string
+	var args []any
+	if pipelineName != "" {
+		clauses = append(clauses, "pipeline_name = ?")
+		args = append(args, pipelineName)
+	}
+	if status != "" {
+		clauses = append(clauses, "status = ?")
+		args = append(args, status)
+	}
+	query := `
+		SELECT id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
+		       status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
+		FROM documents
+	`
+	if len(clauses) > 0 {
+		query += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	query += " ORDER BY created_at DESC LIMIT ?"
+	args = append(args, limit)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]DocumentRecord, 0)
+	for rows.Next() {
+		doc, err := scanDocument(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *doc)
+	}
+	return out, rows.Err()
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanDocument(row rowScanner) (*DocumentRecord, error) {
+	var d DocumentRecord
+	var metaRaw, finalRaw string
+	err := row.Scan(
+		&d.ID, &d.PipelineName, &d.SHA256, &d.Filename, &d.ContentType, &d.BlobPath,
+		&metaRaw, &d.Status, &d.VendorKey, &d.IdempotencyKey, &finalRaw, &d.RejectReason,
+		&d.CreatedAt, &d.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(metaRaw), &d.SourceMeta)
+	_ = json.Unmarshal([]byte(finalRaw), &d.FinalData)
+	if d.SourceMeta == nil {
+		d.SourceMeta = map[string]string{}
+	}
+	if d.FinalData == nil {
+		d.FinalData = map[string]any{}
+	}
+	return &d, nil
+}
+
+func (s *Store) SaveExtraction(ctx context.Context, rec ExtractionRecord) error {
+	dataBytes, _ := json.Marshal(rec.Data)
+	confBytes, _ := json.Marshal(rec.Confidences)
+	bboxBytes, _ := json.Marshal(rec.BoundingBoxes)
+	valBytes, _ := json.Marshal(rec.ValidationErrors)
+	if string(valBytes) == "null" {
+		valBytes = []byte("[]")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO extractions (
+			id, document_id, attempt, model, extracted_json, confidence_json, bbox_json,
+			validation_errors, min_confidence, token_cost_usd, latency_ms, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.DocumentID, rec.Attempt, rec.Model, string(dataBytes), string(confBytes),
+		string(bboxBytes), string(valBytes), rec.MinConfidence, rec.TokenCostUSD, rec.LatencyMS, nowUTC())
+	return err
+}
+
+func (s *Store) GetLatestExtraction(ctx context.Context, docID string) (*ExtractionRecord, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, document_id, attempt, model, extracted_json, confidence_json, bbox_json,
+		       validation_errors, min_confidence, token_cost_usd, latency_ms, created_at
+		FROM extractions WHERE document_id = ? ORDER BY attempt DESC LIMIT 1
+	`, docID)
+	var r ExtractionRecord
+	var dataRaw, confRaw, bboxRaw, valRaw string
+	err := row.Scan(
+		&r.ID, &r.DocumentID, &r.Attempt, &r.Model, &dataRaw, &confRaw, &bboxRaw,
+		&valRaw, &r.MinConfidence, &r.TokenCostUSD, &r.LatencyMS, &r.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(dataRaw), &r.Data)
+	_ = json.Unmarshal([]byte(confRaw), &r.Confidences)
+	_ = json.Unmarshal([]byte(bboxRaw), &r.BoundingBoxes)
+	_ = json.Unmarshal([]byte(valRaw), &r.ValidationErrors)
+	if r.ValidationErrors == nil {
+		r.ValidationErrors = []plugin.ValidationError{}
+	}
+	return &r, nil
+}
+
+func (s *Store) SaveCorrection(ctx context.Context, rec CorrectionRecord) error {
+	beforeBytes, _ := json.Marshal(rec.BeforeData)
+	afterBytes, _ := json.Marshal(rec.AfterData)
+	diffBytes, _ := json.Marshal(rec.DiffFields)
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO corrections (
+			id, pipeline_name, vendor_key, document_id, before_json, after_json,
+			diff_fields, note, reviewer, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.PipelineName, rec.VendorKey, rec.DocumentID, string(beforeBytes),
+		string(afterBytes), string(diffBytes), rec.Note, rec.Reviewer, nowUTC())
+	return err
+}
+
+func (s *Store) ListVendorHints(ctx context.Context, pipelineName, vendorKey string, limit int) ([]plugin.CorrectionHint, error) {
+	if limit <= 0 {
+		limit = 3
+	}
+	var rows *sql.Rows
+	var err error
+	if strings.TrimSpace(vendorKey) != "" {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT vendor_key, before_json, after_json, diff_fields, note
+			FROM corrections
+			WHERE pipeline_name = ? AND vendor_key = ?
+			ORDER BY created_at DESC LIMIT ?
+		`, pipelineName, vendorKey, limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT vendor_key, before_json, after_json, diff_fields, note
+			FROM corrections
+			WHERE pipeline_name = ?
+			ORDER BY created_at DESC LIMIT ?
+		`, pipelineName, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hints := make([]plugin.CorrectionHint, 0)
+	for rows.Next() {
+		var vk, beforeRaw, afterRaw, diffRaw, note string
+		if err := rows.Scan(&vk, &beforeRaw, &afterRaw, &diffRaw, &note); err != nil {
+			return nil, err
+		}
+		var beforeMap, afterMap map[string]any
+		var diffFields []string
+		_ = json.Unmarshal([]byte(beforeRaw), &beforeMap)
+		_ = json.Unmarshal([]byte(afterRaw), &afterMap)
+		_ = json.Unmarshal([]byte(diffRaw), &diffFields)
+		field := ""
+		var beforeVal, afterVal any
+		if len(diffFields) > 0 {
+			field = diffFields[0]
+			beforeVal = beforeMap[field]
+			afterVal = afterMap[field]
+		}
+		hints = append(hints, plugin.CorrectionHint{
+			VendorKey:   vk,
+			Field:       field,
+			BeforeValue: beforeVal,
+			AfterValue:  afterVal,
+			Note:        note,
+			BeforeJSON:  beforeMap,
+			AfterJSON:   afterMap,
+		})
+	}
+	return hints, rows.Err()
+}
+
+func (s *Store) UpsertDelivery(ctx context.Context, rec DeliveryRecord) error {
+	now := nowUTC()
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO deliveries (
+			id, document_id, idempotency_key, sink_type, status, attempts,
+			status_code, detail, last_error, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(idempotency_key, sink_type) DO UPDATE SET
+			status = excluded.status,
+			attempts = deliveries.attempts + 1,
+			status_code = excluded.status_code,
+			detail = excluded.detail,
+			last_error = excluded.last_error,
+			updated_at = excluded.updated_at
+	`, rec.ID, rec.DocumentID, rec.IdempotencyKey, rec.SinkType, rec.Status, rec.Attempts,
+		rec.StatusCode, rec.Detail, rec.LastError, now, now)
+	return err
+}
+
+func (s *Store) GetMetrics(ctx context.Context, pipelineName string) (Metrics, error) {
+	var m Metrics
+	filter := ""
+	args := []any{}
+	if pipelineName != "" {
+		filter = " WHERE pipeline_name = ?"
+		args = append(args, pipelineName)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(1) FROM documents`+filter+` GROUP BY status`, args...)
+	if err != nil {
+		return m, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var st string
+		var cnt int
+		if err := rows.Scan(&st, &cnt); err != nil {
+			return m, err
+		}
+		m.TotalDocuments += cnt
+		switch st {
+		case StatusNeedsReview:
+			m.NeedsReview += cnt
+		case StatusApprovedAuto:
+			m.AutoApproved += cnt
+		case StatusApprovedHuman:
+			m.HumanApproved += cnt
+		case StatusDelivered:
+			m.Delivered += cnt
+		case StatusRejected:
+			m.Rejected += cnt
+		case StatusDeliveryFailed:
+			m.DeliveryFailed += cnt
+		}
+	}
+	// Count how many delivered docs had zero corrections (auto straight-through).
+	var autoDelivered int
+	if pipelineName != "" {
+		_ = s.db.QueryRowContext(ctx, `
+			SELECT COUNT(1) FROM documents d
+			WHERE d.pipeline_name = ? AND d.status = ?
+			  AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.document_id = d.id)
+		`, pipelineName, StatusDelivered).Scan(&autoDelivered)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM corrections WHERE pipeline_name = ?`, pipelineName).Scan(&m.TotalCorrections)
+		_ = s.db.QueryRowContext(ctx, `
+			SELECT COALESCE(SUM(e.token_cost_usd), 0)
+			FROM extractions e JOIN documents d ON d.id = e.document_id
+			WHERE d.pipeline_name = ?
+		`, pipelineName).Scan(&m.TotalCostUSD)
+	} else {
+		_ = s.db.QueryRowContext(ctx, `
+			SELECT COUNT(1) FROM documents d
+			WHERE d.status = ?
+			  AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.document_id = d.id)
+		`, StatusDelivered).Scan(&autoDelivered)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM corrections`).Scan(&m.TotalCorrections)
+		_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(token_cost_usd), 0) FROM extractions`).Scan(&m.TotalCostUSD)
+	}
+	m.AutoApproved += autoDelivered
+	m.HumanApproved += (m.Delivered - autoDelivered)
+	if m.TotalDocuments > 0 {
+		m.STPRate = float64(m.AutoApproved) / float64(m.TotalDocuments)
+	}
+	return m, nil
+}

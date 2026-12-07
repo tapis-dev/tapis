@@ -1,0 +1,33 @@
+name: Hard Document Challenge
+description: Submit a redacted messy PDF, skewed photo, or multilingual receipt to help improve Tapis
+labels: ["hard-document", "good-first-issue"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy Reminder:** Please redact all real PII, bank account numbers, and customer names before uploading!
+  - type: dropdown
+    id: doc-type
+    attributes:
+      label: Document Type
+      options:
+        - Supplier Invoice / Receipt
+        - Delivery Order (DO) / Packing List
+        - Bank Statement
+        - Purchase Order / Contract
+        - Multilingual / Handwritten Form
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: failure-mode
+    attributes:
+      label: What tripped up extraction or validation?
+      placeholder: "e.g., Skewed mobile photo, multi-page line items, mixed English/Malay/Chinese headers, stamped totals..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected-json
+    attributes:
+      label: Expected JSON output
+      render: json

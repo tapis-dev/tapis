@@ -1,0 +1,81 @@
+pipeline: supplier_invoices
+version: 1
+description: "Extract supplier invoices, verify line-item & tax math deterministically, and route discrepancies to visual HITL review."
+
+extractor:
+  provider: auto # auto (BYOK OpenAI-compat if TAPIS_API_KEY is set, else built-in demo) | openai_compat | demo
+  model: gpt-4o-mini
+  use_vendor_memory: true
+
+schema:
+  vendor_name:
+    type: string
+    required: true
+    description: "Legal or trading name of the supplier"
+  invoice_no:
+    type: string
+    required: true
+    description: "Supplier invoice number (not delivery order number)"
+  invoice_date:
+    type: date
+    required: true
+    description: "Invoice issue date in YYYY-MM-DD format"
+  currency:
+    type: string
+    default: "USD"
+    description: "ISO 4217 currency code (e.g. USD, MYR, SGD)"
+  line_items:
+    type: array
+    description: "Itemized invoice lines"
+    items:
+      description: { type: string }
+      qty: { type: number }
+      unit_price: { type: number }
+      amount: { type: number }
+  subtotal:
+    type: number
+    required: true
+    description: "Sum of line item amounts before tax"
+  tax:
+    type: number
+    default: 0
+    description: "Tax amount (SST / GST / VAT)"
+  total:
+    type: number
+    required: true
+    description: "Final grand total payable"
+
+validators:
+  - name: line_items_match_subtotal
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: subtotal
+    tolerance: 0.01
+    message: "Line item amounts do not sum to subtotal"
+  - name: grand_total_math
+    type: add_match
+    left_fields: [subtotal, tax]
+    target_field: total
+    tolerance: 0.01
+    message: "Subtotal + tax does not equal grand total"
+  - name: positive_total
+    type: gt
+    field: total
+    value: 0
+    message: "Grand total must be greater than zero"
+  - name: reasonable_invoice_date
+    type: date_range
+    field: invoice_date
+    max_past_days: 730
+    max_future_days: 7
+    message: "Invoice date is outside acceptable range"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+
+sink:
+  type: jsonl
+  path: ./data/delivered_invoices.jsonl
+  idempotency_key: "{{vendor_name}}:{{invoice_no}}"

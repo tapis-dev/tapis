@@ -1,0 +1,30 @@
+# Binaries & build artifacts
+/bin/
+*.exe
+*.out
+*.test
+
+# Local runtime data & SQLite files
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.jsonl
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Frontend build & dependencies
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp

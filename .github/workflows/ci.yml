@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  go-test:
+    name: Go Vet & Race Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Vet
+        run: go vet ./...
+      - name: Test with race detector
+        run: go test -race -count=1 ./...
+
+  web-and-binary:
+    name: Web Build & Static Binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: web/pnpm-lock.yaml
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Build frontend
+        working-directory: web
+        run: |
+          pnpm install
+          pnpm build
+      - name: Copy built assets and build zero-CGO binary
+        run: |
+          rm -rf internal/webui/dist/*
+          cp -R web/dist/* internal/webui/dist/
+          CGO_ENABLED=0 go build -o bin/tapis ./cmd/tapis
+          ./bin/tapis validate examples/pipelines/supplier_invoices.yaml

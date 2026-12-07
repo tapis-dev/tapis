@@ -1,0 +1,27 @@
+name: Bug Report
+description: Report a bug in Tapis CLI, extraction engine, validators, or Review UI
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. Run `tapis up --pipeline ...`
+        2. Upload ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tapis Version & OS
+      placeholder: "tapis v0.1.0, macOS arm64 / Linux amd64"
+    validations:
+      required: true

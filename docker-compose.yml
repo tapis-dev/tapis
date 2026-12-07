@@ -1,0 +1,17 @@
+services:
+  tapis:
+    build: .
+    container_name: tapis
+    ports:
+      - "8080:8080"
+    environment:
+      # Optional BYOK vision model configuration (leave empty to use built-in demo extractor)
+      - TAPIS_API_BASE=${TAPIS_API_BASE:-}
+      - TAPIS_API_KEY=${TAPIS_API_KEY:-}
+      - TAPIS_MODEL=${TAPIS_MODEL:-gpt-4o-mini}
+    volumes:
+      - tapis_data:/data
+      - ./examples/pipelines:/app/examples/pipelines:ro
+
+volumes:
+  tapis_data:
