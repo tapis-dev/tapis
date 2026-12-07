@@ -22,6 +22,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/eval"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/store"
+	"github.com/tapis-dev/tapis/templates"
 )
 
 var version = "0.2.0-dev"
@@ -53,6 +54,16 @@ func main() {
 			fmt.Fprintf(os.Stderr, "tapis eval: %v\n", err)
 			os.Exit(1)
 		}
+	case "templates":
+		if err := runTemplates(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "tapis templates: %v\n", err)
+			os.Exit(1)
+		}
+	case "init":
+		if err := runInit(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "tapis init: %v\n", err)
+			os.Exit(1)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("tapis %s (tapis.dev)\n", version)
 	case "help", "-h", "--help":
@@ -69,14 +80,18 @@ func printUsage() {
 
 Usage:
   tapis up [flags]          Start Tapis server and embedded Visual HITL Review Workbench
+  tapis templates           List embedded global & regional workflow YAML templates
+  tapis init [flags]        Scaffold a local pipeline YAML from an embedded template
   tapis validate <file...>  Validate one or more declarative pipeline YAML files
   tapis ingest [flags]      Send a single file or whole directory (--dir) to a running Tapis server
   tapis eval [flags]        Run golden-dataset regression eval against approved documents
   tapis version             Print version information
 
 Examples:
-  tapis up --pipeline examples/pipelines/supplier_invoices.yaml
-  tapis validate examples/pipelines/*.yaml
+  tapis templates
+  tapis init --template apac/my-sst-einvoice --out ./my_invoice.yaml
+  tapis up --pipeline ./my_invoice.yaml
+  tapis validate examples/pipelines/*.yaml templates/*/*.yaml
   tapis ingest --pipeline supplier_invoices --dir ./invoices --concurrency 4
   tapis eval --pipeline supplier_invoices --provider demo`)
 }
@@ -94,6 +109,7 @@ func runUp(args []string) error {
 	addr := fs.String("addr", ":8080", "HTTP listen address")
 	dbPath := fs.String("db", "./data/tapis.db", "SQLite database path")
 	dataDir := fs.String("data-dir", "./data", "Directory for uploaded blobs and default sinks")
+	authToken := fs.String("auth-token", "", "Optional access token to lock the UI & API (defaults to TAPIS_AUTH_TOKEN env)")
 	var pipelines stringSliceFlag
 	fs.Var(&pipelines, "pipeline", "Path to pipeline YAML file (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -142,6 +158,13 @@ func runUp(args []string) error {
 	}
 
 	srv := api.NewServer(st, eng, version)
+	resolvedAuth := strings.TrimSpace(*authToken)
+	if resolvedAuth == "" {
+		resolvedAuth = strings.TrimSpace(os.Getenv("TAPIS_AUTH_TOKEN"))
+	}
+	if resolvedAuth != "" {
+		srv.SetAuthToken(resolvedAuth)
+	}
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),
@@ -163,8 +186,13 @@ func runUp(args []string) error {
 	} else if !strings.HasPrefix(url, "http") {
 		url = "http://" + url
 	}
+	authStatus := "disabled (local dev mode; set TAPIS_AUTH_TOKEN to lock)"
+	if resolvedAuth != "" {
+		authStatus = "enabled (token & signed session cookie required)"
+	}
 	fmt.Printf("\ntapis %s listening on %s\n", version, url)
 	fmt.Printf("  extractor : %s\n", mode)
+	fmt.Printf("  auth      : %s\n", authStatus)
 	fmt.Printf("  database  : %s\n", *dbPath)
 	fmt.Printf("  workbench : %s\n\n", url)
 
@@ -213,15 +241,20 @@ func runIngest(args []string) error {
 	dirPath := fs.String("dir", "", "Path to a directory of files for batch ingestion")
 	concurrency := fs.Int("concurrency", 4, "Parallel upload workers when using --dir")
 	serverURL := fs.String("server", "http://localhost:8080", "Running Tapis server URL")
+	token := fs.String("token", "", "Optional Bearer token (defaults to TAPIS_AUTH_TOKEN env)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	resolvedToken := strings.TrimSpace(*token)
+	if resolvedToken == "" {
+		resolvedToken = strings.TrimSpace(os.Getenv("TAPIS_AUTH_TOKEN"))
 	}
 	if strings.TrimSpace(*filePath) == "" && strings.TrimSpace(*dirPath) == "" {
 		return fmt.Errorf("either --file or --dir is required")
 	}
 
 	if *filePath != "" {
-		out, err := uploadSingleFile(*serverURL, *pipe, *filePath)
+		out, err := uploadSingleFile(*serverURL, *pipe, *filePath, resolvedToken)
 		if err != nil {
 			return err
 		}
@@ -271,7 +304,7 @@ func runIngest(args []string) error {
 		go func() {
 			defer wg.Done()
 			for f := range jobs {
-				out, err := uploadSingleFile(*serverURL, *pipe, f)
+				out, err := uploadSingleFile(*serverURL, *pipe, f, resolvedToken)
 				mu.Lock()
 				if err != nil {
 					failedCount++
@@ -304,7 +337,7 @@ func runIngest(args []string) error {
 	return nil
 }
 
-func uploadSingleFile(serverURL, pipe, filePath string) ([]byte, error) {
+func uploadSingleFile(serverURL, pipe, filePath, token string) ([]byte, error) {
 	raw, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, err
@@ -328,6 +361,9 @@ func uploadSingleFile(serverURL, pipe, filePath string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
 	if err != nil {
@@ -389,5 +425,66 @@ func runEval(args []string) error {
 	fmt.Printf("  validator pass  : %.1f%%\n", run.ValidatorPass*100)
 	fmt.Printf("  total cost      : $%.4f\n", run.TotalCostUSD)
 	fmt.Printf("  avg latency     : %dms\n", run.AvgLatencyMS)
+	return nil
+}
+
+func runTemplates(args []string) error {
+	fs := flag.NewFlagSet("templates", flag.ContinueOnError)
+	category := fs.String("category", "", "Filter by category (global | apac | eu | logistics)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	list, err := templates.List()
+	if err != nil {
+		return err
+	}
+	catFilter := strings.ToLower(strings.TrimSpace(*category))
+	fmt.Printf("%-26s %-10s %-7s %-6s %s\n", "TEMPLATE ID", "CATEGORY", "FIELDS", "RULES", "TITLE")
+	fmt.Println(strings.Repeat("-", 84))
+	for _, t := range list {
+		if catFilter != "" && strings.ToLower(t.Category) != catFilter {
+			continue
+		}
+		fmt.Printf("%-26s %-10s %-7d %-6d %s\n", t.ID, t.Category, t.FieldCount, t.RuleCount, t.Title)
+	}
+	fmt.Println("\nScaffold any template with:")
+	fmt.Println("  tapis init --template <TEMPLATE ID> --out ./pipeline.yaml")
+	return nil
+}
+
+func runInit(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	tmplID := fs.String("template", "global/ap-invoice", "Template ID or pipeline name (run `tapis templates` to list)")
+	outPath := fs.String("out", "", "Output YAML file path (defaults to ./<pipeline>.yaml)")
+	force := fs.Bool("force", false, "Overwrite output file if it already exists")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	tmpl, ok, err := templates.Get(*tmplID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("unknown template %q (run `tapis templates` to list available templates)", *tmplID)
+	}
+	target := strings.TrimSpace(*outPath)
+	if target == "" {
+		target = tmpl.Pipeline + ".yaml"
+	}
+	if !*force {
+		if _, err := os.Stat(target); err == nil {
+			return fmt.Errorf("file %s already exists (pass --force to overwrite)", target)
+		}
+	}
+	if dir := filepath.Dir(target); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(target, []byte(tmpl.RawYAML), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("Created %s from template %s (%s)\n", target, tmpl.ID, tmpl.Title)
+	fmt.Printf("Run it immediately:\n  tapis up --pipeline %s\n", target)
 	return nil
 }

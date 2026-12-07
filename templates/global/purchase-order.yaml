@@ -1,0 +1,88 @@
+pipeline: purchase_order
+version: 1
+description: "Global procurement purchase order with Incoterms enum, urgency flag, and line-item sum validation."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  use_vendor_memory: true
+
+schema:
+  po_number:
+    type: string
+    required: true
+    description: "Purchase order number"
+  buyer_name:
+    type: string
+    required: true
+    description: "Ordering company name"
+  supplier_name:
+    type: string
+    required: true
+    description: "Vendor or supplier legal name"
+  order_date:
+    type: date
+    required: true
+    description: "PO issue date (YYYY-MM-DD)"
+  delivery_date:
+    type: date
+    description: "Requested delivery date (YYYY-MM-DD)"
+  currency:
+    type: string
+    required: true
+    default: "USD"
+    enum: ["USD", "EUR", "GBP", "MYR", "SGD", "CNY", "JPY"]
+  incoterms:
+    type: string
+    default: "EXW"
+    enum: ["EXW", "FOB", "CIF", "DAP", "DDP", "FCA"]
+    description: "Standard ICC Incoterms delivery rule"
+  urgent_order:
+    type: boolean
+    default: false
+    description: "True if marked rush or expedited delivery"
+  total_amount:
+    type: number
+    required: true
+    description: "Total authorized purchase order value"
+  line_items:
+    type: array
+    description: "Ordered items and quantities"
+    items:
+      sku: { type: string }
+      description: { type: string }
+      qty: { type: number }
+      unit_price: { type: number }
+      amount: { type: number }
+
+validators:
+  - name: po_lines_sum_to_total
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: total_amount
+    tolerance: 0.05
+    message: "PO line item sum must match total_amount"
+
+  - name: positive_po_total
+    type: gt
+    field: total_amount
+    value: 0
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  require_review_if:
+    - field: urgent_order
+      op: eq
+      value: true
+      message: "Urgent purchase orders require procurement review"
+
+sink:
+  type: jsonl
+  path: "./data/purchase_order.jsonl"
+  idempotency_key: "{{ buyer_name }}::{{ po_number }}"

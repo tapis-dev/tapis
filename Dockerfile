@@ -2,7 +2,7 @@
 FROM node:22-alpine AS web-builder
 RUN corepack enable && corepack prepare pnpm@latest --activate
 WORKDIR /src/web
-COPY web/package.json web/pnpm-lock.yaml* ./
+COPY web/package.json web/pnpm-lock.yaml* web/pnpm-workspace.yaml* ./
 RUN pnpm install
 COPY web/ ./
 RUN pnpm build
@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags "-s -w" -o /out/tapis ./cmd/tapis
 
 # Stage 3: Minimal runtime image
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 tapis
+RUN apk add --no-cache ca-certificates tzdata poppler-utils && adduser -D -u 10001 tapis
 USER tapis
 WORKDIR /app
 COPY --from=go-builder /out/tapis /usr/local/bin/tapis

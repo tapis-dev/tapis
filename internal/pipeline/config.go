@@ -54,33 +54,57 @@ type FieldSpec struct {
 	Required    bool                 `yaml:"required,omitempty" json:"required,omitempty"`
 	Default     any                  `yaml:"default,omitempty" json:"default,omitempty"`
 	Description string               `yaml:"description,omitempty" json:"description,omitempty"`
+	Enum        []string             `yaml:"enum,omitempty" json:"enum,omitempty"`
 	Items       map[string]FieldSpec `yaml:"items,omitempty" json:"items,omitempty"`
 }
 
+// ConditionSpec gates a validator rule so it only evaluates when a document matches a condition
+// (for example, checking regional tax ratios only when currency == "MYR" or tax > 0).
+type ConditionSpec struct {
+	Field  string   `yaml:"field" json:"field"`
+	Equals string   `yaml:"equals,omitempty" json:"equals,omitempty"`
+	GT     *float64 `yaml:"gt,omitempty" json:"gt,omitempty"`
+	GTE    *float64 `yaml:"gte,omitempty" json:"gte,omitempty"`
+}
+
 type ValidatorRule struct {
-	Name          string   `yaml:"name" json:"name"`
-	Type          string   `yaml:"type" json:"type"`
-	Field         string   `yaml:"field,omitempty" json:"field,omitempty"`
-	ArrayField    string   `yaml:"array_field,omitempty" json:"array_field,omitempty"`
-	ItemField     string   `yaml:"item_field,omitempty" json:"item_field,omitempty"`
-	LeftFields    []string `yaml:"left_fields,omitempty" json:"left_fields,omitempty"`
-	TargetField   string   `yaml:"target_field,omitempty" json:"target_field,omitempty"`
-	Tolerance     float64  `yaml:"tolerance,omitempty" json:"tolerance,omitempty"`
-	Value         float64  `yaml:"value,omitempty" json:"value,omitempty"`
-	Pattern       string   `yaml:"pattern,omitempty" json:"pattern,omitempty"`
-	MaxPastDays    int      `yaml:"max_past_days,omitempty" json:"max_past_days,omitempty"`
-	MaxFutureDays  int      `yaml:"max_future_days,omitempty" json:"max_future_days,omitempty"`
-	TargetPipeline string   `yaml:"target_pipeline,omitempty" json:"target_pipeline,omitempty"`
-	MatchField     string   `yaml:"match_field,omitempty" json:"match_field,omitempty"`
-	CompareField   string   `yaml:"compare_field,omitempty" json:"compare_field,omitempty"`
-	CompareTarget  string   `yaml:"compare_target,omitempty" json:"compare_target,omitempty"`
-	TolerancePct   float64  `yaml:"tolerance_pct,omitempty" json:"tolerance_pct,omitempty"`
-	Message        string   `yaml:"message,omitempty" json:"message,omitempty"`
+	Name             string         `yaml:"name" json:"name"`
+	Type             string         `yaml:"type" json:"type"`
+	When             *ConditionSpec `yaml:"when,omitempty" json:"when,omitempty"`
+	Field            string         `yaml:"field,omitempty" json:"field,omitempty"`
+	DenominatorField string         `yaml:"denominator_field,omitempty" json:"denominator_field,omitempty"`
+	AllowedRatios    []float64      `yaml:"allowed_ratios,omitempty" json:"allowed_ratios,omitempty"`
+	AllowedValues    []string       `yaml:"allowed_values,omitempty" json:"allowed_values,omitempty"`
+	ArrayField       string         `yaml:"array_field,omitempty" json:"array_field,omitempty"`
+	ItemField        string         `yaml:"item_field,omitempty" json:"item_field,omitempty"`
+	LeftFields       []string       `yaml:"left_fields,omitempty" json:"left_fields,omitempty"`
+	TargetField      string         `yaml:"target_field,omitempty" json:"target_field,omitempty"`
+	Tolerance        float64        `yaml:"tolerance,omitempty" json:"tolerance,omitempty"`
+	Value            float64        `yaml:"value,omitempty" json:"value,omitempty"`
+	Pattern          string         `yaml:"pattern,omitempty" json:"pattern,omitempty"`
+	MaxPastDays      int            `yaml:"max_past_days,omitempty" json:"max_past_days,omitempty"`
+	MaxFutureDays    int            `yaml:"max_future_days,omitempty" json:"max_future_days,omitempty"`
+	TargetPipeline   string         `yaml:"target_pipeline,omitempty" json:"target_pipeline,omitempty"`
+	MatchField       string         `yaml:"match_field,omitempty" json:"match_field,omitempty"`
+	CompareField     string         `yaml:"compare_field,omitempty" json:"compare_field,omitempty"`
+	CompareTarget    string         `yaml:"compare_target,omitempty" json:"compare_target,omitempty"`
+	TolerancePct     float64        `yaml:"tolerance_pct,omitempty" json:"tolerance_pct,omitempty"`
+	Message          string         `yaml:"message,omitempty" json:"message,omitempty"`
+}
+
+// ReviewTrigger forces a document into the HITL review queue whenever a policy threshold fires,
+// even when all deterministic math and schema validations pass.
+type ReviewTrigger struct {
+	Field   string `yaml:"field" json:"field"`
+	Op      string `yaml:"op" json:"op"` // gt | gte | lt | lte | eq
+	Value   any    `yaml:"value" json:"value"`
+	Message string `yaml:"message,omitempty" json:"message,omitempty"`
 }
 
 type RoutingConfig struct {
-	MinConfidence float64 `yaml:"min_confidence" json:"min_confidence"`
-	OnDuplicate   string  `yaml:"on_duplicate" json:"on_duplicate"` // review_queue | skip
+	MinConfidence   float64         `yaml:"min_confidence" json:"min_confidence"`
+	OnDuplicate     string          `yaml:"on_duplicate" json:"on_duplicate"` // review_queue | skip
+	RequireReviewIf []ReviewTrigger `yaml:"require_review_if,omitempty" json:"require_review_if,omitempty"`
 }
 
 type SinkConfig struct {
@@ -246,8 +270,26 @@ func (c *Config) Validate() error {
 			if rule.Field == "" || rule.TargetPipeline == "" || rule.MatchField == "" {
 				return fmt.Errorf("validator %q (lookup) requires field, target_pipeline, and match_field", rule.Name)
 			}
+		case "ratio_in":
+			if rule.Field == "" || rule.DenominatorField == "" || len(rule.AllowedRatios) == 0 {
+				return fmt.Errorf("validator %q (ratio_in) requires field, denominator_field, and allowed_ratios", rule.Name)
+			}
+		case "in_set":
+			if rule.Field == "" || len(rule.AllowedValues) == 0 {
+				return fmt.Errorf("validator %q (in_set) requires field and allowed_values", rule.Name)
+			}
 		default:
 			return fmt.Errorf("validator %q has unsupported type %q", rule.Name, rule.Type)
+		}
+	}
+	for i, trig := range c.Routing.RequireReviewIf {
+		if strings.TrimSpace(trig.Field) == "" {
+			return fmt.Errorf("routing.require_review_if[%d] requires field", i)
+		}
+		switch trig.Op {
+		case "gt", "gte", "lt", "lte", "eq":
+		default:
+			return fmt.Errorf("routing.require_review_if[%d] has unsupported op %q (use gt, gte, lt, lte, eq)", i, trig.Op)
 		}
 	}
 	switch c.Sink.Type {
@@ -297,10 +339,17 @@ func (c *Config) SchemaAsMap() map[string]any {
 		if v.Default != nil {
 			entry["default"] = v.Default
 		}
+		if len(v.Enum) > 0 {
+			entry["enum"] = v.Enum
+		}
 		if len(v.Items) > 0 {
 			items := make(map[string]any, len(v.Items))
 			for ik, iv := range v.Items {
-				items[ik] = map[string]any{"type": iv.Type, "description": iv.Description}
+				itemEntry := map[string]any{"type": iv.Type, "description": iv.Description}
+				if len(iv.Enum) > 0 {
+					itemEntry["enum"] = iv.Enum
+				}
+				items[ik] = itemEntry
 			}
 			entry["items"] = items
 		}

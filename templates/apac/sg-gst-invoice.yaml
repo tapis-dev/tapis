@@ -1,0 +1,99 @@
+pipeline: sg_gst_invoice
+version: 1
+description: "Singapore IRAS GST tax invoice with UEN format validation and conditional 9% GST ratio check."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+
+schema:
+  vendor_name:
+    type: string
+    required: true
+    description: "Singapore Pte Ltd or supplier legal name"
+  supplier_uen:
+    type: string
+    required: true
+    description: "ACRA Unique Entity Number (e.g., 201912345K)"
+  invoice_number:
+    type: string
+    required: true
+  invoice_date:
+    type: date
+    required: true
+  currency:
+    type: string
+    required: true
+    default: "SGD"
+    enum: ["SGD", "USD", "MYR", "EUR"]
+  gst_registered:
+    type: boolean
+    default: true
+    description: "True if supplier charges Singapore GST"
+  subtotal:
+    type: number
+    required: true
+  gst_amount:
+    type: number
+    default: 0
+  total:
+    type: number
+    required: true
+  line_items:
+    type: array
+    items:
+      description: { type: string }
+      qty: { type: number }
+      unit_price: { type: number }
+      amount: { type: number }
+
+validators:
+  - name: acra_uen_format
+    type: regex
+    field: supplier_uen
+    pattern: "^([0-9]{8,9}[A-Z]|[TSR][0-9]{2}[A-Z]{2}[0-9]{4}[A-Z])$"
+    message: "Supplier UEN must match ACRA format"
+
+  - name: lines_sum_subtotal
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: subtotal
+    tolerance: 0.02
+
+  - name: subtotal_plus_gst_equals_total
+    type: add_match
+    left_fields: [subtotal, gst_amount]
+    target_field: total
+    tolerance: 0.02
+
+  - name: iras_gst_nine_percent
+    type: ratio_in
+    when:
+      field: gst_amount
+      gt: 0
+    field: gst_amount
+    denominator_field: subtotal
+    allowed_ratios: [0.09]
+    tolerance: 0.005
+    message: "Singapore GST must match statutory 9% rate"
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+  require_review_if:
+    - field: total
+      op: gte
+      value: 15000
+      message: "Invoices >= SGD 15,000 require finance approval"
+
+sink:
+  type: jsonl
+  path: "./data/sg_gst_invoice.jsonl"
+  idempotency_key: "{{ supplier_uen }}::{{ invoice_number }}"

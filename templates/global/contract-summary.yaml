@@ -1,0 +1,79 @@
+pipeline: contract_summary
+version: 1
+description: "Commercial & SaaS contract metadata extraction with renewal traps, jurisdiction enum, and legal review triggers."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+
+schema:
+  counterparty_name:
+    type: string
+    required: true
+    description: "Legal name of the vendor or customer signing the agreement"
+  contract_title:
+    type: string
+    required: true
+    description: "Agreement title (e.g., Master Services Agreement, Order Form)"
+  contract_type:
+    type: string
+    required: true
+    default: "MSA"
+    enum: ["MSA", "SaaS", "NDA", "DPA", "SOW", "Lease", "Employment"]
+  effective_date:
+    type: date
+    required: true
+    description: "Contract start date (YYYY-MM-DD)"
+  expiration_date:
+    type: date
+    description: "Contract end date (YYYY-MM-DD)"
+  currency:
+    type: string
+    default: "USD"
+    enum: ["USD", "EUR", "GBP", "MYR", "SGD", "AUD"]
+  annual_contract_value:
+    type: number
+    default: 0
+    description: "Annualized committed fee or contract value"
+  auto_renew:
+    type: boolean
+    default: false
+    description: "True if agreement automatically renews unless cancelled in advance"
+  notice_period_days:
+    type: number
+    default: 30
+    description: "Required days notice prior to non-renewal"
+  governing_law:
+    type: string
+    default: "Delaware"
+    enum: ["Delaware", "New York", "England & Wales", "Singapore", "Malaysia", "Germany", "Other"]
+
+validators:
+  - name: non_negative_acv
+    type: gte
+    field: annual_contract_value
+    value: 0
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  require_review_if:
+    - field: annual_contract_value
+      op: gte
+      value: 50000
+      message: "Contracts >= 50,000 ACV require legal & finance approval"
+    - field: auto_renew
+      op: eq
+      value: true
+      message: "Auto-renewing agreements must be confirmed before archiving"
+
+sink:
+  type: jsonl
+  path: "./data/contract_summary.jsonl"
+  idempotency_key: "{{ counterparty_name }}::{{ contract_title }}::{{ effective_date }}"

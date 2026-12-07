@@ -1,0 +1,90 @@
+pipeline: bill_of_lading
+version: 1
+description: "Ocean freight Bill of Lading (B/L) with dynamic containers table, freight terms enum, and hazmat review trigger."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+
+schema:
+  bl_number:
+    type: string
+    required: true
+    description: "Carrier Bill of Lading number"
+  carrier_name:
+    type: string
+    required: true
+    description: "Ocean shipping line or NVOCC name"
+  shipper:
+    type: string
+    required: true
+  consignee:
+    type: string
+    required: true
+  vessel_voyage:
+    type: string
+    required: true
+    description: "Vessel name and voyage identifier"
+  port_of_loading:
+    type: string
+    required: true
+  port_of_discharge:
+    type: string
+    required: true
+  shipped_on_board_date:
+    type: date
+    required: true
+  freight_terms:
+    type: string
+    default: "PREPAID"
+    enum: ["PREPAID", "COLLECT", "PAYABLE_AT_DESTINATION"]
+  hazardous_cargo:
+    type: boolean
+    default: false
+    description: "True if IMDG dangerous goods / hazmat declarations are present"
+  total_gross_weight_kg:
+    type: number
+    required: true
+  containers:
+    type: array
+    description: "Container numbers, seals, and gross weights"
+    items:
+      container_no: { type: string }
+      seal_no: { type: string }
+      size_type: { type: string }
+      packages: { type: number }
+      weight_kg: { type: number }
+
+validators:
+  - name: container_weights_match_total
+    type: sum_match
+    array_field: containers
+    item_field: weight_kg
+    target_field: total_gross_weight_kg
+    tolerance: 5.0
+    message: "Sum of container weights must match total gross weight (kg)"
+
+  - name: positive_weight
+    type: gt
+    field: total_gross_weight_kg
+    value: 0
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  require_review_if:
+    - field: hazardous_cargo
+      op: eq
+      value: true
+      message: "Hazardous / IMDG cargo B/L requires compliance officer review"
+
+sink:
+  type: jsonl
+  path: "./data/bill_of_lading.jsonl"
+  idempotency_key: "{{ carrier_name }}::{{ bl_number }}"

@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Global Open-Source Launch Sprint (Universal Templates, Conditional Rules, Auth Lock & PDF Bridge)**:
+  - **Universal Schema & Conditional Rules Engine**: Added `enum` schema constraints, conditional `when` guards on any validator, `ratio_in` tax/rate band checks, `in_set` membership validators, and `routing.require_review_if` policy risk triggers (forces HITL review on thresholds like `total >= 10000` or `hazardous_cargo == true` even when math passes).
+  - **Embedded Global Workflow Template Registry (`templates/`)**: Shipped 8 validated templates across `global/` (`ap-invoice`, `purchase-order`, `bank-statement`, `contract-summary`), `apac/` (`my-sst-einvoice`, `sg-gst-invoice`), `eu/` (`eu-vat-invoice`), and `logistics/` (`bill-of-lading`), exposed via `GET /api/v1/templates`, CLI (`tapis templates`, `tapis init --template <id>`), and an interactive **Workflow Template Gallery** in YAML Pipeline Studio.
+  - **Universal Schema-Driven Frontend (`web/`)**: Replaced hardcoded `line_items` table with dynamic editable tables for any `type: "array"` schema field (`transactions`, `containers`, `line_items`, etc.), accessible `<select>` controls for `enum` fields, and checkbox toggles for `boolean` fields.
+  - **Optional Self-Hosted Auth Lock (`TAPIS_AUTH_TOKEN` / `--auth-token`)**: Zero-auth localhost mode by default; constant-time Bearer, `X-Tapis-Token`, HTTP Basic, and HMAC-SHA256 signed HttpOnly session cookie auth + Acid-Swiss Unlock screen when configured.
+  - **OpenAI-Compatible PDF Rasterizer & Pure-Go Text Bridge**: Automatically rasterizes up to 4 PDF pages via `pdftoppm` (`poppler-utils` preinstalled in `Dockerfile`) into PNG `image_url` blocks for OpenAI/OpenRouter/Ollama, with a pure-Go PDF FlateDecode text-stream extraction fallback when `pdftoppm` is absent.
 - **Milestone A (Real-World PDF & Live Studio)**:
   - Multi-page **PDF.js (`pdfjs-dist`) canvas viewer** with page navigation and field bounding-box overlays directly on PDF pages.
   - **Live YAML Pipeline Studio** (`POST /api/v1/pipelines`, `DELETE /api/v1/pipelines/{name}`): create, validate, persist, and hot-reload pipelines live without restarting Tapis.

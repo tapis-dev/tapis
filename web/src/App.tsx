@@ -12,6 +12,8 @@ import {
   FileCode2,
   FlaskConical,
   Inbox,
+  Lock,
+  LogOut,
   Plus,
   RefreshCw,
   RotateCw,
@@ -37,7 +39,7 @@ import type {
   DeliveryRecord,
   DocumentDetail,
   DocumentRecord,
-  LineItem,
+  FieldSpec,
   Metrics,
   PipelineConfig,
   ValidationError,
@@ -60,6 +62,44 @@ const ORDERED_FIELDS = [
   "total",
   "total_qty",
 ];
+
+const ORDERED_ARRAY_COLS = [
+  "tx_date",
+  "container_no",
+  "seal_no",
+  "size_type",
+  "classification_code",
+  "sku",
+  "reference",
+  "description",
+  "packages",
+  "qty",
+  "unit_price",
+  "weight_kg",
+  "amount",
+  "running_balance",
+];
+
+function orderedItemColumns(items?: Record<string, FieldSpec>): Array<[string, FieldSpec]> {
+  if (!items) return [];
+  const keys = Object.keys(items);
+  const sorted = [
+    ...ORDERED_ARRAY_COLS.filter((k) => keys.includes(k)),
+    ...keys.filter((k) => !ORDERED_ARRAY_COLS.includes(k)).sort(),
+  ];
+  return sorted.map((k) => [k, items[k]]);
+}
+
+function toBool(v: unknown): boolean {
+  if (typeof v === "boolean") return v;
+  if (typeof v === "string") return v.trim().toLowerCase() === "true" || v.trim() === "1";
+  if (typeof v === "number") return v !== 0;
+  return false;
+}
+
+function humanizeField(name: string): string {
+  return name.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 function toNum(v: unknown): number {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
@@ -122,6 +162,14 @@ function queueTone(status: string): string {
 }
 
 export default function App() {
+  const [authChecked, setAuthChecked] = useState<boolean>(false);
+  const [authRequired, setAuthRequired] = useState<boolean>(false);
+  const [authenticated, setAuthenticated] = useState<boolean>(true);
+  const [authInput, setAuthInput] = useState<string>("");
+  const [authError, setAuthError] = useState<string>("");
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const authInputId = useId();
+
   const [activeTab, setActiveTab] = useState<ActiveTab>("workbench");
   const [pipelines, setPipelines] = useState<PipelineConfig[]>([]);
   const [activePipeline, setActivePipeline] = useState<string>("supplier_invoices");
@@ -199,8 +247,55 @@ export default function App() {
   );
 
   useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/v1/auth/status");
+        if (res.ok && !cancelled) {
+          const j = await res.json();
+          setAuthRequired(Boolean(j.auth_required));
+          setAuthenticated(Boolean(j.authenticated));
+        }
+      } finally {
+        if (!cancelled) setAuthChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authChecked || (authRequired && !authenticated)) return;
     void fetchOverview(activePipeline, statusFilter);
-  }, [activePipeline, statusFilter, fetchOverview]);
+  }, [authChecked, authRequired, authenticated, activePipeline, statusFilter, fetchOverview]);
+
+  const handleAuthUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const res = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: authInput }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setAuthError(j.error || "Invalid access token");
+        return;
+      }
+      setAuthInput("");
+      setAuthenticated(true);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleAuthLogout = async () => {
+    await fetch("/api/v1/auth/logout", { method: "POST" });
+    setAuthenticated(false);
+  };
 
   useEffect(() => {
     if (!selectedId) {
@@ -254,47 +349,53 @@ export default function App() {
     });
   }, [detail, errorByField]);
 
-  const lineItems: LineItem[] = useMemo(() => {
-    if (!Array.isArray(formData.line_items)) return [];
-    return (formData.line_items as Array<Record<string, unknown>>).map((row) => ({
-      description: String(row.description ?? ""),
-      qty: toNum(row.qty),
-      unit_price: toNum(row.unit_price),
-      amount: toNum(row.amount),
-    }));
-  }, [formData.line_items]);
+  const arrayFields = useMemo(() => {
+    const schema = detail?.pipeline?.schema ?? {};
+    return Object.entries(schema)
+      .filter(([, spec]) => spec.type === "array")
+      .sort(([a], [b]) => a.localeCompare(b));
+  }, [detail]);
 
   const mathProof = useMemo(() => {
     const schema = detail?.pipeline?.schema ?? {};
-    if ("subtotal" in schema && "total" in schema) {
-      const sub = toNum(formData.subtotal);
-      const tax = toNum(formData.tax);
-      const tot = toNum(formData.total);
-      const lineSum = lineItems.reduce((acc, r) => acc + r.amount, 0);
+    const rawLines = Array.isArray(formData.line_items)
+      ? (formData.line_items as Array<Record<string, unknown>>)
+      : [];
+    const taxKey = "tax" in schema ? "tax" : "sst_amount" in schema ? "sst_amount" : "gst_amount" in schema ? "gst_amount" : "vat_amount" in schema ? "vat_amount" : null;
+    const subKey = "subtotal" in schema ? "subtotal" : "net_amount" in schema ? "net_amount" : null;
+    const totKey = "total" in schema ? "total" : "gross_total" in schema ? "gross_total" : null;
+
+    if (subKey && totKey && taxKey) {
+      const sub = toNum(formData[subKey]);
+      const tax = toNum(formData[taxKey]);
+      const tot = toNum(formData[totKey]);
+      const lineSum = rawLines.reduce((acc, r) => acc + toNum(r.amount), 0);
       const expected = +(sub + tax).toFixed(2);
       const diff = +(tot - expected).toFixed(2);
-      const lineDiff = lineItems.length > 0 ? +(sub - lineSum).toFixed(2) : 0;
-      const matched = Math.abs(diff) <= 0.01 && Math.abs(lineDiff) <= 0.01;
+      const lineDiff = rawLines.length > 0 ? +(sub - lineSum).toFixed(2) : 0;
+      const matched = Math.abs(diff) <= 0.02 && Math.abs(lineDiff) <= 0.02;
       return {
         kind: "money" as const,
+        taxKey,
         matched,
-        summary: `Subtotal ${sub.toFixed(2)} + Tax ${tax.toFixed(2)} = ${expected.toFixed(2)} vs Total ${tot.toFixed(2)}`,
+        summary: `${humanizeField(subKey)} ${sub.toFixed(2)} + ${humanizeField(taxKey)} ${tax.toFixed(2)} = ${expected.toFixed(2)} vs ${humanizeField(totKey)} ${tot.toFixed(2)}`,
         suggestedTax: +(tot - sub).toFixed(2),
       };
     }
-    if ("total_qty" in schema && lineItems.length > 0) {
-      const qtySum = lineItems.reduce((acc, r) => acc + r.qty, 0);
+    if ("total_qty" in schema && rawLines.length > 0) {
+      const qtySum = rawLines.reduce((acc, r) => acc + toNum(r.qty), 0);
       const totQty = toNum(formData.total_qty);
       const diff = +(qtySum - totQty).toFixed(2);
       return {
         kind: "qty" as const,
+        taxKey: "total_qty",
         matched: Math.abs(diff) <= 0.001,
         summary: `Line Qty Sum ${qtySum} vs Total Qty ${totQty}`,
         suggestedQty: qtySum,
       };
     }
     return null;
-  }, [detail, formData, lineItems]);
+  }, [detail, formData]);
 
   const handleLoadSample = async () => {
     setBusy(true);
@@ -376,6 +477,20 @@ export default function App() {
         if (spec.type === "number" && typeof payload[k] === "string") {
           const parsed = Number(String(payload[k]).replace(/,/g, "").trim());
           if (!Number.isNaN(parsed)) payload[k] = parsed;
+        } else if (spec.type === "boolean") {
+          payload[k] = toBool(payload[k]);
+        } else if (spec.type === "array" && Array.isArray(payload[k]) && spec.items) {
+          payload[k] = (payload[k] as Array<Record<string, unknown>>).map((row) => {
+            const cleaned: Record<string, unknown> = { ...row };
+            for (const [ck, cspec] of Object.entries(spec.items ?? {})) {
+              if (cspec.type === "number") {
+                cleaned[ck] = toNum(cleaned[ck]);
+              } else if (cspec.type === "boolean") {
+                cleaned[ck] = toBool(cleaned[ck]);
+              }
+            }
+            return cleaned;
+          });
         }
       }
       const res = await fetch(
@@ -484,32 +599,57 @@ export default function App() {
     }
   };
 
-  const updateLineItem = (idx: number, key: keyof LineItem, rawVal: string) => {
-    const next = lineItems.map((row, i) => {
-      if (i !== idx) return row;
-      if (key === "description") return { ...row, description: rawVal };
-      const num = toNum(rawVal);
-      const updated = { ...row, [key]: num };
-      if (key === "qty" || key === "unit_price") {
-        updated.amount = +(updated.qty * updated.unit_price).toFixed(2);
+  const updateArrayCell = (
+    fieldName: string,
+    rowIdx: number,
+    colKey: string,
+    colSpec: FieldSpec,
+    rawVal: string | boolean
+  ) => {
+    setFormData((prev) => {
+      const current = Array.isArray(prev[fieldName])
+        ? [...(prev[fieldName] as Array<Record<string, unknown>>)]
+        : [];
+      const row = { ...(current[rowIdx] ?? {}) };
+      if (colSpec.type === "boolean") {
+        row[colKey] = Boolean(rawVal);
+      } else if (colSpec.type === "number") {
+        row[colKey] = rawVal;
+        if ((colKey === "qty" || colKey === "unit_price") && "amount" in row) {
+          const q = toNum(colKey === "qty" ? rawVal : row.qty);
+          const u = toNum(colKey === "unit_price" ? rawVal : row.unit_price);
+          row.amount = +(q * u).toFixed(2);
+        }
+      } else {
+        row[colKey] = String(rawVal);
       }
-      return updated;
+      current[rowIdx] = row;
+      return { ...prev, [fieldName]: current };
     });
-    setFormData((prev) => ({ ...prev, line_items: next }));
   };
 
-  const addLineItem = () => {
-    setFormData((prev) => ({
-      ...prev,
-      line_items: [...lineItems, { description: "", qty: 1, unit_price: 0, amount: 0 }],
-    }));
+  const addArrayRow = (fieldName: string, items?: Record<string, FieldSpec>) => {
+    const emptyRow: Record<string, unknown> = {};
+    for (const [k, spec] of Object.entries(items ?? {})) {
+      if (spec.type === "number") emptyRow[k] = k === "qty" ? 1 : 0;
+      else if (spec.type === "boolean") emptyRow[k] = false;
+      else emptyRow[k] = "";
+    }
+    setFormData((prev) => {
+      const current = Array.isArray(prev[fieldName])
+        ? (prev[fieldName] as Array<Record<string, unknown>>)
+        : [];
+      return { ...prev, [fieldName]: [...current, emptyRow] };
+    });
   };
 
-  const removeLineItem = (idx: number) => {
-    setFormData((prev) => ({
-      ...prev,
-      line_items: lineItems.filter((_, i) => i !== idx),
-    }));
+  const removeArrayRow = (fieldName: string, rowIdx: number) => {
+    setFormData((prev) => {
+      const current = Array.isArray(prev[fieldName])
+        ? (prev[fieldName] as Array<Record<string, unknown>>)
+        : [];
+      return { ...prev, [fieldName]: current.filter((_, i) => i !== rowIdx) };
+    });
   };
 
   useEffect(() => {
@@ -572,6 +712,54 @@ export default function App() {
       : activeTab === "evals"
       ? "Golden Dataset Evals"
       : "BYOK Providers & Settings";
+
+  if (!authChecked) {
+    return (
+      <main className="auth-shell dot-canvas">
+        <div className="auth-card" style={{ alignItems: "center", textAlign: "center" }}>
+          <TapisMark />
+          <p>Connecting to Tapis workbench...</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (authRequired && !authenticated) {
+    return (
+      <main className="auth-shell dot-canvas">
+        <form className="auth-card" onSubmit={(e) => void handleAuthUnlock(e)}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+            <TapisMark />
+            <div>
+              <h1>Tapis Access Lock</h1>
+              <p>Protected self-hosted instance (TAPIS_AUTH_TOKEN)</p>
+            </div>
+          </div>
+          {authError && (
+            <div role="alert" className="validation-banner">
+              {authError}
+            </div>
+          )}
+          <div className="field-card">
+            <label htmlFor={authInputId}>Access Token</label>
+            <input
+              id={authInputId}
+              type="password"
+              autoComplete="current-password"
+              required
+              placeholder="Paste your TAPIS_AUTH_TOKEN"
+              value={authInput}
+              onChange={(e) => setAuthInput(e.target.value)}
+            />
+          </div>
+          <button type="submit" className="btn btn-neon" disabled={authBusy}>
+            <Lock size={15} aria-hidden="true" />
+            {authBusy ? "Verifying..." : "Unlock Workbench"}
+          </button>
+        </form>
+      </main>
+    );
+  }
 
   return (
     <div
@@ -689,6 +877,17 @@ export default function App() {
           >
             <RefreshCw size={18} aria-hidden="true" />
           </button>
+          {authRequired && (
+            <button
+              type="button"
+              className="rail-btn"
+              aria-label="Lock workbench"
+              title="Lock / Sign Out"
+              onClick={() => void handleAuthLogout()}
+            >
+              <LogOut size={18} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </aside>
 
@@ -1086,14 +1285,14 @@ export default function App() {
                               onClick={() => {
                                 setFormData((prev) => ({
                                   ...prev,
-                                  tax: mathProof.suggestedTax,
+                                  [mathProof.taxKey]: mathProof.suggestedTax,
                                 }));
                                 setValidationErrors((prev) =>
                                   prev.filter((e) => e.rule !== "grand_total_math")
                                 );
                               }}
                             >
-                              Set tax = {mathProof.suggestedTax.toFixed(2)}
+                              Set {mathProof.taxKey} = {mathProof.suggestedTax.toFixed(2)}
                             </button>
                           )}
                           {!mathProof.matched && mathProof.kind === "qty" && (
@@ -1139,31 +1338,91 @@ export default function App() {
                                   </span>
                                 )}
                               </div>
-                              <input
-                                id={inputId}
-                                name={field}
-                                type={spec?.type === "date" ? "date" : "text"}
-                                inputMode={spec?.type === "number" ? "decimal" : undefined}
-                                spellCheck={false}
-                                required={Boolean(spec?.required)}
-                                aria-invalid={hasIssue ? "true" : undefined}
-                                aria-describedby={errs.length > 0 ? errId : undefined}
-                                value={
-                                  formData[field] === undefined || formData[field] === null
-                                    ? ""
-                                    : String(formData[field])
-                                }
-                                onFocus={() => setActiveField(field)}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setFormData((prev) => ({ ...prev, [field]: val }));
-                                  if (errs.length > 0) {
-                                    setValidationErrors((prev) =>
-                                      prev.filter((item) => item.field !== field)
-                                    );
+                              {spec?.enum && spec.enum.length > 0 ? (
+                                <select
+                                  id={inputId}
+                                  name={field}
+                                  required={Boolean(spec?.required)}
+                                  aria-invalid={hasIssue ? "true" : undefined}
+                                  aria-describedby={errs.length > 0 ? errId : undefined}
+                                  value={
+                                    formData[field] === undefined || formData[field] === null
+                                      ? ""
+                                      : String(formData[field])
                                   }
-                                }}
-                              />
+                                  onFocus={() => setActiveField(field)}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setFormData((prev) => ({ ...prev, [field]: val }));
+                                    if (errs.length > 0) {
+                                      setValidationErrors((prev) =>
+                                        prev.filter((item) => item.field !== field)
+                                      );
+                                    }
+                                  }}
+                                >
+                                  <option value="">-- Select --</option>
+                                  {Boolean(formData[field]) &&
+                                    !spec.enum.some(
+                                      (opt) => opt.toLowerCase() === String(formData[field]).toLowerCase()
+                                    ) && (
+                                      <option value={String(formData[field])}>
+                                        {String(formData[field])} (out of enum)
+                                      </option>
+                                    )}
+                                  {spec.enum.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : spec?.type === "boolean" ? (
+                                <label className="bool-toggle" htmlFor={inputId}>
+                                  <input
+                                    id={inputId}
+                                    name={field}
+                                    type="checkbox"
+                                    checked={toBool(formData[field])}
+                                    onFocus={() => setActiveField(field)}
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
+                                      setFormData((prev) => ({ ...prev, [field]: checked }));
+                                      if (errs.length > 0) {
+                                        setValidationErrors((prev) =>
+                                          prev.filter((item) => item.field !== field)
+                                        );
+                                      }
+                                    }}
+                                  />
+                                  <span>{toBool(formData[field]) ? "True (Enabled)" : "False"}</span>
+                                </label>
+                              ) : (
+                                <input
+                                  id={inputId}
+                                  name={field}
+                                  type={spec?.type === "date" ? "date" : "text"}
+                                  inputMode={spec?.type === "number" ? "decimal" : undefined}
+                                  spellCheck={false}
+                                  required={Boolean(spec?.required)}
+                                  aria-invalid={hasIssue ? "true" : undefined}
+                                  aria-describedby={errs.length > 0 ? errId : undefined}
+                                  value={
+                                    formData[field] === undefined || formData[field] === null
+                                      ? ""
+                                      : String(formData[field])
+                                  }
+                                  onFocus={() => setActiveField(field)}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setFormData((prev) => ({ ...prev, [field]: val }));
+                                    if (errs.length > 0) {
+                                      setValidationErrors((prev) =>
+                                        prev.filter((item) => item.field !== field)
+                                      );
+                                    }
+                                  }}
+                                />
+                              )}
                               {errs.length > 0 && (
                                 <span id={errId} className="field-err-msg">
                                   {errs[0].message}
@@ -1174,84 +1433,114 @@ export default function App() {
                         })}
                       </div>
 
-                      {"line_items" in (detail.pipeline?.schema ?? {}) && (
-                        <div onMouseEnter={() => setActiveField("line_items")}>
-                          <div className="field-head" style={{ marginBottom: "0.35rem" }}>
-                            <span style={{ fontSize: "0.8rem", fontWeight: 700 }}>
-                              Line Items ({lineItems.length})
-                            </span>
-                            <button type="button" className="btn btn-sm" onClick={addLineItem}>
-                              <Plus size={13} aria-hidden="true" />
-                              Add Row
-                            </button>
-                          </div>
-                          <div className="table-wrapper">
-                            <table>
-                              <caption className="visually-hidden">Editable line items</caption>
-                              <thead>
-                                <tr>
-                                  <th scope="col">Description</th>
-                                  <th scope="col">Qty</th>
-                                  <th scope="col">Unit</th>
-                                  <th scope="col">Amount</th>
-                                  <th scope="col">Del</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {lineItems.map((row, idx) => (
-                                  <tr key={idx}>
-                                    <td>
-                                      <input
-                                        aria-label={`Line ${idx + 1} description`}
-                                        className="cell-input desc"
-                                        value={row.description}
-                                        onChange={(e) => updateLineItem(idx, "description", e.target.value)}
-                                      />
-                                    </td>
-                                    <td>
-                                      <input
-                                        aria-label={`Line ${idx + 1} qty`}
-                                        className="cell-input"
-                                        inputMode="decimal"
-                                        value={String(row.qty)}
-                                        onChange={(e) => updateLineItem(idx, "qty", e.target.value)}
-                                      />
-                                    </td>
-                                    <td>
-                                      <input
-                                        aria-label={`Line ${idx + 1} unit price`}
-                                        className="cell-input"
-                                        inputMode="decimal"
-                                        value={String(row.unit_price)}
-                                        onChange={(e) => updateLineItem(idx, "unit_price", e.target.value)}
-                                      />
-                                    </td>
-                                    <td>
-                                      <input
-                                        aria-label={`Line ${idx + 1} amount`}
-                                        className="cell-input"
-                                        inputMode="decimal"
-                                        value={String(row.amount)}
-                                        onChange={(e) => updateLineItem(idx, "amount", e.target.value)}
-                                      />
-                                    </td>
-                                    <td>
-                                      <button
-                                        type="button"
-                                        className="btn btn-sm btn-danger-outline"
-                                        aria-label={`Remove line ${idx + 1}`}
-                                        onClick={() => removeLineItem(idx)}
-                                      >
-                                        <Trash2 size={13} aria-hidden="true" />
-                                      </button>
-                                    </td>
+                      {arrayFields.map(([arrField, arrSpec]) => {
+                        const cols = orderedItemColumns(arrSpec.items);
+                        const rows = Array.isArray(formData[arrField])
+                          ? (formData[arrField] as Array<Record<string, unknown>>)
+                          : [];
+                        return (
+                          <div key={arrField} onMouseEnter={() => setActiveField(arrField)}>
+                            <div className="field-head" style={{ marginBottom: "0.35rem" }}>
+                              <span style={{ fontSize: "0.8rem", fontWeight: 700 }}>
+                                {humanizeField(arrField)} ({rows.length})
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => addArrayRow(arrField, arrSpec.items)}
+                              >
+                                <Plus size={13} aria-hidden="true" />
+                                Add Row
+                              </button>
+                            </div>
+                            <div className="table-wrapper">
+                              <table>
+                                <caption className="visually-hidden">
+                                  Editable {humanizeField(arrField)} table
+                                </caption>
+                                <thead>
+                                  <tr>
+                                    {cols.map(([colKey]) => (
+                                      <th scope="col" key={colKey}>
+                                        {humanizeField(colKey)}
+                                      </th>
+                                    ))}
+                                    <th scope="col">Del</th>
                                   </tr>
-                                ))}
-                              </tbody>
-                            </table>
+                                </thead>
+                                <tbody>
+                                  {rows.map((row, idx) => (
+                                    <tr key={idx}>
+                                      {cols.map(([colKey, colSpec]) => (
+                                        <td key={colKey}>
+                                          {colSpec.type === "boolean" ? (
+                                            <input
+                                              type="checkbox"
+                                              aria-label={`${humanizeField(arrField)} row ${idx + 1} ${colKey}`}
+                                              checked={toBool(row[colKey])}
+                                              onChange={(e) =>
+                                                updateArrayCell(
+                                                  arrField,
+                                                  idx,
+                                                  colKey,
+                                                  colSpec,
+                                                  e.target.checked
+                                                )
+                                              }
+                                            />
+                                          ) : (
+                                            <input
+                                              aria-label={`${humanizeField(arrField)} row ${idx + 1} ${colKey}`}
+                                              className={`cell-input ${
+                                                colKey === "description" ? "desc" : ""
+                                              }`}
+                                              inputMode={colSpec.type === "number" ? "decimal" : undefined}
+                                              value={
+                                                row[colKey] === undefined || row[colKey] === null
+                                                  ? ""
+                                                  : String(row[colKey])
+                                              }
+                                              onChange={(e) =>
+                                                updateArrayCell(
+                                                  arrField,
+                                                  idx,
+                                                  colKey,
+                                                  colSpec,
+                                                  e.target.value
+                                                )
+                                              }
+                                            />
+                                          )}
+                                        </td>
+                                      ))}
+                                      <td>
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm btn-danger-outline"
+                                          aria-label={`Remove ${arrField} row ${idx + 1}`}
+                                          onClick={() => removeArrayRow(arrField, idx)}
+                                        >
+                                          <Trash2 size={13} aria-hidden="true" />
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                  {rows.length === 0 && (
+                                    <tr>
+                                      <td
+                                        colSpan={cols.length + 1}
+                                        style={{ color: "var(--ink-muted)", fontSize: "0.78rem", padding: "0.65rem" }}
+                                      >
+                                        No rows extracted yet. Click <strong>Add Row</strong> to insert manually.
+                                      </td>
+                                    </tr>
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        );
+                      })}
 
                       <div className="field-card">
                         <label htmlFor={noteId}>

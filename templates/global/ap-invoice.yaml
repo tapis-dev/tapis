@@ -1,0 +1,106 @@
+pipeline: ap_invoice
+version: 1
+description: "Global Accounts Payable supplier invoice with line-item reconciliation, currency enum, and high-value approval policy."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+
+schema:
+  vendor_name:
+    type: string
+    required: true
+    description: "Legal name of the supplier issuing the invoice"
+  invoice_number:
+    type: string
+    required: true
+    description: "Unique invoice identifier"
+  invoice_date:
+    type: date
+    required: true
+    description: "Invoice issue date in YYYY-MM-DD format"
+  due_date:
+    type: date
+    description: "Payment due date in YYYY-MM-DD format"
+  currency:
+    type: string
+    required: true
+    default: "USD"
+    enum: ["USD", "EUR", "GBP", "MYR", "SGD", "AUD", "JPY", "CAD"]
+    description: "ISO 4217 currency code"
+  po_number:
+    type: string
+    description: "Referenced purchase order number if present"
+  subtotal:
+    type: number
+    required: true
+    description: "Sum of line items before tax"
+  tax:
+    type: number
+    default: 0
+    description: "Total tax amount"
+  total:
+    type: number
+    required: true
+    description: "Grand total payable"
+  is_credit_note:
+    type: boolean
+    default: false
+    description: "True if the document is a credit memo or credit note"
+  line_items:
+    type: array
+    description: "Itemized invoice lines"
+    items:
+      description: { type: string }
+      qty: { type: number }
+      unit_price: { type: number }
+      amount: { type: number }
+
+validators:
+  - name: line_items_sum_equals_subtotal
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: subtotal
+    tolerance: 0.02
+    message: "Line items must sum to subtotal"
+
+  - name: subtotal_plus_tax_equals_total
+    type: add_match
+    left_fields: [subtotal, tax]
+    target_field: total
+    tolerance: 0.02
+    message: "Subtotal plus tax must equal grand total"
+
+  - name: positive_total
+    type: gt
+    field: total
+    value: 0
+    message: "Invoice total must be strictly positive"
+
+  - name: recent_invoice_date
+    type: date_range
+    field: invoice_date
+    max_past_days: 365
+    max_future_days: 30
+    message: "Invoice date outside acceptable accounting window"
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+  require_review_if:
+    - field: total
+      op: gte
+      value: 25000
+      message: "Invoices >= 25,000 require controller sign-off"
+
+sink:
+  type: jsonl
+  path: "./data/ap_invoice.jsonl"
+  idempotency_key: "{{ vendor_name }}::{{ invoice_number }}"

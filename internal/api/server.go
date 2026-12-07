@@ -16,16 +16,18 @@ import (
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/store"
 	"github.com/tapis-dev/tapis/internal/webui"
+	"github.com/tapis-dev/tapis/templates"
 )
 
 const maxUploadBytes = 25 << 20 // 25 MiB
 
 // Server exposes the Tapis REST API and embedded Visual HITL Review UI.
 type Server struct {
-	store   *store.Store
-	engine  *engine.Engine
-	version string
-	mux     *http.ServeMux
+	store     *store.Store
+	engine    *engine.Engine
+	version   string
+	authToken string
+	mux       *http.ServeMux
 }
 
 func NewServer(st *store.Store, eng *engine.Engine, version string) *Server {
@@ -44,13 +46,22 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") && !isPublicAPIPath(r.URL.Path) && !s.isAuthenticated(r) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="tapis"`)
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
 		s.mux.ServeHTTP(w, r)
 	})
 }
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
+	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
+	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
 	s.mux.HandleFunc("GET /api/v1/pipelines", s.handleListPipelines)
+	s.mux.HandleFunc("GET /api/v1/templates", s.handleListTemplates)
 	s.mux.HandleFunc("POST /api/v1/pipelines", s.handleUpsertPipeline)
 	s.mux.HandleFunc("DELETE /api/v1/pipelines/{name}", s.handleDeletePipeline)
 	s.mux.HandleFunc("GET /api/v1/metrics", s.handleMetrics)
@@ -88,6 +99,17 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleListPipelines(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pipelines": s.engine.ListPipelines(),
+	})
+}
+
+func (s *Server) handleListTemplates(w http.ResponseWriter, _ *http.Request) {
+	list, err := templates.List()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"templates": list,
 	})
 }
 

@@ -42,7 +42,23 @@ export interface ExtractionRecord {
 export interface FieldSpec {
   type: string;
   required?: boolean;
+  default?: unknown;
   description?: string;
+  enum?: string[];
+  items?: Record<string, FieldSpec>;
+}
+
+export interface TemplateSummary {
+  id: string;
+  category: string;
+  pipeline: string;
+  title: string;
+  description: string;
+  field_count: number;
+  rule_count: number;
+  trigger_count: number;
+  array_fields?: string[];
+  raw_yaml: string;
 }
 
 export interface PipelineConfig {

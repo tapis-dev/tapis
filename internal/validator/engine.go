@@ -24,7 +24,7 @@ func Evaluate(cfg *pipeline.Config, data map[string]any) []plugin.ValidationErro
 func EvaluateWithLookup(cfg *pipeline.Config, data map[string]any, lookup LookupFunc) []plugin.ValidationError {
 	errs := make([]plugin.ValidationError, 0)
 
-	// 1. Schema required checks.
+	// 1. Schema required and enum checks.
 	for field, spec := range cfg.Schema {
 		val, exists := data[field]
 		if spec.Required && (!exists || isEmptyValue(val)) {
@@ -33,11 +33,32 @@ func EvaluateWithLookup(cfg *pipeline.Config, data map[string]any, lookup Lookup
 				Field:   field,
 				Message: fmt.Sprintf("Required field %q is missing", field),
 			})
+			continue
+		}
+		if exists && !isEmptyValue(val) && len(spec.Enum) > 0 {
+			s := strings.TrimSpace(fmt.Sprint(val))
+			matched := false
+			for _, allowed := range spec.Enum {
+				if strings.EqualFold(s, allowed) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				errs = append(errs, plugin.ValidationError{
+					Rule:    "schema_enum",
+					Field:   field,
+					Message: fmt.Sprintf("Field %q value %q must be one of [%s]", field, s, strings.Join(spec.Enum, ", ")),
+				})
+			}
 		}
 	}
 
-	// 2. Deterministic business rules.
+	// 2. Deterministic business rules (honoring optional `when` conditions).
 	for _, rule := range cfg.Validators {
+		if !conditionMatches(rule.When, data) {
+			continue
+		}
 		switch rule.Type {
 		case "sum_match":
 			errs = append(errs, evalSumMatch(rule, data)...)
@@ -53,10 +74,126 @@ func EvaluateWithLookup(cfg *pipeline.Config, data map[string]any, lookup Lookup
 			errs = append(errs, evalDateRange(rule, data)...)
 		case "lookup":
 			errs = append(errs, evalLookup(rule, data, lookup)...)
+		case "ratio_in":
+			errs = append(errs, evalRatioIn(rule, data)...)
+		case "in_set":
+			errs = append(errs, evalInSet(rule, data)...)
 		}
 	}
 
 	return errs
+}
+
+// EvaluateReviewTriggers checks routing.require_review_if thresholds (e.g. total >= 10000)
+// that force HITL review even when all deterministic math/schema checks pass.
+func EvaluateReviewTriggers(cfg *pipeline.Config, data map[string]any) []plugin.ValidationError {
+	triggers := make([]plugin.ValidationError, 0)
+	for _, trig := range cfg.Routing.RequireReviewIf {
+		raw, ok := data[trig.Field]
+		if !ok || isEmptyValue(raw) {
+			continue
+		}
+		fired := false
+		if trig.Op == "eq" {
+			fired = strings.EqualFold(strings.TrimSpace(fmt.Sprint(raw)), strings.TrimSpace(fmt.Sprint(trig.Value)))
+		} else {
+			lhs, ok1 := toFloat(raw)
+			rhs, ok2 := toFloat(trig.Value)
+			if ok1 && ok2 {
+				switch trig.Op {
+				case "gt":
+					fired = lhs > rhs
+				case "gte":
+					fired = lhs >= rhs
+				case "lt":
+					fired = lhs < rhs
+				case "lte":
+					fired = lhs <= rhs
+				}
+			}
+		}
+		if fired {
+			msg := fallbackMsg(trig.Message, fmt.Sprintf("Policy requires human review when %s %s %v", trig.Field, trig.Op, trig.Value))
+			triggers = append(triggers, plugin.ValidationError{
+				Rule:    "require_review_if",
+				Field:   trig.Field,
+				Message: msg,
+			})
+		}
+	}
+	return triggers
+}
+
+func conditionMatches(cond *pipeline.ConditionSpec, data map[string]any) bool {
+	if cond == nil || strings.TrimSpace(cond.Field) == "" {
+		return true
+	}
+	raw, ok := data[cond.Field]
+	if !ok || raw == nil {
+		return false
+	}
+	if cond.Equals != "" && !strings.EqualFold(strings.TrimSpace(fmt.Sprint(raw)), strings.TrimSpace(cond.Equals)) {
+		return false
+	}
+	if cond.GT != nil {
+		v, ok := toFloat(raw)
+		if !ok || v <= *cond.GT {
+			return false
+		}
+	}
+	if cond.GTE != nil {
+		v, ok := toFloat(raw)
+		if !ok || v < *cond.GTE {
+			return false
+		}
+	}
+	return true
+}
+
+func evalRatioIn(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
+	num, ok1 := toFloat(data[rule.Field])
+	den, ok2 := toFloat(data[rule.DenominatorField])
+	if !ok1 || !ok2 || den == 0 {
+		return nil
+	}
+	ratio := num / den
+	tol := rule.Tolerance
+	if tol <= 0 {
+		tol = 0.003
+	}
+	for _, allowed := range rule.AllowedRatios {
+		if math.Abs(ratio-allowed) <= tol {
+			return nil
+		}
+	}
+	allowedStrs := make([]string, len(rule.AllowedRatios))
+	for i, r := range rule.AllowedRatios {
+		allowedStrs[i] = fmt.Sprintf("%.1f%%", r*100)
+	}
+	return []plugin.ValidationError{{
+		Rule:  rule.Name,
+		Field: rule.Field,
+		Message: fmt.Sprintf("%s (computed %.2f%%, allowed: %s)",
+			fallbackMsg(rule.Message, "Ratio out of allowed tax/rate set"), ratio*100, strings.Join(allowedStrs, ", ")),
+	}}
+}
+
+func evalInSet(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
+	raw, ok := data[rule.Field]
+	if !ok || isEmptyValue(raw) {
+		return nil
+	}
+	s := strings.TrimSpace(fmt.Sprint(raw))
+	for _, allowed := range rule.AllowedValues {
+		if strings.EqualFold(s, allowed) {
+			return nil
+		}
+	}
+	return []plugin.ValidationError{{
+		Rule:    rule.Name,
+		Field:   rule.Field,
+		Message: fallbackMsg(rule.Message, fmt.Sprintf("Field %q (%q) must be one of [%s]", rule.Field, s, strings.Join(rule.AllowedValues, ", "))),
+	}}
 }
 
 func evalSumMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {

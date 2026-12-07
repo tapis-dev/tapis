@@ -46,4 +46,5 @@ jobs:
           rm -rf internal/webui/dist/*
           cp -R web/dist/* internal/webui/dist/
           CGO_ENABLED=0 go build -o bin/tapis ./cmd/tapis
-          ./bin/tapis validate examples/pipelines/supplier_invoices.yaml
+          ./bin/tapis validate examples/pipelines/*.yaml templates/*/*.yaml
+          ./bin/tapis templates

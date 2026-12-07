@@ -1,0 +1,85 @@
+pipeline: bank_statement
+version: 1
+description: "Corporate bank statement extraction with dynamic transactions ledger table and balance verification."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+
+schema:
+  bank_name:
+    type: string
+    required: true
+    description: "Issuing financial institution"
+  account_holder:
+    type: string
+    required: true
+    description: "Legal entity or account holder name"
+  account_number:
+    type: string
+    required: true
+    description: "Masked or full bank account number / IBAN"
+  statement_period_start:
+    type: date
+    required: true
+    description: "Statement start date (YYYY-MM-DD)"
+  statement_period_end:
+    type: date
+    required: true
+    description: "Statement closing date (YYYY-MM-DD)"
+  currency:
+    type: string
+    required: true
+    default: "USD"
+    enum: ["USD", "EUR", "GBP", "MYR", "SGD", "AUD", "HKD"]
+  opening_balance:
+    type: number
+    required: true
+    description: "Beginning statement balance"
+  total_credits:
+    type: number
+    default: 0
+    description: "Sum of all deposits and incoming transfers"
+  total_debits:
+    type: number
+    default: 0
+    description: "Sum of all withdrawals and outgoing transfers (negative or positive)"
+  closing_balance:
+    type: number
+    required: true
+    description: "Ending statement balance"
+  is_audited:
+    type: boolean
+    default: false
+    description: "Whether the statement carries an official bank stamp or verification flag"
+  transactions:
+    type: array
+    description: "Chronological ledger transactions on the statement"
+    items:
+      tx_date: { type: string }
+      reference: { type: string }
+      description: { type: string }
+      amount: { type: number }
+      running_balance: { type: number }
+
+validators:
+  - name: statement_closing_date_sane
+    type: date_range
+    field: statement_period_end
+    max_past_days: 730
+    max_future_days: 7
+
+routing:
+  min_confidence: 0.93
+  on_duplicate: review_queue
+
+sink:
+  type: jsonl
+  path: "./data/bank_statement.jsonl"
+  idempotency_key: "{{ account_number }}::{{ statement_period_end }}"

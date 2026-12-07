@@ -45,7 +45,7 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 	start := time.Now()
 	systemPrompt := buildSystemPrompt(schema, hints)
 
-	userContent := buildUserContent(doc)
+	userContent := buildUserContent(ctx, doc)
 	payload := map[string]any{
 		"model": e.Model,
 		"messages": []map[string]any{
@@ -119,7 +119,7 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 	}, nil
 }
 
-func buildUserContent(doc plugin.RawDocument) any {
+func buildUserContent(ctx context.Context, doc plugin.RawDocument) any {
 	ct := strings.ToLower(doc.ContentType)
 	if strings.HasPrefix(ct, "image/") && ct != "image/svg+xml" {
 		dataURL := fmt.Sprintf("data:%s;base64,%s", ct, base64.StdEncoding.EncodeToString(doc.Bytes))
@@ -127,6 +127,26 @@ func buildUserContent(doc plugin.RawDocument) any {
 			{"type": "text", "text": fmt.Sprintf("Extract all schema fields from image %q.", doc.Filename)},
 			{"type": "image_url", "image_url": map[string]string{"url": dataURL}},
 		}
+	}
+	if ct == "application/pdf" || strings.HasSuffix(strings.ToLower(doc.Filename), ".pdf") {
+		if pageURLs, err := rasterizePDFWithPoppler(ctx, doc.Bytes); err == nil && len(pageURLs) > 0 {
+			parts := make([]map[string]any, 0, len(pageURLs)+1)
+			parts = append(parts, map[string]any{
+				"type": "text",
+				"text": fmt.Sprintf("Extract all schema fields from the %d rasterized PDF page(s) of %q.", len(pageURLs), doc.Filename),
+			})
+			for _, u := range pageURLs {
+				parts = append(parts, map[string]any{
+					"type":      "image_url",
+					"image_url": map[string]string{"url": u},
+				})
+			}
+			return parts
+		}
+		if text := extractPDFText(doc.Bytes); text != "" {
+			return fmt.Sprintf("Extract all schema fields from PDF document %q (text extracted from PDF content streams):\n\n%s", doc.Filename, text)
+		}
+		return fmt.Sprintf("PDF document %q contains no selectable text streams and pdftoppm is unavailable to rasterize scanned pages. Install poppler-utils (pdftoppm) or switch provider to Gemini/Anthropic for native PDF vision.", doc.Filename)
 	}
 	// Fallback for text/JSON/CSV/SVG/raw bytes preview.
 	snippet := string(doc.Bytes)

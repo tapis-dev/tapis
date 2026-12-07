@@ -292,6 +292,8 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		return e.store.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
 	}
 	valErrs := validator.EvaluateWithLookup(cfg, res.Data, lookup)
+	reviewTriggers := validator.EvaluateReviewTriggers(cfg, res.Data)
+	valErrs = append(valErrs, reviewTriggers...)
 
 	// Check business-key duplicate across non-rejected documents.
 	if dup, err := e.store.HasOtherDocumentWithIdempotencyKey(ctx, cfg.Pipeline, idemKey, doc.ID); err == nil && dup {

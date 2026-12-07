@@ -1,47 +1,55 @@
 # Tapis
 
-> **Open-source document-to-database sync engine with deterministic validation and visual Human-in-the-Loop (HITL) review.**
+> **Open-source document-to-database sync engine with deterministic validation, embedded regional workflow templates, and visual Human-in-the-Loop (HITL) review.**
 
-*Tapis* (Malay for *"sift"* or *"filter"*) turns messy PDFs, scanned invoices, delivery orders, and receipts into strictly validated, idempotently synced database records. Instead of blindly trusting LLM confidence scores, Tapis runs deterministic math and business rules on every extraction, intercepts anomalies into a fast keyboard-first review workbench, and remembers every human correction to improve future accuracy.
+*Tapis* (Malay for *"sift"* or *"filter"*) turns messy PDFs, scanned invoices, bank statements, bills of lading, contracts, and receipts into strictly validated, idempotently synced database records. Instead of blindly trusting LLM confidence scores, Tapis runs deterministic math, tax-ratio, regex, enum, and cross-document lookup rules on every extraction, intercepts anomalies into a fast keyboard-first review workbench, and remembers every human correction to drive up Straight-Through Processing (STP) automatically.
+
+![Tapis Visual HITL Review Workbench with X-Ray bounding boxes and deterministic math guardrails](docs/assets/workbench-preview.png)
 
 ```text
-  [Messy PDFs / Photos / Uploads]
-                 |
-                 v
-        +------------------+
-        |  BYOK VLM Extract |  (Gemini / OpenAI / Anthropic / Ollama / Built-in Demo)
-        +------------------+
-                 |
-                 v
-        +------------------+
-        |  Deterministic   |  (Line-item math, subtotal + tax == total, date bounds,
-        |    Validators    |   required fields, business-key duplicate detection)
-        +------------------+
-           /            \
-      [Pass]           [Fail / Low Confidence / Duplicate]
-        /                  \
-       v                    v
-  [Auto Approve]     [Visual HITL Review Workbench]
-        \              (Split-pane preview + bbox highlight + Tab / Cmd+Enter)
-         \            /  -> Saves Vendor Correction Memory (Few-Shot Flywheel)
-          v          v
-        +------------------+
-        | Idempotent Sinks |  (SQLite / Webhook / JSONL / Postgres-ready interface)
-        +------------------+
+  [Messy PDFs / Photos / Folder / IMAP / S3 / Inbound Email Webhook]
+                                 |
+                                 v
+        +--------------------------------------------------+
+        |  BYOK Multimodal VLM Extract                     |
+        |  (Gemini / Anthropic / OpenAI / OpenRouter /     |
+        |   Ollama + PDF Bridge + Automatic Fallback)      |
+        +--------------------------------------------------+
+                                 |
+                                 v
+        +--------------------------------------------------+
+        |  Deterministic Rules & Policy Engine             |
+        |  (sum_match, add_match, ratio_in, in_set, regex, |
+        |   date_range, lookup, when guards, enum,         |
+        |   routing.require_review_if policy triggers)     |
+        +--------------------------------------------------+
+                     /                        \
+                [Pass]                   [Fail / Policy Trigger / Duplicate]
+                  /                              \
+                 v                                v
+          [Auto Approve]            [Visual HITL Review Workbench]
+                 \                    (PDF.js + X-Ray bbox + Dynamic Tables)
+                  \                              /  -> Vendor Memory Flywheel
+                   v                            v
+        +--------------------------------------------------+
+        |  Idempotent Sinks                                |
+        |  (PostgreSQL Parent/Child ACID / Signed Webhook  |
+        |   / CSV / JSONL + 1-Click Dead-Letter Replay)    |
+        +--------------------------------------------------+
 ```
 
 ## Why Tapis?
 
-- **Deterministic guardrails over LLM guesswork**: Catch a `$0.01` subtotal mismatch, missing tax line, or duplicate invoice number before it ever touches your database.
-- **Keyboard-first Visual Review Workbench**: Inspect the source document side-by-side with flagged fields pinned at the top. Navigate with `Tab`, approve with `Cmd/Ctrl + Enter`, and reject with `Cmd/Ctrl + Backspace`.
-- **Vendor Correction Flywheel**: Every human fix is recorded per vendor fingerprint and injected as targeted few-shot hints on future documents from the same vendor, driving up Straight-Through Processing (STP) rate automatically.
-- **Single-binary, zero-CGO self-hosting**: Pure Go + embedded SQLite (WAL mode) + embedded React UI. Run `tapis up` and open `http://localhost:8080` in seconds.
-- **Native multimodal BYOK extractors**: Built-in adapters for **Gemini** (native PDF/image), **Anthropic** (native PDF/image), **OpenAI-compatible** (OpenAI, OpenRouter, Ollama, vLLM), plus a zero-API-key Demo extractor and automatic `fallback_model` escalation.
-- **Production sources & idempotent sinks**: Ingest via Web drag-and-drop, REST API, `tapis ingest`, local `folder` watch, or `email_imap` attachment polling; deliver idempotently to `postgres`, `webhook`, `csv`, or `jsonl` with 1-click dead-letter replay.
+- **Deterministic guardrails over LLM guesswork**: Catch a `$0.01` subtotal mismatch, invalid regional tax rate (`ratio_in`), malformed tax ID (`regex`), out-of-enum currency, or high-value sign-off trigger (`routing.require_review_if`) before dirty data ever touches your database.
+- **Universal schema-driven Review Workbench**: Define any workflow in plain YAML (`string`, `number`, `date`, `boolean`, `enum`, and arbitrary `array` tables such as `line_items`, `transactions`, or `containers`). Tapis dynamically renders dropdowns, toggles, editable tables, multi-page PDF.js bounding-box X-Ray overlays, and keyboard shortcuts (`Tab`, `J`/`K`, `X`, `Cmd/Ctrl + Enter`).
+- **Global & regional workflow templates built in**: Scaffold production pipelines for any country or enterprise workflow in one command (`tapis templates`, `tapis init --template ...`) or 1-click from the **Workflow Template Gallery** inside the UI.
+- **Vendor Correction Flywheel + Golden Evals**: Every human fix is recorded per vendor fingerprint and injected as targeted few-shot hints on future extractions. Run `tapis eval` to benchmark candidate models against your approved golden documents before switching providers.
+- **Single-binary, zero-CGO self-hosting with optional Auth Lock**: Pure Go + embedded SQLite (WAL mode) + embedded React UI. Zero-auth on `localhost` by default; set `TAPIS_AUTH_TOKEN` (or `--auth-token`) for constant-time Bearer, `X-Tapis-Token`, Basic Auth, and signed HttpOnly session cookie protection when hosting for a team.
+- **Native multimodal BYOK extractors**: Built-in adapters for **Google Gemini** (native PDF/image), **Anthropic Claude** (native PDF/image), **OpenAI-compatible** (OpenAI, OpenRouter, Ollama, vLLM, with automatic `pdftoppm` PDF rasterization + pure-Go PDF text-stream fallback), plus a zero-API-key Demo extractor and `fallback_model` auto-escalation.
 
 ## Quickstart (30 Seconds)
 
-### Option 1: Run from source (Go 1.24+)
+### Option 1: Run from source (Go 1.24+ & pnpm)
 
 ```bash
 git clone https://github.com/tapis-dev/tapis.git
@@ -52,17 +60,41 @@ make build
 
 Open **http://localhost:8080** in your browser.
 
-No API key is required to try it out: click **"Load Sample Messy Invoice"** in the top bar (or upload any PDF/PNG/JPG) to see Tapis extract fields, catch a deterministic math discrepancy, route it into the split-pane Review Workbench, save your correction to Vendor Memory, and deliver idempotently to the sink.
+No API key is required to try it out: click **"Load Sample"** in the top bar (or drag-and-drop any PDF/PNG/JPG) to watch Tapis extract fields, catch a deterministic math discrepancy, highlight bounding boxes in X-Ray mode, save your fix into Vendor Memory, and sync idempotently to the sink.
 
-### Option 2: Docker Compose
+### Option 2: Scaffold from the Embedded Global Template Registry
+
+```bash
+# List all built-in global, APAC, EU, and logistics templates
+./bin/tapis templates
+
+# Scaffold a template locally and launch it immediately
+./bin/tapis init --template apac/my-sst-einvoice --out ./my_invoice.yaml
+./bin/tapis up --pipeline ./my_invoice.yaml
+```
+
+Built-in templates (also installable with 1 click in **YAML Pipeline Studio -> Workflow Template Gallery**):
+
+| Template ID | Category | Highlights |
+| :--- | :--- | :--- |
+| `global/ap-invoice` | Global | AP invoice with `line_items`, `currency` enum, `sum_match`, `add_match`, high-value sign-off |
+| `global/purchase-order` | Global | Procurement PO with `incoterms` enum, `urgent_order` boolean review trigger |
+| `global/bank-statement` | Global | Dynamic `transactions` ledger array table, multi-currency balance fields |
+| `global/contract-summary` | Global | SaaS/MSA contract metadata with `auto_renew` boolean & ACV threshold triggers |
+| `apac/my-sst-einvoice` | APAC | Malaysia LHDN TIN regex, conditional `when` + `ratio_in` 6%/8%/10% SST check, RM 10k trigger |
+| `apac/sg-gst-invoice` | APAC | Singapore ACRA UEN regex, conditional 9% IRAS GST `ratio_in` verification |
+| `eu/eu-vat-invoice` | EU | EU VAT ID regex, `reverse_charge` boolean, standard EU VAT band `ratio_in` check |
+| `logistics/bill-of-lading` | Logistics | Ocean B/L with dynamic `containers` table, `freight_terms` enum, hazmat review trigger |
+
+### Option 3: Docker Compose (with `poppler-utils` preinstalled)
 
 ```bash
 docker compose up --build
 ```
 
-### Option 3: Enable a real VLM (BYOK)
+### Option 4: Enable a Real VLM (BYOK) & Optional Self-Hosted Auth Lock
 
-Tapis works with any OpenAI-compatible vision endpoint (OpenAI, Gemini OpenAI-compat, OpenRouter, or local Ollama):
+Configure keys in the **Settings** tab at runtime or via environment variables:
 
 ```bash
 # Option A: Google Gemini (native PDF & image vision)
@@ -71,10 +103,13 @@ export GEMINI_API_KEY="AIza..."
 # Option B: Anthropic Claude (native PDF & image vision)
 export ANTHROPIC_API_KEY="sk-ant-..."
 
-# Option C: OpenAI / OpenRouter / local Ollama (OpenAI-compatible)
+# Option C: OpenAI / OpenRouter / local Ollama (auto-rasterizes PDFs via pdftoppm or pure-Go text fallback)
 export TAPIS_API_BASE="https://api.openai.com/v1"
 export TAPIS_API_KEY="sk-..."
 export TAPIS_MODEL="gpt-4o-mini"
+
+# Optional: Lock UI and REST API for shared/team deployments
+export TAPIS_AUTH_TOKEN="replace-with-strong-random-token"
 
 ./bin/tapis up
 ```
@@ -82,9 +117,11 @@ export TAPIS_MODEL="gpt-4o-mini"
 ## CLI Commands
 
 ```bash
-tapis up [--addr :8080] [--db ./data/tapis.db] [--pipeline examples/pipelines/supplier_invoices.yaml]
-tapis validate examples/pipelines/*.yaml
-tapis ingest --pipeline supplier_invoices --file ./invoice.pdf [--server http://localhost:8080]
+tapis up [--addr :8080] [--db ./data/tapis.db] [--auth-token ...] [--pipeline ./pipeline.yaml]
+tapis templates [--category global|apac|eu|logistics]
+tapis init --template apac/my-sst-einvoice [--out ./my_invoice.yaml] [--force]
+tapis validate examples/pipelines/*.yaml templates/*/*.yaml
+tapis ingest --pipeline supplier_invoices --file ./invoice.pdf [--server http://localhost:8080] [--token ...]
 tapis ingest --pipeline supplier_invoices --dir ./invoices --concurrency 4 [--server http://localhost:8080]
 tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-2.5-flash]
 tapis version
@@ -99,22 +136,29 @@ tapis version
 
 ## Declarative Pipeline YAML
 
-Pipelines are plain Git-friendly YAML files:
+Pipelines are plain Git-friendly YAML files with conditional rules, enums, booleans, dynamic arrays, and risk triggers:
 
 ```yaml
-pipeline: supplier_invoices
+pipeline: my_sst_einvoice
 version: 1
+description: "Malaysia LHDN MyInvois / SST tax invoice with conditional rate and policy checks"
 
 extractor:
-  provider: auto          # auto (uses BYOK env if set, else built-in demo) | openai_compat | demo
-  model: gpt-4o-mini
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
   use_vendor_memory: true
 
 schema:
-  vendor_name:  { type: string, required: true }
-  invoice_no:   { type: string, required: true }
-  invoice_date: { type: date,   required: true }
-  currency:     { type: string, default: "USD" }
+  supplier_name: { type: string, required: true }
+  supplier_tin:  { type: string, required: true }
+  invoice_number:{ type: string, required: true }
+  invoice_date:  { type: date,   required: true }
+  currency:      { type: string, required: true, default: "MYR", enum: ["MYR", "USD", "SGD", "EUR"] }
+  is_einvoice_validated: { type: boolean, default: false }
+  subtotal:      { type: number, required: true }
+  sst_amount:    { type: number, default: 0 }
+  total:         { type: number, required: true }
   line_items:
     type: array
     items:
@@ -122,38 +166,33 @@ schema:
       qty:         { type: number }
       unit_price:  { type: number }
       amount:      { type: number }
-  subtotal:     { type: number, required: true }
-  tax:          { type: number, default: 0 }
-  total:        { type: number, required: true }
 
 validators:
-  - name: line_items_match_subtotal
-    type: sum_match
-    array_field: line_items
-    item_field: amount
-    target_field: subtotal
-    tolerance: 0.01
-    message: "Line item amounts do not sum to subtotal"
-  - name: grand_total_math
-    type: add_match
-    left_fields: [subtotal, tax]
-    target_field: total
-    tolerance: 0.01
-    message: "Subtotal + tax does not equal grand total"
-  - name: positive_total
-    type: gt
-    field: total
-    value: 0
-    message: "Grand total must be greater than zero"
+  - name: lhdn_tin_format
+    type: regex
+    field: supplier_tin
+    pattern: "^[A-Z]{1,2}[0-9]{10,12}$"
+  - name: malaysia_sst_rate_check
+    type: ratio_in
+    when: { field: sst_amount, gt: 0 }
+    field: sst_amount
+    denominator_field: subtotal
+    allowed_ratios: [0.06, 0.08, 0.10]
+    tolerance: 0.005
 
 routing:
-  min_confidence: 0.90
+  min_confidence: 0.92
   on_duplicate: review_queue
+  require_review_if:
+    - field: total
+      op: gte
+      value: 10000
+      message: "Invoices >= RM 10,000 require finance manager sign-off"
 
 sink:
-  type: jsonl             # jsonl | webhook
-  path: ./data/delivered_invoices.jsonl
-  idempotency_key: "{{vendor_name}}:{{invoice_no}}"
+  type: jsonl
+  path: ./data/my_sst_einvoice.jsonl
+  idempotency_key: "{{ supplier_tin }}::{{ invoice_number }}"
 ```
 
 ## Project Layout
@@ -161,23 +200,27 @@ sink:
 See [docs/architecture.md](docs/architecture.md) for the full state machine, storage schema, and plugin boundaries.
 
 ```text
-cmd/tapis/            Minimalist CLI entrypoint (up, validate, ingest, version)
+cmd/tapis/            Minimalist CLI entrypoint (up, templates, init, validate, ingest, eval, version)
+templates/            Embedded global, APAC, EU, and logistics YAML workflow templates
 internal/plugin/      Public Go interfaces: Source, Extractor, Validator, Sink
-internal/pipeline/    YAML pipeline parser and schema verifier
-internal/store/       Pure-Go SQLite persistence (5 core tables, embedded migrations)
-internal/validator/   Deterministic math, format, and duplicate validators
-internal/extractor/   Built-in demo extractor + BYOK OpenAI-compatible VLM extractor
-internal/sink/        Idempotent Webhook and JSONL sinks
+internal/pipeline/    YAML pipeline parser, schema verifier, and idempotency key renderer
+internal/store/       Pure-Go SQLite persistence (WAL mode, embedded SQL migrations)
+internal/validator/   Deterministic math, ratio_in, in_set, regex, date_range, lookup, and policy triggers
+internal/extractor/   Built-in demo, Gemini, Anthropic, OpenAI-compat + PDF rasterizer/text bridge
+internal/source/      Folder watcher, TLS IMAP poller, and pure-Go AWS SigV4 S3 poller
+internal/sink/        Idempotent PostgreSQL (JSONB + Parent/Child ACID), Signed Webhook, CSV, JSONL
+internal/eval/        Golden dataset regression runner (accuracy, validator pass, cost, latency)
 internal/engine/      Document state machine + Vendor Correction Few-Shot Flywheel
-internal/api/         REST API server and health/metrics endpoints
-internal/webui/       Go embed wrapper serving the React Review Workbench
+internal/api/         REST API server, optional TAPIS_AUTH_TOKEN lock, health & metrics
+internal/webui/       Go embed wrapper serving the Acid-Swiss React Review Workbench
 web/                  React + Vite + TypeScript Visual HITL Review UI
-examples/pipelines/   Ready-to-run YAML pipeline examples
+sdk/                  Zero-dependency TypeScript and Python SDKs
+examples/pipelines/   Starter YAML pipeline examples
 ```
 
 ## Contributing
 
-Contributions are very welcome! Whether you want to add a new Sink/Source plugin, improve the review UI, or challenge Tapis with a notoriously messy document sample, please read [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions are very welcome! Whether you want to add a regional/industry workflow template under `templates/`, build a new Sink/Source plugin, improve the review UI, or challenge Tapis with a notoriously messy document sample, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Have a gnarly invoice, skewed photo, or multilingual receipt? Open a [Hard Document Challenge](.github/ISSUE_TEMPLATE/hard_document.yml) issue.
 

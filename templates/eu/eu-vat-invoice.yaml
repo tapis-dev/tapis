@@ -1,0 +1,99 @@
+pipeline: eu_vat_invoice
+version: 1
+description: "European Union VAT invoice with VIES-format VAT ID validation, reverse-charge flag, and standard EU VAT rate checks."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+
+schema:
+  supplier_name:
+    type: string
+    required: true
+  supplier_vat_id:
+    type: string
+    required: true
+    description: "EU VAT identification number (e.g., DE123456789, FR12345678901, NL123456789B01)"
+  invoice_number:
+    type: string
+    required: true
+  invoice_date:
+    type: date
+    required: true
+  currency:
+    type: string
+    required: true
+    default: "EUR"
+    enum: ["EUR", "GBP", "CHF", "SEK", "PLN", "USD"]
+  reverse_charge:
+    type: boolean
+    default: false
+    description: "True if intra-community reverse-charge mechanism applies (0% VAT)"
+  net_amount:
+    type: number
+    required: true
+    description: "Taxable net amount"
+  vat_amount:
+    type: number
+    default: 0
+  gross_total:
+    type: number
+    required: true
+  line_items:
+    type: array
+    items:
+      description: { type: string }
+      qty: { type: number }
+      unit_price: { type: number }
+      amount: { type: number }
+
+validators:
+  - name: eu_vat_id_format
+    type: regex
+    field: supplier_vat_id
+    pattern: "^[A-Z]{2}[A-Z0-9]{8,12}$"
+    message: "Supplier VAT ID must start with 2-letter EU country code"
+
+  - name: lines_equal_net
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: net_amount
+    tolerance: 0.02
+
+  - name: net_plus_vat_equals_gross
+    type: add_match
+    left_fields: [net_amount, vat_amount]
+    target_field: gross_total
+    tolerance: 0.02
+
+  - name: standard_eu_vat_band
+    type: ratio_in
+    when:
+      field: vat_amount
+      gt: 0
+    field: vat_amount
+    denominator_field: net_amount
+    allowed_ratios: [0.07, 0.09, 0.10, 0.19, 0.20, 0.21, 0.22, 0.23, 0.25]
+    tolerance: 0.005
+    message: "VAT rate outside standard EU reduced/standard bands"
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+  require_review_if:
+    - field: gross_total
+      op: gte
+      value: 20000
+      message: "EU invoices >= 20,000 require CFO approval"
+
+sink:
+  type: jsonl
+  path: "./data/eu_vat_invoice.jsonl"
+  idempotency_key: "{{ supplier_vat_id }}::{{ invoice_number }}"
