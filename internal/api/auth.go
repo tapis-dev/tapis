@@ -193,17 +193,54 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+func (s *Server) requireManagerOrAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if !s.authEnabled() {
+		return true
+	}
+	p := s.resolvePrincipal(r)
+	if p.Role != "admin" && p.Role != "manager" {
+		writeError(w, http.StatusForbidden, "manager or admin role required for this operation")
+		return false
+	}
+	return true
+}
+
+func (s *Server) isAdminCaller(r *http.Request) bool {
+	if !s.authEnabled() {
+		return true
+	}
+	return s.resolvePrincipal(r).Role == "admin"
+}
+
 func isPublicAPIPath(path string) bool {
 	return path == "/api/v1/health" ||
 		path == "/api/v1/auth/status" ||
 		path == "/api/v1/auth/login" ||
-		path == "/api/v1/auth/logout"
+		path == "/api/v1/auth/logout" ||
+		isInboundWebhookPath(path)
 }
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
-	p := s.resolvePrincipal(r)
+	// Only inspect session cookie on public /auth/status so it cannot be abused
+	// as an unthrottled Bearer/token spraying oracle.
+	if !s.authEnabled() {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"auth_required": false,
+			"multi_user":    false,
+			"authenticated": true,
+			"username":      "local",
+			"role":          "admin",
+		})
+		return
+	}
+	var p Principal
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		if verified, ok := s.verifySessionCookie(c.Value); ok {
+			p = verified
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"auth_required": s.authEnabled(),
+		"auth_required": true,
 		"multi_user":    s.multiUserEnabled(),
 		"authenticated": p.Authenticated,
 		"username":      p.Username,

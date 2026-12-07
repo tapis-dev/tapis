@@ -72,6 +72,11 @@ func rasterizePDFWithPoppler(ctx context.Context, pdfBytes []byte) ([]string, er
 	return urls, nil
 }
 
+// ExtractPDFText performs a pure-Go scan of PDF content streams to recover readable text.
+func ExtractPDFText(pdfBytes []byte) string {
+	return extractPDFText(pdfBytes)
+}
+
 // extractPDFText performs a dependency-free pure-Go scan of PDF content streams
 // (supporting both uncompressed and FlateDecode/zlib streams) to recover readable text
 // when pdftoppm is unavailable for OpenAI-compatible endpoints.

@@ -55,7 +55,13 @@ func DecodeQRCodes(ctx context.Context, contentType string, raw []byte) []string
 	return out
 }
 
+const maxQRImagePixels int64 = 25_000_000 // 25 MP cap to block PNG/JPEG decompression bombs
+
 func decodeQRImageBytes(raw []byte) (string, bool) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxQRImagePixels {
+		return "", false
+	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return "", false

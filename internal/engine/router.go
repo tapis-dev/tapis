@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/tapis-dev/tapis/internal/extractor"
@@ -40,7 +42,10 @@ func (e *Engine) IngestWithSplit(ctx context.Context, pipelineName, filename, co
 		pagesPerDoc = 1
 	}
 	parts, err := extractor.SplitPDFPages(ctx, raw, pagesPerDoc)
-	if err != nil || len(parts) <= 1 {
+	if err != nil {
+		return nil, err
+	}
+	if len(parts) <= 1 {
 		d, iErr := e.Ingest(ctx, pipelineName, filename, contentType, raw, sourceMeta)
 		if iErr != nil {
 			return nil, iErr
@@ -48,23 +53,23 @@ func (e *Engine) IngestWithSplit(ctx context.Context, pipelineName, filename, co
 		return []*DocumentDetail{d}, nil
 	}
 
-	ext := filepath.Ext(filename)
-	base := strings.TrimSuffix(filename, ext)
-	if ext == "" {
-		ext = ".pdf"
+	cleanName := sanitizeFilename(filename)
+	base := strings.TrimSuffix(cleanName, filepath.Ext(cleanName))
+	if base == "" {
+		base = "document"
 	}
 	out := make([]*DocumentDetail, 0, len(parts))
 	for i, pageBytes := range parts {
-		pageName := fmt.Sprintf("%s_page_%02d%s", base, i+1, ext)
+		pageName := fmt.Sprintf("%s_page_%02d.pdf", base, i+1)
 		meta := make(map[string]string, len(sourceMeta)+2)
 		for k, v := range sourceMeta {
 			meta[k] = v
 		}
-		meta["split_from"] = filename
+		meta["split_from"] = cleanName
 		meta["split_page"] = fmt.Sprintf("%d/%d", i+1, len(parts))
 		d, err := e.Ingest(ctx, pipelineName, pageName, "application/pdf", pageBytes, meta)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("page %d/%d: %w", i+1, len(parts), err)
 		}
 		out = append(out, d)
 	}
@@ -94,16 +99,23 @@ func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType str
 	}
 	ct := strings.ToLower(contentType)
 	if strings.Contains(ct, "text") || strings.Contains(ct, "svg") || strings.Contains(ct, "json") || strings.Contains(ct, "xml") {
-		snippet := string(raw)
-		if len(snippet) > 8000 {
-			snippet = snippet[:8000]
+		n := len(raw)
+		if n > 8000 {
+			n = 8000
 		}
-		corpus.WriteString(strings.ToLower(snippet))
+		corpus.WriteString(strings.ToLower(string(raw[:n])))
+	} else if ct == "application/pdf" || bytes.HasPrefix(raw, []byte("%PDF-")) {
+		pdfText := extractor.ExtractPDFText(raw)
+		if len(pdfText) > 8000 {
+			pdfText = pdfText[:8000]
+		}
+		corpus.WriteString(strings.ToLower(pdfText))
 	}
 	haystack := corpus.String()
 
 	bestPipe := ""
 	bestScore := 0
+	tieCount := 0
 	bestMatched := make([]string, 0)
 
 	for _, p := range pipelines {
@@ -133,10 +145,18 @@ func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType str
 			}
 		}
 
+		schemaKeys := make([]string, 0, len(p.Schema))
 		for field := range p.Schema {
+			schemaKeys = append(schemaKeys, field)
+		}
+		sort.Strings(schemaKeys)
+		for _, field := range schemaKeys {
 			normalizedField := strings.ReplaceAll(strings.ToLower(field), "_", " ")
 			if len(normalizedField) >= 5 && strings.Contains(haystack, normalizedField) {
 				score++
+				if len(matched) < 4 {
+					matched = append(matched, field)
+				}
 			}
 		}
 
@@ -144,10 +164,16 @@ func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType str
 			bestScore = score
 			bestPipe = p.Pipeline
 			bestMatched = matched
+			tieCount = 1
+		} else if score > 0 && score == bestScore {
+			tieCount++
 		}
 	}
 
 	if bestPipe != "" {
+		if tieCount > 1 {
+			return bestPipe, 0.70, fmt.Sprintf("ambiguous tie across %d workflows (clues: %s)", tieCount, strings.Join(bestMatched, ", ")), nil
+		}
 		conf := 0.80
 		if bestScore >= 6 {
 			conf = 0.96
@@ -162,16 +188,22 @@ func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType str
 
 // RouteAndIngest auto-classifies an incoming document and ingests it (with optional PDF splitting).
 func (e *Engine) RouteAndIngest(ctx context.Context, filename, contentType string, raw []byte, sourceMeta map[string]string, forceSplit bool) (*RouteResult, error) {
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("empty document payload")
+	}
 	pipeName, conf, reason, err := e.ClassifyPipeline(ctx, filename, contentType, raw)
 	if err != nil {
 		return nil, err
 	}
-	meta := make(map[string]string, len(sourceMeta)+2)
+	meta := make(map[string]string, len(sourceMeta)+3)
 	for k, v := range sourceMeta {
 		meta[k] = v
 	}
 	meta["auto_routed"] = "true"
 	meta["route_reason"] = reason
+	if conf < 0.80 {
+		meta["_route_ambiguous"] = fmt.Sprintf("Auto-router confidence %.0f%% (%s); verify workflow before syncing", conf*100, reason)
+	}
 
 	docs, err := e.IngestWithSplit(ctx, pipeName, filename, contentType, raw, meta, forceSplit)
 	if err != nil {

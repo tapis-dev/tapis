@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -34,17 +35,31 @@ func generateRequestID() string {
 }
 
 func clientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if first, _, ok := strings.Cut(xff, ","); ok {
-			return strings.TrimSpace(first)
-		}
-		return xff
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	trustProxy := strings.EqualFold(strings.TrimSpace(os.Getenv("TAPIS_TRUST_PROXY")), "true")
+	if !trustProxy {
+		if ip := net.ParseIP(strings.TrimSpace(host)); ip != nil && ip.IsLoopback() {
+			trustProxy = true
+		}
+	}
+	if trustProxy {
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			if first, _, ok := strings.Cut(xff, ","); ok {
+				return strings.TrimSpace(first)
+			}
+			return xff
+		}
 	}
 	return host
+}
+
+func isInboundWebhookPath(path string) bool {
+	return strings.HasSuffix(path, "/inbound-email") ||
+		strings.HasSuffix(path, "/inbound-telegram") ||
+		strings.HasSuffix(path, "/inbound-whatsapp")
 }
 
 // checkBrowserCSRF validates Origin and Sec-Fetch-Site headers on mutating browser requests
@@ -53,11 +68,11 @@ func checkBrowserCSRF(r *http.Request) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
 		return true
 	}
-	// Non-browser API tokens and inbound webhooks are not vulnerable to cookie CSRF.
+	// Non-browser API tokens and exact inbound webhook endpoints are not vulnerable to cookie CSRF.
 	if r.Header.Get("Authorization") != "" || r.Header.Get("X-Tapis-Token") != "" {
 		return true
 	}
-	if strings.Contains(r.URL.Path, "/inbound-") {
+	if isInboundWebhookPath(r.URL.Path) {
 		return true
 	}
 	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
@@ -164,6 +179,14 @@ func (l *loginRateLimiter) recordFailure(key string, now time.Time) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	cutoff := now.Add(-l.lockWindow)
+	if len(l.userFails) > 4096 {
+		for uk, v := range l.userFails {
+			if len(v) == 0 || !v[len(v)-1].After(cutoff) {
+				delete(l.userFails, uk)
+			}
+		}
+	}
 	l.userFails[k] = append(l.userFails[k], now)
 }
 

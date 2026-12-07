@@ -3,12 +3,12 @@ package sink
 import (
 	"context"
 	"encoding/csv"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/plugin"
@@ -18,7 +18,6 @@ import (
 type CSVSink struct {
 	Path    string
 	Columns []string
-	mu      sync.Mutex
 }
 
 func NewCSV(path string, columns []string) *CSVSink {
@@ -28,8 +27,8 @@ func NewCSV(path string, columns []string) *CSVSink {
 func (c *CSVSink) Name() string { return "csv" }
 
 func (c *CSVSink) Deliver(_ context.Context, idempotencyKey string, data map[string]any) (plugin.DeliveryResult, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	unlock := lockSinkPath(c.Path)
+	defer unlock()
 
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return plugin.DeliveryResult{}, fmt.Errorf("mkdir csv dir: %w", err)
@@ -72,11 +71,11 @@ func (c *CSVSink) Deliver(_ context.Context, idempotencyKey string, data map[str
 	for i, col := range cols {
 		switch col {
 		case "idempotency_key":
-			row[i] = idempotencyKey
+			row[i] = sanitizeCSVCell(idempotencyKey)
 		case "delivered_at":
 			row[i] = now
 		default:
-			row[i] = formatCell(data[col])
+			row[i] = formatCSVValue(data[col])
 		}
 	}
 	if err := w.Write(row); err != nil {
@@ -107,13 +106,25 @@ func (c *CSVSink) inspectExisting(key string) ([]string, bool, error) {
 
 	r := csv.NewReader(f)
 	records, err := r.ReadAll()
-	if err != nil || len(records) == 0 {
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, fmt.Errorf("read existing csv %s: %w", c.Path, err)
+	}
+	if len(records) == 0 {
 		return nil, false, nil
 	}
 	header := records[0]
-	for _, rec := range records[1:] {
-		if len(rec) > 0 && rec[0] == key {
-			return header, true, nil
+	keyIdx := -1
+	for i, h := range header {
+		if h == "idempotency_key" {
+			keyIdx = i
+			break
+		}
+	}
+	if keyIdx >= 0 {
+		for _, rec := range records[1:] {
+			if keyIdx < len(rec) && rec[keyIdx] == key {
+				return header, true, nil
+			}
 		}
 	}
 	return header, false, nil
@@ -130,19 +141,4 @@ func (c *CSVSink) resolveColumns(data map[string]any) []string {
 	}
 	sort.Strings(keys)
 	return append(cols, keys...)
-}
-
-func formatCell(v any) string {
-	if v == nil {
-		return ""
-	}
-	switch t := v.(type) {
-	case string:
-		return t
-	case float64, int, int64, bool:
-		return fmt.Sprint(t)
-	default:
-		b, _ := json.Marshal(t)
-		return string(b)
-	}
 }

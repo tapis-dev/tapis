@@ -11,9 +11,23 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/tapis-dev/tapis/internal/netguard"
+)
+
+var (
+	validTelegramFileIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+	validWhatsAppMediaRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+)
+
+const (
+	maxWebhookBatchMessages = 50
+	maxMetaJSONBytes        = 64 << 10
 )
 
 // handleRouteIngest auto-classifies an incoming document across all registered pipelines
@@ -41,10 +55,15 @@ func readUploadPayload(r *http.Request) (string, string, []byte, error) {
 	var raw []byte
 	var err error
 
-	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+	if isMultipartRequest(r) {
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
 			return "", "", nil, fmt.Errorf("invalid multipart upload: %w", err)
 		}
+		defer func() {
+			if r.MultipartForm != nil {
+				_ = r.MultipartForm.RemoveAll()
+			}
+		}()
 		file, hdr, err := r.FormFile("file")
 		if err != nil {
 			return "", "", nil, fmt.Errorf("missing 'file' form field")
@@ -74,8 +93,11 @@ func readUploadPayload(r *http.Request) (string, string, []byte, error) {
 }
 
 // handleInboundTelegram ingests document/photo messages posted by a Telegram Bot Webhook.
-// Works both with live TELEGRAM_BOT_TOKEN downloads (file_id) and inline file_base64 for testing.
+// Works both with live TELEGRAM_BOT_TOKEN downloads (file_id) and inline file_base64 for dev/authenticated tests.
 func (s *Server) handleInboundTelegram(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizeInboundWebhook(w, r, "TELEGRAM_WEBHOOK_SECRET", "X-Telegram-Bot-Api-Secret-Token") {
+		return
+	}
 	pipeName := strings.TrimSpace(r.PathValue("name"))
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 
@@ -125,6 +147,10 @@ func (s *Server) handleInboundTelegram(w http.ResponseWriter, r *http.Request) {
 	var raw []byte
 	var err error
 	if strings.TrimSpace(inlineB64) != "" {
+		if s.authEnabled() && !s.isAuthenticated(r) {
+			writeError(w, http.StatusForbidden, "inline file_base64 requires Tapis authentication")
+			return
+		}
 		raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(inlineB64))
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid file_base64: "+err.Error())
@@ -171,37 +197,63 @@ func (s *Server) handleInboundTelegram(w http.ResponseWriter, r *http.Request) {
 }
 
 func downloadTelegramFile(ctx context.Context, botToken, fileID string) ([]byte, error) {
-	client := &http.Client{Timeout: 20 * time.Second}
-	getFileURL := fmt.Sprintf("https://api.telegram.org/bot%s/getFile?file_id=%s", botToken, fileID)
+	fileID = strings.TrimSpace(fileID)
+	if !validTelegramFileIDRe.MatchString(fileID) {
+		return nil, fmt.Errorf("invalid telegram file_id format")
+	}
+	client := netguard.PublicHTTPSClient(20 * time.Second)
+	getFileURL := "https://api.telegram.org/bot" + url.PathEscape(botToken) + "/getFile?file_id=" + url.QueryEscape(fileID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, getFileURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("telegram getFile request error")
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("telegram getFile: %w", err)
+		// Never leak botToken embedded in *url.Error back to HTTP callers.
+		return nil, fmt.Errorf("telegram getFile network error")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("telegram getFile returned HTTP %d", resp.StatusCode)
+	}
 	var meta struct {
 		OK     bool `json:"ok"`
 		Result struct {
 			FilePath string `json:"file_path"`
 		} `json:"result"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&meta); err != nil || !meta.OK || meta.Result.FilePath == "" {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMetaJSONBytes)).Decode(&meta); err != nil || !meta.OK || meta.Result.FilePath == "" {
 		return nil, fmt.Errorf("telegram getFile failed for file_id %q", fileID)
 	}
-	dlURL := fmt.Sprintf("https://api.telegram.org/file/bot%s/%s", botToken, meta.Result.FilePath)
+	fp := strings.TrimSpace(meta.Result.FilePath)
+	if strings.HasPrefix(fp, "/") || strings.Contains(fp, "..") || strings.ContainsAny(fp, "\r\n?#") {
+		return nil, fmt.Errorf("telegram returned invalid file_path")
+	}
+	segs := strings.Split(fp, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	dlURL := "https://api.telegram.org/file/bot" + url.PathEscape(botToken) + "/" + strings.Join(segs, "/")
 	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("telegram download request error")
 	}
 	dlResp, err := client.Do(dlReq)
 	if err != nil {
-		return nil, fmt.Errorf("telegram download file: %w", err)
+		return nil, fmt.Errorf("telegram download network error")
 	}
 	defer dlResp.Body.Close()
-	return io.ReadAll(io.LimitReader(dlResp.Body, maxUploadBytes))
+	if dlResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("telegram file download returned HTTP %d", dlResp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(dlResp.Body, maxUploadBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("telegram file read error")
+	}
+	if len(raw) > maxUploadBytes {
+		return nil, fmt.Errorf("telegram file exceeds %d MiB limit", maxUploadBytes>>20)
+	}
+	return raw, nil
 }
 
 // handleWhatsAppVerify completes Meta WhatsApp Cloud API webhook challenge verification.
@@ -210,7 +262,8 @@ func (s *Server) handleWhatsAppVerify(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("hub.verify_token")
 	challenge := r.URL.Query().Get("hub.challenge")
 	wantToken := strings.TrimSpace(os.Getenv("WHATSAPP_VERIFY_TOKEN"))
-	if mode == "subscribe" && wantToken != "" && token == wantToken {
+	if mode == "subscribe" && wantToken != "" && constantTimeEqual(token, wantToken) && len(challenge) <= 256 {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(challenge))
 		return
@@ -228,15 +281,19 @@ func (s *Server) handleInboundWhatsApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if secret := strings.TrimSpace(os.Getenv("WHATSAPP_APP_SECRET")); secret != "" {
+	secret := strings.TrimSpace(os.Getenv("WHATSAPP_APP_SECRET"))
+	if secret != "" {
 		gotSig := strings.TrimSpace(r.Header.Get("X-Hub-Signature-256"))
 		mac := hmac.New(sha256.New, []byte(secret))
 		mac.Write(bodyBytes)
 		wantSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-		if !hmac.Equal([]byte(gotSig), []byte(wantSig)) {
+		if !hmac.Equal([]byte(gotSig), []byte(wantSig)) && !s.isAuthenticated(r) {
 			writeError(w, http.StatusUnauthorized, "invalid whatsapp X-Hub-Signature-256")
 			return
 		}
+	} else if s.authEnabled() && !s.isAuthenticated(r) {
+		writeError(w, http.StatusUnauthorized, "configure WHATSAPP_APP_SECRET or authenticate with Tapis token")
+		return
 	}
 
 	var payload struct {
@@ -244,9 +301,9 @@ func (s *Server) handleInboundWhatsApp(w http.ResponseWriter, r *http.Request) {
 			Changes []struct {
 				Value struct {
 					Messages []struct {
-						From     string `json:"from"`
-						Type     string `json:"type"`
-						Image    *struct {
+						From  string `json:"from"`
+						Type  string `json:"type"`
+						Image *struct {
 							ID         string `json:"id"`
 							MimeType   string `json:"mime_type"`
 							Caption    string `json:"caption"`
@@ -270,9 +327,15 @@ func (s *Server) handleInboundWhatsApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ingested := make([]any, 0)
+	var msgErrors []string
+	processed := 0
 	for _, entry := range payload.Entry {
 		for _, ch := range entry.Changes {
 			for _, msg := range ch.Value.Messages {
+				if processed >= maxWebhookBatchMessages {
+					msgErrors = append(msgErrors, "batch message limit reached")
+					break
+				}
 				var mediaID, filename, contentType, inlineB64, caption string
 				if msg.Document != nil {
 					mediaID = msg.Document.ID
@@ -289,24 +352,29 @@ func (s *Server) handleInboundWhatsApp(w http.ResponseWriter, r *http.Request) {
 				} else {
 					continue
 				}
+				processed++
 
 				var raw []byte
 				if strings.TrimSpace(inlineB64) != "" {
+					if s.authEnabled() && !s.isAuthenticated(r) {
+						msgErrors = append(msgErrors, "inline file_base64 requires Tapis authentication")
+						continue
+					}
 					raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(inlineB64))
 					if err != nil {
-						writeError(w, http.StatusBadRequest, "invalid file_base64: "+err.Error())
-						return
+						msgErrors = append(msgErrors, "invalid file_base64: "+err.Error())
+						continue
 					}
 				} else {
 					accessToken := strings.TrimSpace(os.Getenv("WHATSAPP_ACCESS_TOKEN"))
 					if accessToken == "" {
-						writeError(w, http.StatusBadRequest, "WHATSAPP_ACCESS_TOKEN env is required to download WhatsApp media")
-						return
+						msgErrors = append(msgErrors, "WHATSAPP_ACCESS_TOKEN env is required to download WhatsApp media")
+						continue
 					}
 					raw, err = downloadWhatsAppMedia(r.Context(), accessToken, mediaID)
 					if err != nil {
-						writeError(w, http.StatusBadGateway, err.Error())
-						return
+						msgErrors = append(msgErrors, err.Error())
+						continue
 					}
 				}
 				if filename == "" {
@@ -323,51 +391,83 @@ func (s *Server) handleInboundWhatsApp(w http.ResponseWriter, r *http.Request) {
 				if pipeName == "" {
 					res, err := s.engine.RouteAndIngest(r.Context(), filename, contentType, raw, meta, false)
 					if err != nil {
-						writeError(w, http.StatusBadRequest, err.Error())
-						return
+						msgErrors = append(msgErrors, err.Error())
+						continue
 					}
 					ingested = append(ingested, res)
 				} else {
 					docs, err := s.engine.IngestWithSplit(r.Context(), pipeName, filename, contentType, raw, meta, false)
-					if err != nil {
-						writeError(w, http.StatusBadRequest, err.Error())
-						return
+					if len(docs) > 0 {
+						ingested = append(ingested, docs)
 					}
-					ingested = append(ingested, docs)
+					if err != nil {
+						msgErrors = append(msgErrors, err.Error())
+					}
 				}
 			}
 		}
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"ingested": len(ingested), "results": ingested})
+	resp := map[string]any{"ingested": len(ingested), "results": ingested}
+	if len(msgErrors) > 0 {
+		resp["errors"] = msgErrors
+	}
+	if len(ingested) == 0 && len(msgErrors) > 0 {
+		writeJSON(w, http.StatusBadGateway, resp)
+		return
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func downloadWhatsAppMedia(ctx context.Context, accessToken, mediaID string) ([]byte, error) {
-	client := &http.Client{Timeout: 20 * time.Second}
-	metaReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://graph.facebook.com/v21.0/"+mediaID, nil)
+	mediaID = strings.TrimSpace(mediaID)
+	if !validWhatsAppMediaRe.MatchString(mediaID) {
+		return nil, fmt.Errorf("invalid whatsapp media_id format")
+	}
+	client := netguard.PublicHTTPSClient(20 * time.Second)
+	metaReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://graph.facebook.com/v21.0/"+url.PathEscape(mediaID), nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("whatsapp media lookup request error")
 	}
 	metaReq.Header.Set("Authorization", "Bearer "+accessToken)
 	metaResp, err := client.Do(metaReq)
 	if err != nil {
-		return nil, fmt.Errorf("whatsapp media lookup: %w", err)
+		return nil, fmt.Errorf("whatsapp media lookup network error")
 	}
 	defer metaResp.Body.Close()
+	if metaResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("whatsapp media lookup returned HTTP %d", metaResp.StatusCode)
+	}
 	var meta struct {
 		URL string `json:"url"`
 	}
-	if err := json.NewDecoder(metaResp.Body).Decode(&meta); err != nil || meta.URL == "" {
+	if err := json.NewDecoder(io.LimitReader(metaResp.Body, maxMetaJSONBytes)).Decode(&meta); err != nil || meta.URL == "" {
 		return nil, fmt.Errorf("whatsapp media lookup returned no url for %q", mediaID)
 	}
-	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, meta.URL, nil)
+	parsedURL, err := url.Parse(strings.TrimSpace(meta.URL))
+	if err != nil || !strings.EqualFold(parsedURL.Scheme, "https") ||
+		!netguard.HostMatchesSuffix(parsedURL.Hostname(), "fbsbx.com", "whatsapp.net", "facebook.com", "fbcdn.net") {
+		return nil, fmt.Errorf("whatsapp media url host is not on Meta CDN allowlist")
+	}
+
+	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("whatsapp media download request error")
 	}
 	dlReq.Header.Set("Authorization", "Bearer "+accessToken)
 	dlResp, err := client.Do(dlReq)
 	if err != nil {
-		return nil, fmt.Errorf("whatsapp media download: %w", err)
+		return nil, fmt.Errorf("whatsapp media download network error")
 	}
 	defer dlResp.Body.Close()
-	return io.ReadAll(io.LimitReader(dlResp.Body, maxUploadBytes))
+	if dlResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("whatsapp media download returned HTTP %d", dlResp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(dlResp.Body, maxUploadBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("whatsapp media read error")
+	}
+	if len(raw) > maxUploadBytes {
+		return nil, fmt.Errorf("whatsapp media exceeds %d MiB limit", maxUploadBytes>>20)
+	}
+	return raw, nil
 }

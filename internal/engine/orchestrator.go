@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/tapis-dev/tapis/internal/alerts"
 	"github.com/tapis-dev/tapis/internal/extractor"
+	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/normalizer"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
@@ -218,8 +221,8 @@ func (e *Engine) selectExtractor(cfg *pipeline.Config, overrideModel string) plu
 	return ext
 }
 
-// selectExtractorChecked enforces compliance.local_only before allowing any remote cloud VLM call.
-func (e *Engine) selectExtractorChecked(ctx context.Context, cfg *pipeline.Config, overrideProvider, overrideModel string) (plugin.ExtractorPlugin, string, error) {
+// SelectExtractorChecked enforces compliance.local_only before allowing any remote cloud VLM call.
+func (e *Engine) SelectExtractorChecked(ctx context.Context, cfg *pipeline.Config, overrideProvider, overrideModel string) (plugin.ExtractorPlugin, string, error) {
 	extPlugin, resolvedModel := e.SelectExtractor(ctx, cfg, overrideProvider, overrideModel)
 	if cfg != nil && cfg.Compliance.LocalOnly {
 		switch ext := extPlugin.(type) {
@@ -236,10 +239,27 @@ func (e *Engine) selectExtractorChecked(ctx context.Context, cfg *pipeline.Confi
 	return extPlugin, resolvedModel, nil
 }
 
-func (e *Engine) dispatchAlert(ctx context.Context, ev alerts.Event) {
+// CheckMonthlyCap verifies monthly extraction spend cap before invoking paid providers.
+func (e *Engine) CheckMonthlyCap(ctx context.Context, extPlugin plugin.ExtractorPlugin) error {
+	if extPlugin == nil || extPlugin.Name() == "demo" {
+		return nil
+	}
+	if rt, err := e.store.GetSettings(ctx); err == nil && rt.MonthlyCapUSD > 0 {
+		if spent, err := e.store.MonthlySpendUSD(ctx); err == nil && spent >= rt.MonthlyCapUSD {
+			return fmt.Errorf("monthly extraction spend cap reached ($%.4f / $%.4f)", spent, rt.MonthlyCapUSD)
+		}
+	}
+	return nil
+}
+
+func (e *Engine) dispatchAlert(ctx context.Context, cfg *pipeline.Config, ev alerts.Event) {
 	rt, _ := e.store.GetSettings(ctx)
 	target := firstNonEmpty(rt.AlertWebhookURL, e.opts.AlertWebhookURL, os.Getenv("TAPIS_ALERT_WEBHOOK_URL"))
 	if target == "" {
+		return
+	}
+	if cfg != nil && cfg.Compliance.LocalOnly && !netguard.IsLoopbackURL(target) {
+		slog.Warn("alert_blocked_local_only", "pipeline", cfg.Pipeline, "target", target)
 		return
 	}
 	baseURL := firstNonEmpty(rt.PublicBaseURL, e.opts.PublicBaseURL, os.Getenv("TAPIS_PUBLIC_URL"))
@@ -247,7 +267,9 @@ func (e *Engine) dispatchAlert(ctx context.Context, ev alerts.Event) {
 		ev.WorkbenchURL = strings.TrimRight(baseURL, "/") + "/?doc=" + ev.DocumentID
 	}
 	go func() {
-		_ = alerts.Send(context.Background(), target, ev, nil)
+		if err := alerts.Send(context.Background(), target, ev, nil); err != nil {
+			slog.Warn("alert_dispatch_failed", "pipeline", ev.Pipeline, "type", ev.Type, "error", err)
+		}
 	}()
 }
 
@@ -272,6 +294,8 @@ func (e *Engine) Ingest(ctx context.Context, pipelineName, filename, contentType
 	}
 	if strings.TrimSpace(filename) == "" {
 		filename = "document.bin"
+	} else {
+		filename = sanitizeFilename(filename)
 	}
 	if strings.TrimSpace(contentType) == "" {
 		contentType = "application/octet-stream"
@@ -298,7 +322,7 @@ func (e *Engine) Ingest(ctx context.Context, pipelineName, filename, contentType
 	if err := os.MkdirAll(blobDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create blob dir: %w", err)
 	}
-	extName := filepath.Ext(filename)
+	extName := safeBlobExt(filename)
 	blobPath := filepath.Join(blobDir, docID+extName)
 	if err := os.WriteFile(blobPath, raw, 0o644); err != nil {
 		return nil, fmt.Errorf("write blob: %w", err)
@@ -333,18 +357,20 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		hadVendorHints = len(hints) > 0
 	}
 
-	extPlugin, _, err := e.selectExtractorChecked(ctx, cfg, "", overrideModel)
+	failExtraction := func(cause error) error {
+		_ = e.store.UpdateDocumentState(ctx, doc.ID, store.StatusNeedsReview, doc.VendorKey, doc.IdempotencyKey, doc.FinalData, cause.Error())
+		e.emitEvent("document_updated", cfg.Pipeline, doc.ID)
+		return cause
+	}
+
+	extPlugin, _, err := e.SelectExtractorChecked(ctx, cfg, "", overrideModel)
 	if err != nil {
-		return nil, err
+		return nil, failExtraction(err)
 	}
 
 	// Enforce monthly extraction spend guardrail before calling paid VLM providers.
-	if extPlugin.Name() != "demo" {
-		if rt, err := e.store.GetSettings(ctx); err == nil && rt.MonthlyCapUSD > 0 {
-			if spent, err := e.store.MonthlySpendUSD(ctx); err == nil && spent >= rt.MonthlyCapUSD {
-				return nil, fmt.Errorf("monthly extraction spend cap reached ($%.4f / $%.4f)", spent, rt.MonthlyCapUSD)
-			}
-		}
+	if err := e.CheckMonthlyCap(ctx, extPlugin); err != nil {
+		return nil, failExtraction(err)
 	}
 
 	res, err := extPlugin.Extract(ctx, plugin.RawDocument{
@@ -358,7 +384,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		SourceMeta:  doc.SourceMeta,
 	}, cfg.SchemaAsMap(), hints)
 	if err != nil {
-		return nil, fmt.Errorf("extract %s: %w", doc.ID, err)
+		return nil, failExtraction(fmt.Errorf("extract %s: %w", doc.ID, err))
 	}
 
 	// Apply declarative field normalizers and pure-Go QR code decoding before validation.
@@ -385,6 +411,14 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 			Rule:    "duplicate_business_key",
 			Field:   "invoice_no",
 			Message: fmt.Sprintf("Duplicate business key %q already exists in this pipeline", idemKey),
+		})
+	}
+	// If the auto-router fell back or encountered a tie, force human review instead of auto-syncing.
+	if doc.SourceMeta != nil && doc.SourceMeta["_route_ambiguous"] != "" {
+		valErrs = append(valErrs, plugin.ValidationError{
+			Rule:    "ambiguous_auto_route",
+			Field:   "pipeline",
+			Message: doc.SourceMeta["_route_ambiguous"],
 		})
 	}
 
@@ -434,7 +468,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 			return nil, err
 		}
 		if len(reviewTriggers) > 0 {
-			e.dispatchAlert(ctx, alerts.Event{
+			e.dispatchAlert(ctx, cfg, alerts.Event{
 				Type:       "policy_review_required",
 				Pipeline:   cfg.Pipeline,
 				DocumentID: doc.ID,
@@ -489,14 +523,22 @@ func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts
 		return e.store.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
 	}
 	valErrs := validator.EvaluateWithOptions(ctx, cfg, editedData, validator.Options{Lookup: lookup})
+	idemKey := cfg.RenderIdempotencyKey(editedData, doc.ID)
+	if dup, err := e.store.HasOtherDocumentWithIdempotencyKey(ctx, cfg.Pipeline, idemKey, doc.ID); err == nil && dup {
+		valErrs = append(valErrs, plugin.ValidationError{
+			Rule:    "duplicate_business_key",
+			Field:   "invoice_no",
+			Message: fmt.Sprintf("Duplicate business key %q already exists in this pipeline", idemKey),
+		})
+	}
 	if len(valErrs) > 0 && !opts.Force {
 		return nil, &ValidationFailedError{Errors: valErrs}
 	}
 
 	vendorKey := deriveVendorKey(editedData)
-	idemKey := cfg.RenderIdempotencyKey(editedData, doc.ID)
 
 	// Record vendor learning rule only when SaveMemory is enabled and human modified fields or added a note.
+	// Mask PII fields before saving corrections so sensitive PII is never echoed into external AI prompts.
 	var beforeData map[string]any
 	if latestExt != nil {
 		beforeData = latestExt.Data
@@ -515,8 +557,8 @@ func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts
 			PipelineName: doc.PipelineName,
 			VendorKey:    vendorKey,
 			DocumentID:   doc.ID,
-			BeforeData:   beforeData,
-			AfterData:    editedData,
+			BeforeData:   MaskPII(cfg, beforeData),
+			AfterData:    MaskPII(cfg, editedData),
 			DiffFields:   diffFields,
 			Note:         opts.Note,
 			Reviewer:     reviewer,
@@ -541,6 +583,9 @@ func (e *Engine) RejectDocument(ctx context.Context, docID, reason string) (*Doc
 	doc, err := e.store.GetDocument(ctx, docID)
 	if err != nil {
 		return nil, err
+	}
+	if doc.Status == store.StatusDelivered {
+		return nil, ErrAlreadyDelivered
 	}
 	if strings.TrimSpace(reason) == "" {
 		reason = "rejected during human review"
@@ -623,6 +668,9 @@ func (e *Engine) LoadSampleInvoice(ctx context.Context, pipelineName string) (*D
 
 func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendorKey, idemKey string, data map[string]any, extRec *store.ExtractionRecord) (*DocumentDetail, error) {
 	_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDelivering, vendorKey, idemKey, data, "")
+	if cfg.Compliance.LocalOnly && cfg.Sink.Type == "webhook" && !netguard.IsLoopbackURL(cfg.Sink.URL) {
+		return nil, fmt.Errorf("compliance.local_only blocks remote webhook sink %q", cfg.Sink.URL)
+	}
 	sinkPlugin, err := sink.NewFromConfig(cfg.Pipeline, cfg.Sink)
 	if err != nil {
 		return nil, err
@@ -640,7 +688,7 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 			LastError:      delErr.Error(),
 		})
 		_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDeliveryFailed, vendorKey, idemKey, data, delErr.Error())
-		e.dispatchAlert(ctx, alerts.Event{
+		e.dispatchAlert(ctx, cfg, alerts.Event{
 			Type:       "delivery_failed",
 			Pipeline:   cfg.Pipeline,
 			DocumentID: docID,
@@ -787,6 +835,36 @@ func computeDiffFields(before, after map[string]any) []string {
 	}
 	sort.Strings(diff)
 	return diff
+}
+
+var safeExtRe = regexp.MustCompile(`^\.[a-zA-Z0-9]{1,10}$`)
+
+func sanitizeFilename(name string) string {
+	base := filepath.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
+	var b strings.Builder
+	for _, r := range base {
+		if r < 32 || r == 127 || r == '/' || r == '\\' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if cleaned == "" || cleaned == "." || cleaned == ".." {
+		return "document.bin"
+	}
+	runes := []rune(cleaned)
+	if len(runes) > 128 {
+		cleaned = string(runes[:128])
+	}
+	return cleaned
+}
+
+func safeBlobExt(filename string) string {
+	ext := strings.ToLower(filepath.Ext(filename))
+	if safeExtRe.MatchString(ext) {
+		return ext
+	}
+	return ".bin"
 }
 
 func newID(prefix string) string {

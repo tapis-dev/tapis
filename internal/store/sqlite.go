@@ -209,8 +209,11 @@ func (s *Store) migrate() error {
 	return nil
 }
 
+// Fixed-width UTC RFC3339 format guarantees lexicographical SQLite TEXT ordering.
+const utcTimestampFormat = "2006-01-02T15:04:05.000000000Z"
+
 func nowUTC() string {
-	return time.Now().UTC().Format(time.RFC3339Nano)
+	return time.Now().UTC().Format(utcTimestampFormat)
 }
 
 func (s *Store) UpsertPipeline(ctx context.Context, rec PipelineRecord) error {
@@ -558,6 +561,41 @@ func (s *Store) ListDocuments(ctx context.Context, pipelineName, status string, 
 		return nil, err
 	}
 	defer rows.Close()
+	out := make([]DocumentRecord, 0)
+	for rows.Next() {
+		doc, err := scanDocument(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *doc)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListDocumentsForExport(ctx context.Context, pipelineName, status string) ([]DocumentRecord, error) {
+	query := `
+		SELECT id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
+		       status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
+		FROM documents
+		WHERE 1=1
+	`
+	args := []any{}
+	if pipelineName != "" {
+		query += ` AND pipeline_name = ?`
+		args = append(args, pipelineName)
+	}
+	if status != "" {
+		query += ` AND status = ?`
+		args = append(args, status)
+	}
+	query += ` ORDER BY created_at ASC`
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
 	out := make([]DocumentRecord, 0)
 	for rows.Next() {
 		doc, err := scanDocument(rows)

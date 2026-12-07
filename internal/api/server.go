@@ -1,12 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/sink"
 	"github.com/tapis-dev/tapis/internal/store"
+	"github.com/tapis-dev/tapis/internal/validator"
 	"github.com/tapis-dev/tapis/internal/webui"
 	"github.com/tapis-dev/tapis/templates"
 )
@@ -143,9 +147,17 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (s *Server) handleListPipelines(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleListPipelines(w http.ResponseWriter, r *http.Request) {
+	list := s.engine.ListPipelines()
+	if !s.isAdminCaller(r) {
+		redacted := make([]*pipeline.Config, len(list))
+		for i, p := range list {
+			redacted[i] = p.Redacted()
+		}
+		list = redacted
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"pipelines": s.engine.ListPipelines(),
+		"pipelines": list,
 	})
 }
 
@@ -178,11 +190,16 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	var raw []byte
 	var err error
 
-	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+	if isMultipartRequest(r) {
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid multipart upload: "+err.Error())
 			return
 		}
+		defer func() {
+			if r.MultipartForm != nil {
+				_ = r.MultipartForm.RemoveAll()
+			}
+		}()
 		file, hdr, err := r.FormFile("file")
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "missing 'file' form field")
@@ -213,34 +230,31 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	forceSplit := strings.EqualFold(r.URL.Query().Get("split"), "true") || r.URL.Query().Get("split") == "1"
-	if forceSplit {
-		docs, err := s.engine.IngestWithSplit(r.Context(), pipelineName, filename, contentType, raw, map[string]string{
-			"origin": "api_upload",
-		}, true)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if len(docs) == 1 {
-			writeJSON(w, http.StatusCreated, docs[0])
-			return
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{
-			"split_count": len(docs),
-			"documents":   docs,
-			"document":    docs[0].Document,
-		})
-		return
-	}
-
-	detail, err := s.engine.Ingest(r.Context(), pipelineName, filename, contentType, raw, map[string]string{
+	docs, err := s.engine.IngestWithSplit(r.Context(), pipelineName, filename, contentType, raw, map[string]string{
 		"origin": "api_upload",
-	})
+	}, forceSplit)
 	if err != nil {
+		if len(docs) > 0 {
+			writeJSON(w, http.StatusMultiStatus, map[string]any{
+				"split_count": len(docs),
+				"documents":   docs,
+				"document":    docs[0].Document,
+				"error":       err.Error(),
+			})
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, detail)
+	if len(docs) == 1 {
+		writeJSON(w, http.StatusCreated, docs[0])
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"split_count": len(docs),
+		"documents":   docs,
+		"document":    docs[0].Document,
+	})
 }
 
 func (s *Server) handleLoadSample(w http.ResponseWriter, r *http.Request) {
@@ -262,6 +276,13 @@ func (s *Server) handleListDocuments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !s.isAdminCaller(r) {
+		for i := range docs {
+			if cfg, ok := s.engine.GetPipeline(docs[i].PipelineName); ok && len(cfg.Compliance.PIIFields) > 0 {
+				docs[i].FinalData = engine.MaskPII(cfg, docs[i].FinalData)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"documents": docs})
 }
 
@@ -278,10 +299,22 @@ func (s *Server) handleGetDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	ext, _ := s.store.GetLatestExtraction(r.Context(), docID)
 	cfg, _ := s.engine.GetPipeline(doc.PipelineName)
+	respCfg := cfg
+	if !s.isAdminCaller(r) {
+		respCfg = cfg.Redacted()
+		if cfg != nil && len(cfg.Compliance.PIIFields) > 0 {
+			doc.FinalData = engine.MaskPII(cfg, doc.FinalData)
+			if ext != nil {
+				extCopy := *ext
+				extCopy.Data = engine.MaskPII(cfg, ext.Data)
+				ext = &extCopy
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, engine.DocumentDetail{
 		Document:   doc,
 		Extraction: ext,
-		Pipeline:   cfg,
+		Pipeline:   respCfg,
 	})
 }
 
@@ -305,11 +338,20 @@ func (s *Server) handleGetDocumentFile(w http.ResponseWriter, r *http.Request) {
 	if ct == "" {
 		ct = detectContentType(doc.Filename, raw)
 	}
-	// Restrict inline SVG script execution via CSP sandbox on file preview endpoint.
-	if strings.Contains(strings.ToLower(ct), "svg") {
+	mediaType, _, _ := mime.ParseMediaType(ct)
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	switch mediaType {
+	case "application/pdf", "image/png", "image/jpeg", "image/webp", "image/gif", "text/plain":
+		w.Header().Set("Content-Type", mediaType)
+	case "image/svg+xml":
 		w.Header().Set("Content-Security-Policy", "sandbox")
+		w.Header().Set("Content-Type", "image/svg+xml")
+	default:
+		// Prevent stored XSS from inline HTML/XHTML/XML uploads on the Tapis origin.
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+filepath.Base(doc.Filename)+`"`)
 	}
-	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	_, _ = w.Write(raw)
 }
@@ -336,6 +378,19 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		if latest, err := s.store.GetLatestExtraction(r.Context(), docID); err == nil {
 			for _, ve := range latest.ValidationErrors {
 				if ve.Rule == "require_review_if" {
+					writeError(w, http.StatusForbidden, "manager or admin role required to approve policy-flagged documents")
+					return
+				}
+			}
+		}
+		// Re-evaluate review triggers on the submitted edited data so a clerk cannot edit values above policy threshold.
+		if doc, err := s.store.GetDocument(r.Context(), docID); err == nil {
+			if cfg, ok := s.engine.GetPipeline(doc.PipelineName); ok {
+				effectiveData := req.Data
+				if effectiveData == nil {
+					effectiveData = doc.FinalData
+				}
+				if triggers := validator.EvaluateReviewTriggers(cfg, effectiveData); len(triggers) > 0 {
 					writeError(w, http.StatusForbidden, "manager or admin role required to approve policy-flagged documents")
 					return
 				}
@@ -389,6 +444,10 @@ func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) {
 	detail, err := s.engine.RejectDocument(r.Context(), docID, req.Reason)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "document not found")
+		return
+	}
+	if errors.Is(err, engine.ErrAlreadyDelivered) {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	if err != nil {
@@ -456,6 +515,9 @@ func (s *Server) handleListCorrections(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteCorrection(w http.ResponseWriter, r *http.Request) {
+	if !s.requireManagerOrAdmin(w, r) {
+		return
+	}
 	id := r.PathValue("id")
 	err := s.store.DeleteCorrection(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -511,7 +573,15 @@ func (s *Server) handleDeletePipeline(w http.ResponseWriter, r *http.Request) {
 
 // handleInboundEmail accepts Postmark / Resend / Mailgun / generic JSON webhooks containing base64 attachments.
 func (s *Server) handleInboundEmail(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizeInboundWebhook(w, r, "INBOUND_EMAIL_SECRET", "X-Tapis-Webhook-Secret") {
+		return
+	}
 	pipelineName := r.PathValue("name")
+	cfg, ok := s.engine.GetPipeline(pipelineName)
+	if !ok {
+		writeError(w, http.StatusNotFound, "pipeline not found")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 
 	var req struct {
@@ -580,32 +650,68 @@ func (s *Server) handleInboundEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	acceptSet := make(map[string]bool, len(cfg.Source.Accept))
+	for _, ext := range cfg.Source.Accept {
+		e := strings.ToLower(strings.TrimSpace(ext))
+		if e != "" {
+			if !strings.HasPrefix(e, ".") {
+				e = "." + e
+			}
+			acceptSet[e] = true
+		}
+	}
+
 	ingested := make([]*engine.DocumentDetail, 0, len(all))
+	var attErrors []string
 	for _, a := range all {
+		if len(acceptSet) > 0 {
+			ext := strings.ToLower(filepath.Ext(a.name))
+			if !acceptSet[ext] {
+				continue
+			}
+		}
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a.b64))
 		if err != nil {
+			attErrors = append(attErrors, a.name+": invalid base64")
 			continue
 		}
 		ct := a.ct
 		if ct == "" {
 			ct = detectContentType(a.name, raw)
 		}
-		detail, err := s.engine.Ingest(r.Context(), pipelineName, a.name, ct, raw, map[string]string{
+		docs, err := s.engine.IngestWithSplit(r.Context(), pipelineName, a.name, ct, raw, map[string]string{
 			"origin":  "inbound_email_webhook",
 			"from":    from,
 			"subject": subject,
-		})
-		if err == nil {
-			ingested = append(ingested, detail)
+		}, false)
+		if len(docs) > 0 {
+			ingested = append(ingested, docs...)
+		}
+		if err != nil {
+			attErrors = append(attErrors, a.name+": "+err.Error())
 		}
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
+	if len(ingested) == 0 && len(attErrors) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"ingested_count": 0,
+			"errors":         attErrors,
+		})
+		return
+	}
+	resp := map[string]any{
 		"ingested_count": len(ingested),
 		"documents":      ingested,
-	})
+	}
+	if len(attErrors) > 0 {
+		resp["errors"] = attErrors
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	cfg, err := s.store.GetSettings(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -655,6 +761,9 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	var req struct {
 		Provider string `json:"provider"`
 		Model    string `json:"model"`
@@ -667,7 +776,11 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 	} else {
 		cfg = &pipeline.Config{Pipeline: "test", Extractor: pipeline.ExtractorConfig{Provider: "demo"}}
 	}
-	ext, model := s.engine.SelectExtractor(r.Context(), cfg, req.Provider, req.Model)
+	ext, model, err := s.engine.SelectExtractorChecked(r.Context(), cfg, req.Provider, req.Model)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	res, err := ext.Extract(r.Context(), plugin.RawDocument{
 		ID:          "probe_1",
 		Pipeline:    cfg.Pipeline,
@@ -704,6 +817,9 @@ func (s *Server) handleListEvalRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRunEval(w http.ResponseWriter, r *http.Request) {
+	if !s.requireManagerOrAdmin(w, r) {
+		return
+	}
 	var req struct {
 		Pipeline string `json:"pipeline"`
 		Provider string `json:"provider"`
@@ -719,7 +835,15 @@ func (s *Server) handleRunEval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "pipeline not found")
 		return
 	}
-	ext, model := s.engine.SelectExtractor(r.Context(), cfg, req.Provider, req.Model)
+	ext, model, err := s.engine.SelectExtractorChecked(r.Context(), cfg, req.Provider, req.Model)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.engine.CheckMonthlyCap(r.Context(), ext); err != nil {
+		writeError(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
 	run, err := eval.RunGolden(r.Context(), s.store, cfg, ext, model, req.Limit)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -729,16 +853,24 @@ func (s *Server) handleRunEval(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDryRunPipeline(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	var rawYAML, filename, contentType string
 	var rawBytes []byte
 	useSample := false
 
-	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+	if isMultipartRequest(r) {
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid multipart dry-run: "+err.Error())
 			return
 		}
+		defer func() {
+			if r.MultipartForm != nil {
+				_ = r.MultipartForm.RemoveAll()
+			}
+		}()
 		rawYAML = r.FormValue("yaml")
 		useSample = strings.EqualFold(r.FormValue("use_sample"), "true")
 		if file, hdr, err := r.FormFile("file"); err == nil {
@@ -802,39 +934,93 @@ func (s *Server) handleExportPipeline(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "csv_flat"
 	}
-	docs, err := s.store.ListDocuments(r.Context(), pipeName, status, 500)
+	if format != "csv_flat" && format != "jsonl" {
+		writeError(w, http.StatusBadRequest, "unsupported export format (use csv_flat or jsonl)")
+		return
+	}
+	docs, err := s.store.ListDocumentsForExport(r.Context(), pipeName, status)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	maskNonAdmin := !s.isAdminCaller(r) && len(cfg.Compliance.PIIFields) > 0
 	if format == "jsonl" {
-		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+pipeName+`_export.jsonl"`)
+		var buf bytes.Buffer
 		for _, d := range docs {
-			b, _ := json.Marshal(map[string]any{
+			data := d.FinalData
+			if maskNonAdmin {
+				data = engine.MaskPII(cfg, data)
+			}
+			b, err := json.Marshal(map[string]any{
 				"document_id":     d.ID,
 				"idempotency_key": d.IdempotencyKey,
 				"status":          d.Status,
-				"data":            d.FinalData,
+				"data":            data,
 			})
-			_, _ = w.Write(append(b, '\n'))
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			buf.Write(b)
+			buf.WriteByte('\n')
 		}
+		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+pipeName+`_export.jsonl"`)
+		_, _ = w.Write(buf.Bytes())
 		return
 	}
 
 	records := make([]sink.ExportRecord, 0, len(docs))
 	for _, d := range docs {
+		data := d.FinalData
+		if maskNonAdmin {
+			data = engine.MaskPII(cfg, data)
+		}
 		records = append(records, sink.ExportRecord{
 			DocumentID:     d.ID,
 			IdempotencyKey: d.IdempotencyKey,
-			Data:           d.FinalData,
+			Data:           data,
 		})
+	}
+	var buf bytes.Buffer
+	if err := sink.WriteFlatCSVBatch(&buf, cfg, records); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+pipeName+`_flat_export.csv"`)
-	if err := sink.WriteFlatCSVBatch(w, cfg, records); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	_, _ = w.Write(buf.Bytes())
+}
+
+func isMultipartRequest(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && strings.EqualFold(mt, "multipart/form-data")
+}
+
+// authorizeInboundWebhook verifies either provider-native webhook secret header or Tapis auth.
+// When Tapis auth is disabled (localhost dev), webhooks work with zero configuration unless the
+// provider secret env var is explicitly set.
+func (s *Server) authorizeInboundWebhook(w http.ResponseWriter, r *http.Request, envSecret, headerName string) bool {
+	want := strings.TrimSpace(os.Getenv(envSecret))
+	if want != "" {
+		got := strings.TrimSpace(r.Header.Get(headerName))
+		if constantTimeEqual(got, want) {
+			return true
+		}
+		if s.isAuthenticated(r) {
+			return true
+		}
+		writeError(w, http.StatusUnauthorized, "invalid webhook secret header "+headerName)
+		return false
 	}
+	if !s.authEnabled() {
+		return true
+	}
+	if s.isAuthenticated(r) {
+		return true
+	}
+	writeError(w, http.StatusUnauthorized, "configure "+envSecret+" or authenticate with Tapis token")
+	return false
 }
 
 func (s *Server) handlePurgeExpired(w http.ResponseWriter, r *http.Request) {

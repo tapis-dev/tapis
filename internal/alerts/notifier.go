@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/tapis-dev/tapis/internal/netguard"
 )
 
 // Event describes an operational Tapis notification (e.g. delivery failure or policy review trigger).
@@ -72,7 +74,7 @@ func Send(ctx context.Context, webhookURL string, ev Event, client *http.Client)
 
 	c := client
 	if c == nil {
-		c = &http.Client{Timeout: 8 * time.Second}
+		c = netguard.SafeHTTPClient(8 * time.Second)
 	}
 	resp, err := c.Do(req)
 	if err != nil {

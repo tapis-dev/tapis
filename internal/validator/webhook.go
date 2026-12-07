@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
@@ -36,9 +37,12 @@ type webhookResponse struct {
 	Message string `json:"message,omitempty"`
 }
 
-func evalWebhook(ctx context.Context, pipelineName string, rule pipeline.ValidatorRule, data map[string]any, client *http.Client) []plugin.ValidationError {
+func evalWebhook(ctx context.Context, pipelineName string, rule pipeline.ValidatorRule, data map[string]any, localOnly bool, client *http.Client) []plugin.ValidationError {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if localOnly && !netguard.IsLoopbackURL(rule.URL) {
+		return webhookFailure(rule, fmt.Sprintf("compliance.local_only blocks remote webhook validator %q", rule.URL))
 	}
 	timeoutMS := rule.TimeoutMS
 	if timeoutMS <= 0 {
@@ -77,7 +81,7 @@ func evalWebhook(ctx context.Context, pipelineName string, rule pipeline.Validat
 
 	httpClient := client
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: time.Duration(timeoutMS) * time.Millisecond}
+		httpClient = netguard.SafeHTTPClient(time.Duration(timeoutMS) * time.Millisecond)
 	}
 
 	resp, err := httpClient.Do(req)

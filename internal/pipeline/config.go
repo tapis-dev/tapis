@@ -336,8 +336,9 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("%s sink requires path", c.Sink.Type)
 		}
 	case "webhook":
-		if strings.TrimSpace(c.Sink.URL) == "" {
-			return fmt.Errorf("webhook sink requires url")
+		u := strings.TrimSpace(c.Sink.URL)
+		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			return fmt.Errorf("webhook sink requires http:// or https:// url")
 		}
 	case "postgres":
 		if strings.TrimSpace(c.Sink.DSN) == "" && strings.TrimSpace(c.Sink.DSNEnv) == "" {
@@ -349,20 +350,64 @@ func (c *Config) Validate() error {
 		if c.Sink.ChildTable != "" && !validSQLIdentRe.MatchString(c.Sink.ChildTable) {
 			return fmt.Errorf("postgres sink child_table %q must match %s", c.Sink.ChildTable, validSQLIdentRe.String())
 		}
+		if c.Sink.ChildForeignKey != "" && !validSQLIdentRe.MatchString(c.Sink.ChildForeignKey) {
+			return fmt.Errorf("postgres sink child_foreign_key %q must match %s", c.Sink.ChildForeignKey, validSQLIdentRe.String())
+		}
+		parentReserved := map[string]bool{
+			"idempotency_key": true,
+			"pipeline_name":   true,
+			"payload":         true,
+			"delivered_at":    true,
+		}
 		for col := range c.Sink.ColumnMap {
 			if !validSQLIdentRe.MatchString(col) {
 				return fmt.Errorf("postgres column_map key %q is not a valid SQL identifier", col)
 			}
+			if parentReserved[strings.ToLower(col)] {
+				return fmt.Errorf("postgres column_map key %q collides with built-in column", col)
+			}
+		}
+		fkCol := strings.ToLower(strings.TrimSpace(c.Sink.ChildForeignKey))
+		if fkCol == "" {
+			fkCol = "parent_key"
+		}
+		childReserved := map[string]bool{
+			fkCol:          true,
+			"line_index":   true,
+			"payload":      true,
+			"delivered_at": true,
 		}
 		for col := range c.Sink.ChildColumns {
 			if !validSQLIdentRe.MatchString(col) {
 				return fmt.Errorf("postgres child_columns key %q is not a valid SQL identifier", col)
+			}
+			if childReserved[strings.ToLower(col)] {
+				return fmt.Errorf("postgres child_columns key %q collides with built-in column", col)
 			}
 		}
 	default:
 		return fmt.Errorf("unsupported sink type %q", c.Sink.Type)
 	}
 	return nil
+}
+
+// Redacted returns a shallow copy safe to serialize to non-admin roles (clerk/manager)
+// without exposing plaintext database DSNs, webhook authorization headers, or raw YAML secrets.
+func (c *Config) Redacted() *Config {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	cp.RawYAML = ""
+	cp.Sink.DSN = ""
+	if len(cp.Sink.Headers) > 0 {
+		redactedHeaders := make(map[string]string, len(cp.Sink.Headers))
+		for k := range cp.Sink.Headers {
+			redactedHeaders[k] = "***"
+		}
+		cp.Sink.Headers = redactedHeaders
+	}
+	return &cp
 }
 
 // SchemaAsMap converts the typed schema into a generic map for ExtractorPlugins.

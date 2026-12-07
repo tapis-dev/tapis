@@ -2,35 +2,38 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net"
-	"net/url"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/extractor"
+	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/normalizer"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/validator"
 )
 
+const utcTimestampFormat = "2006-01-02T15:04:05.000000000Z"
+
 // DryRunResult returns the complete in-memory simulation output for YAML Studio debugging
 // without mutating SQLite or triggering external Sink deliveries.
 type DryRunResult struct {
-	Pipeline         string                      `json:"pipeline"`
-	Model            string                      `json:"model"`
-	Filename         string                      `json:"filename"`
-	ExtractedData    map[string]any              `json:"extracted_data"`
-	NormalizedData   map[string]any              `json:"normalized_data"`
-	QRCodes          []string                    `json:"qr_codes,omitempty"`
-	Confidences      map[string]float64          `json:"confidences"`
-	MinConfidence    float64                     `json:"min_confidence"`
-	ValidationErrors []plugin.ValidationError    `json:"validation_errors"`
-	ReviewTriggers   []plugin.ValidationError    `json:"review_triggers"`
-	WouldAutoApprove bool                        `json:"would_auto_approve"`
-	LatencyMS        int64                       `json:"latency_ms"`
+	Pipeline         string                   `json:"pipeline"`
+	Model            string                   `json:"model"`
+	Filename         string                   `json:"filename"`
+	ExtractedData    map[string]any           `json:"extracted_data"`
+	NormalizedData   map[string]any           `json:"normalized_data"`
+	QRCodes          []string                 `json:"qr_codes,omitempty"`
+	Confidences      map[string]float64       `json:"confidences"`
+	MinConfidence    float64                  `json:"min_confidence"`
+	ValidationErrors []plugin.ValidationError `json:"validation_errors"`
+	ReviewTriggers   []plugin.ValidationError `json:"review_triggers"`
+	WouldAutoApprove bool                     `json:"would_auto_approve"`
+	LatencyMS        int64                    `json:"latency_ms"`
 }
 
 // DryRun parses a candidate YAML definition and runs extraction, QR decoding, normalizers,
@@ -53,8 +56,11 @@ func (e *Engine) DryRun(ctx context.Context, rawYAML, filename, contentType stri
 		contentType = "application/octet-stream"
 	}
 
-	extPlugin, resolvedModel, err := e.selectExtractorChecked(ctx, cfg, "", "")
+	extPlugin, resolvedModel, err := e.SelectExtractorChecked(ctx, cfg, "", "")
 	if err != nil {
+		return nil, err
+	}
+	if err := e.CheckMonthlyCap(ctx, extPlugin); err != nil {
 		return nil, err
 	}
 
@@ -87,8 +93,8 @@ func (e *Engine) DryRun(ctx context.Context, rawYAML, filename, contentType stri
 		Pipeline:         cfg.Pipeline,
 		Model:            firstNonEmpty(res.Model, resolvedModel),
 		Filename:         filename,
-		ExtractedData:    rawData,
-		NormalizedData:   normData,
+		ExtractedData:    MaskPII(cfg, rawData),
+		NormalizedData:   MaskPII(cfg, normData),
 		QRCodes:          qrCodes,
 		Confidences:      res.Confidences,
 		MinConfidence:    res.MinConfidence,
@@ -103,28 +109,45 @@ func (e *Engine) DryRun(ctx context.Context, rawYAML, filename, contentType stri
 // by deleting expired raw files on disk while keeping structured audit rows intact.
 func (e *Engine) PurgeExpiredBlobs(ctx context.Context) (int, error) {
 	purged := 0
+	var firstErr error
 	for _, cfg := range e.ListPipelines() {
 		if cfg.Compliance.RetentionDays <= 0 {
 			continue
 		}
-		cutoff := time.Now().UTC().AddDate(0, 0, -cfg.Compliance.RetentionDays).Format(time.RFC3339Nano)
-		docs, err := e.store.ListExpiredBlobDocuments(ctx, cfg.Pipeline, cutoff)
-		if err != nil {
-			return purged, err
-		}
-		for _, doc := range docs {
-			if strings.TrimSpace(doc.BlobPath) != "" {
-				_ = os.Remove(doc.BlobPath)
+		cutoff := time.Now().UTC().AddDate(0, 0, -cfg.Compliance.RetentionDays).Format(utcTimestampFormat)
+		for batch := 0; batch < 100; batch++ {
+			docs, err := e.store.ListExpiredBlobDocuments(ctx, cfg.Pipeline, cutoff)
+			if err != nil {
+				return purged, err
 			}
-			if err := e.store.ClearDocumentBlobPath(ctx, doc.ID); err == nil {
-				purged++
+			if len(docs) == 0 {
+				break
+			}
+			batchPurged := 0
+			for _, doc := range docs {
+				if strings.TrimSpace(doc.BlobPath) != "" {
+					if err := os.Remove(doc.BlobPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+						slog.Warn("purge_expired_blob_failed", "doc_id", doc.ID, "path", doc.BlobPath, "error", err)
+						if firstErr == nil {
+							firstErr = err
+						}
+						continue
+					}
+				}
+				if err := e.store.ClearDocumentBlobPath(ctx, doc.ID); err == nil {
+					purged++
+					batchPurged++
+				}
+			}
+			if len(docs) < 500 || batchPurged == 0 {
+				break
 			}
 		}
 	}
-	return purged, nil
+	return purged, firstErr
 }
 
-// MaskPII returns a shallow copy of data with compliance.pii_fields masked for logs/previews.
+// MaskPII returns a copy of data with compliance.pii_fields masked safely for Unicode/CJK strings.
 func MaskPII(cfg *pipeline.Config, data map[string]any) map[string]any {
 	if cfg == nil || len(cfg.Compliance.PIIFields) == 0 || len(data) == 0 {
 		return data
@@ -132,11 +155,11 @@ func MaskPII(cfg *pipeline.Config, data map[string]any) map[string]any {
 	out := cloneMap(data)
 	for _, field := range cfg.Compliance.PIIFields {
 		if v, ok := out[field]; ok && v != nil {
-			s := strings.TrimSpace(fmt.Sprint(v))
-			if len(s) <= 4 {
+			runes := []rune(strings.TrimSpace(fmt.Sprint(v)))
+			if len(runes) <= 4 {
 				out[field] = "****"
 			} else {
-				out[field] = strings.Repeat("*", len(s)-4) + s[len(s)-4:]
+				out[field] = strings.Repeat("*", len(runes)-4) + string(runes[len(runes)-4:])
 			}
 		}
 	}
@@ -144,21 +167,13 @@ func MaskPII(cfg *pipeline.Config, data map[string]any) map[string]any {
 }
 
 func isLoopbackURL(rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || u.Host == "" {
-		return false
-	}
-	host := u.Hostname()
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return true
-	}
-	return false
+	return netguard.IsLoopbackURL(rawURL)
 }
 
 func cloneMap(in map[string]any) map[string]any {
+	if in == nil {
+		return map[string]any{}
+	}
 	out := make(map[string]any, len(in))
 	for k, v := range in {
 		out[k] = v

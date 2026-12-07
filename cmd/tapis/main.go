@@ -438,7 +438,10 @@ func runEval(args []string) error {
 		return fmt.Errorf("pipeline %q not found in %s", *pipe, *dbPath)
 	}
 
-	ext, resolvedModel := eng.SelectExtractor(ctx, cfg, *provider, *model)
+	ext, resolvedModel, err := eng.SelectExtractorChecked(ctx, cfg, *provider, *model)
+	if err != nil {
+		return err
+	}
 	run, err := eval.RunGolden(ctx, st, cfg, ext, resolvedModel, *limit)
 	if err != nil {
 		return err

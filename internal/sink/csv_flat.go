@@ -3,13 +3,13 @@ package sink
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
@@ -29,7 +29,6 @@ type CSVFlatSink struct {
 	path       string
 	arrayField string
 	columns    []string
-	mu         sync.Mutex
 }
 
 func NewCSVFlat(path, arrayField string, columns []string) *CSVFlatSink {
@@ -43,8 +42,8 @@ func NewCSVFlat(path, arrayField string, columns []string) *CSVFlatSink {
 func (s *CSVFlatSink) Name() string { return "csv_flat" }
 
 func (s *CSVFlatSink) Deliver(_ context.Context, idempotencyKey string, data map[string]any) (plugin.DeliveryResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock := lockSinkPath(s.path)
+	defer unlock()
 
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return plugin.DeliveryResult{}, fmt.Errorf("create csv_flat dir: %w", err)
@@ -111,20 +110,25 @@ func (s *CSVFlatSink) inspectExisting(key string) ([]string, bool, error) {
 	defer f.Close()
 
 	records, err := csv.NewReader(f).ReadAll()
-	if err != nil || len(records) == 0 {
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, fmt.Errorf("read existing csv_flat %s: %w", s.path, err)
+	}
+	if len(records) == 0 {
 		return nil, false, nil
 	}
 	header := records[0]
-	keyIdx := 0
+	keyIdx := -1
 	for i, h := range header {
 		if h == "idempotency_key" {
 			keyIdx = i
 			break
 		}
 	}
-	for _, rec := range records[1:] {
-		if keyIdx < len(rec) && rec[keyIdx] == key {
-			return header, true, nil
+	if keyIdx >= 0 {
+		for _, rec := range records[1:] {
+			if keyIdx < len(rec) && rec[keyIdx] == key {
+				return header, true, nil
+			}
 		}
 	}
 	return header, false, nil
@@ -182,19 +186,19 @@ func FlattenRecordRows(data map[string]any, arrayField string, explicitCols []st
 		for i, col := range cols {
 			switch col {
 			case "document_id":
-				row[i] = docID
+				row[i] = sanitizeCSVCell(docID)
 			case "idempotency_key":
-				row[i] = idemKey
+				row[i] = sanitizeCSVCell(idemKey)
 			default:
-				if strings.HasPrefix(col, "item_") {
+				if v, ok := data[col]; ok && v != nil {
+					row[i] = formatCSVValue(v)
+				} else if strings.HasPrefix(col, "item_") {
 					ik := strings.TrimPrefix(col, "item_")
 					if item != nil && item[ik] != nil {
-						row[i] = fmt.Sprint(item[ik])
+						row[i] = formatCSVValue(item[ik])
 					}
-				} else if v, ok := data[col]; ok && v != nil {
-					row[i] = fmt.Sprint(v)
 				} else if item != nil && item[col] != nil {
-					row[i] = fmt.Sprint(item[col])
+					row[i] = formatCSVValue(item[col])
 				}
 			}
 		}
@@ -211,37 +215,48 @@ func FlattenRecordRows(data map[string]any, arrayField string, explicitCols []st
 	return cols, rows
 }
 
-// WriteFlatCSVBatch writes a multi-document AutoCount/Xero/SQL-Accounting flat CSV stream.
+// WriteFlatCSVBatch writes a multi-document accounting flat CSV stream.
 func WriteFlatCSVBatch(w io.Writer, cfg *pipeline.Config, records []ExportRecord) error {
+	schemaKeys := make([]string, 0, len(cfg.Schema))
+	for k := range cfg.Schema {
+		schemaKeys = append(schemaKeys, k)
+	}
+	sort.Strings(schemaKeys)
+
 	arrayField := cfg.Sink.ChildArrayField
 	if arrayField == "" {
-		for k, spec := range cfg.Schema {
-			if spec.Type == "array" {
+		for _, k := range schemaKeys {
+			if cfg.Schema[k].Type == "array" {
 				arrayField = k
 				break
 			}
 		}
 	}
 
-	cols := []string{"document_id", "idempotency_key"}
-	scalarKeys := make([]string, 0)
-	itemKeys := make([]string, 0)
-	for k, spec := range cfg.Schema {
-		if spec.Type == "array" {
-			if k == arrayField {
-				for ik := range spec.Items {
-					itemKeys = append(itemKeys, ik)
+	var cols []string
+	if len(cfg.Sink.Columns) > 0 {
+		cols = append([]string(nil), cfg.Sink.Columns...)
+	} else {
+		cols = []string{"document_id", "idempotency_key"}
+		scalarKeys := make([]string, 0)
+		itemKeys := make([]string, 0)
+		for _, k := range schemaKeys {
+			spec := cfg.Schema[k]
+			if spec.Type == "array" {
+				if k == arrayField {
+					for ik := range spec.Items {
+						itemKeys = append(itemKeys, ik)
+					}
 				}
+				continue
 			}
-			continue
+			scalarKeys = append(scalarKeys, k)
 		}
-		scalarKeys = append(scalarKeys, k)
-	}
-	sort.Strings(scalarKeys)
-	sort.Strings(itemKeys)
-	cols = append(cols, scalarKeys...)
-	for _, ik := range itemKeys {
-		cols = append(cols, "item_"+ik)
+		sort.Strings(itemKeys)
+		cols = append(cols, scalarKeys...)
+		for _, ik := range itemKeys {
+			cols = append(cols, "item_"+ik)
+		}
 	}
 
 	cw := csv.NewWriter(w)

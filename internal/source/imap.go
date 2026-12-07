@@ -6,10 +6,13 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"path/filepath"
@@ -18,6 +21,12 @@ import (
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/plugin"
+)
+
+const (
+	maxIMAPMessageBytes = 25 << 20 // 25 MiB
+	maxIMAPLineBytes    = 64 << 10 // 64 KiB
+	maxMIMEDepth        = 8
 )
 
 // IMAPSource polls an IMAP4rev1 mailbox for unseen emails and emits supported attachments.
@@ -69,7 +78,9 @@ func NewIMAP(pipelineName, host string, port int, username, password, mailbox st
 func (im *IMAPSource) Name() string { return "email_imap" }
 
 func (im *IMAPSource) Watch(ctx context.Context, emit func(plugin.RawDocument) error) error {
-	_ = im.PollOnce(ctx, emit)
+	if err := im.PollOnce(ctx, emit); err != nil && ctx.Err() == nil {
+		slog.Warn("imap_poll_failed", "pipeline", im.PipelineName, "host", im.Host, "error", err)
+	}
 	ticker := time.NewTicker(im.PollInterval)
 	defer ticker.Stop()
 
@@ -78,23 +89,41 @@ func (im *IMAPSource) Watch(ctx context.Context, emit func(plugin.RawDocument) e
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			_ = im.PollOnce(ctx, emit)
+			if err := im.PollOnce(ctx, emit); err != nil && ctx.Err() == nil {
+				slog.Warn("imap_poll_failed", "pipeline", im.PipelineName, "host", im.Host, "error", err)
+			}
 		}
 	}
 }
 
-// PollOnce connects to the IMAP server, fetches UNSEEN messages, extracts matching
-// attachments, and emits them into Tapis.
+// PollOnce connects to the IMAP server, peeks UNSEEN messages by UID (without marking \Seen),
+// extracts attachments, emits them into Tapis, and only marks \Seen after emit succeeds.
 func (im *IMAPSource) PollOnce(ctx context.Context, emit func(plugin.RawDocument) error) error {
+	uQ, err := quoteIMAP(im.Username)
+	if err != nil {
+		return fmt.Errorf("imap username: %w", err)
+	}
+	pQ, err := quoteIMAP(im.Password)
+	if err != nil {
+		return fmt.Errorf("imap password: %w", err)
+	}
+	mQ, err := quoteIMAP(im.Mailbox)
+	if err != nil {
+		return fmt.Errorf("imap mailbox: %w", err)
+	}
+
 	addr := net.JoinHostPort(im.Host, strconv.Itoa(im.Port))
 	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	var conn net.Conn
-	var err error
 	if im.UseTLS {
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{
-			ServerName: im.Host,
-			MinVersion: tls.VersionTLS12,
-		})
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config: &tls.Config{
+				ServerName: im.Host,
+				MinVersion: tls.VersionTLS12,
+			},
+		}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
@@ -102,36 +131,51 @@ func (im *IMAPSource) PollOnce(ctx context.Context, emit func(plugin.RawDocument
 		return fmt.Errorf("imap dial %s: %w", addr, err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(45 * time.Second))
 
-	c := &imapConn{conn: conn, r: bufio.NewReader(conn)}
+	c := &imapConn{conn: conn, r: bufio.NewReaderSize(conn, 32<<10)}
 	if _, err := c.readLine(); err != nil { // server greeting
 		return fmt.Errorf("imap greeting: %w", err)
 	}
-	if _, err := c.cmd("LOGIN %s %s", quoteIMAP(im.Username), quoteIMAP(im.Password)); err != nil {
+	if _, err := c.cmd("LOGIN %s %s", uQ, pQ); err != nil {
 		return fmt.Errorf("imap login: %w", err)
 	}
 	defer func() { _, _ = c.cmd("LOGOUT") }()
 
-	if _, err := c.cmd("SELECT %s", quoteIMAP(im.Mailbox)); err != nil {
+	if _, err := c.cmd("SELECT %s", mQ); err != nil {
 		return fmt.Errorf("imap select: %w", err)
 	}
-	searchLines, err := c.cmd("SEARCH UNSEEN")
+	searchLines, err := c.cmd("UID SEARCH UNSEEN")
 	if err != nil {
-		return fmt.Errorf("imap search: %w", err)
+		return fmt.Errorf("imap uid search: %w", err)
 	}
-	ids := parseSearchIDs(searchLines)
-	for _, id := range ids {
+	uids := parseSearchIDs(searchLines)
+	for _, uid := range uids {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		rawMsg, err := c.fetchRFC822(id)
-		if err != nil || len(rawMsg) == 0 {
+		if !isNumericToken(uid) {
+			continue
+		}
+		rawMsg, err := c.uidFetchBodyPeek(uid)
+		if err != nil {
+			slog.Warn("imap_fetch_failed", "pipeline", im.PipelineName, "uid", uid, "error", err)
+			continue
+		}
+		if len(rawMsg) == 0 {
 			continue
 		}
 		docs := extractAttachments(im.PipelineName, rawMsg, im.Accept)
+		allOK := true
 		for _, d := range docs {
-			_ = emit(d)
+			if err := emit(d); err != nil {
+				allOK = false
+				slog.Warn("imap_emit_failed", "pipeline", im.PipelineName, "uid", uid, "file", d.Filename, "error", err)
+			}
+		}
+		if allOK {
+			if _, err := c.cmd(`UID STORE %s +FLAGS.SILENT (\Seen)`, uid); err != nil {
+				slog.Warn("imap_mark_seen_failed", "pipeline", im.PipelineName, "uid", uid, "error", err)
+			}
 		}
 	}
 	return nil
@@ -143,12 +187,30 @@ type imapConn struct {
 	seq  int
 }
 
+func (c *imapConn) bumpDeadline(d time.Duration) {
+	_ = c.conn.SetDeadline(time.Now().Add(d))
+}
+
 func (c *imapConn) readLine() (string, error) {
-	line, err := c.r.ReadString('\n')
-	return strings.TrimRight(line, "\r\n"), err
+	c.bumpDeadline(20 * time.Second)
+	var buf []byte
+	for {
+		frag, isPrefix, err := c.r.ReadLine()
+		if len(buf)+len(frag) > maxIMAPLineBytes {
+			return "", fmt.Errorf("imap response line exceeds %d bytes", maxIMAPLineBytes)
+		}
+		buf = append(buf, frag...)
+		if err != nil {
+			return string(buf), err
+		}
+		if !isPrefix {
+			return string(buf), nil
+		}
+	}
 }
 
 func (c *imapConn) cmd(format string, args ...any) ([]string, error) {
+	c.bumpDeadline(20 * time.Second)
 	c.seq++
 	tag := fmt.Sprintf("A%04d", c.seq)
 	line := fmt.Sprintf("%s "+format+"\r\n", append([]any{tag}, args...)...)
@@ -171,13 +233,15 @@ func (c *imapConn) cmd(format string, args ...any) ([]string, error) {
 	}
 }
 
-func (c *imapConn) fetchRFC822(seqNum string) ([]byte, error) {
+func (c *imapConn) uidFetchBodyPeek(uid string) ([]byte, error) {
+	c.bumpDeadline(30 * time.Second)
 	c.seq++
 	tag := fmt.Sprintf("A%04d", c.seq)
-	if _, err := fmt.Fprintf(c.conn, "%s FETCH %s (RFC822)\r\n", tag, seqNum); err != nil {
+	if _, err := fmt.Fprintf(c.conn, "%s UID FETCH %s (BODY.PEEK[])\r\n", tag, uid); err != nil {
 		return nil, err
 	}
 	var payload []byte
+	var oversized bool
 	for {
 		line, err := c.readLine()
 		if err != nil {
@@ -187,17 +251,28 @@ func (c *imapConn) fetchRFC822(seqNum string) ([]byte, error) {
 			if !strings.HasPrefix(line, tag+" OK") {
 				return nil, fmt.Errorf("imap fetch failed: %s", line)
 			}
+			if oversized {
+				return nil, fmt.Errorf("imap message uid %s exceeds %d MiB limit", uid, maxIMAPMessageBytes>>20)
+			}
 			return payload, nil
 		}
-		// Detect IMAP literal size `{N}` at end of line.
+		// Detect IMAP literal size `{N}` at end of line and always drain exact N bytes to keep protocol in sync.
 		if open := strings.LastIndex(line, "{"); open >= 0 && strings.HasSuffix(line, "}") {
 			sizeStr := line[open+1 : len(line)-1]
-			if n, err := strconv.Atoi(sizeStr); err == nil && n > 0 && n <= 25<<20 {
-				buf := make([]byte, n)
-				if _, err := io.ReadFull(c.r, buf); err != nil {
-					return nil, err
+			if n, err := strconv.Atoi(sizeStr); err == nil && n > 0 {
+				c.bumpDeadline(45 * time.Second)
+				if n > maxIMAPMessageBytes {
+					oversized = true
+					if _, err := io.CopyN(io.Discard, c.r, int64(n)); err != nil {
+						return nil, err
+					}
+				} else {
+					buf := make([]byte, n)
+					if _, err := io.ReadFull(c.r, buf); err != nil {
+						return nil, err
+					}
+					payload = buf
 				}
-				payload = buf
 			}
 		}
 	}
@@ -214,10 +289,25 @@ func parseSearchIDs(lines []string) []string {
 	return ids
 }
 
-func quoteIMAP(s string) string {
+func isNumericToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func quoteIMAP(s string) (string, error) {
+	if strings.ContainsAny(s, "\r\n\x00") {
+		return "", errors.New("contains forbidden control characters")
+	}
 	escaped := strings.ReplaceAll(s, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-	return `"` + escaped + `"`
+	return `"` + escaped + `"`, nil
 }
 
 func extractAttachments(pipelineName string, rawEmail []byte, accept map[string]struct{}) []plugin.RawDocument {
@@ -225,51 +315,103 @@ func extractAttachments(pipelineName string, rawEmail []byte, accept map[string]
 	if err != nil {
 		return nil
 	}
-	ct := msg.Header.Get("Content-Type")
-	mediaType, params, err := mime.ParseMediaType(ct)
-	if err != nil || !strings.HasPrefix(strings.ToLower(mediaType), "multipart/") {
-		return nil
+	meta := map[string]string{
+		"origin":  "email_imap",
+		"from":    msg.Header.Get("From"),
+		"subject": msg.Header.Get("Subject"),
 	}
-	mr := multipart.NewReader(msg.Body, params["boundary"])
 	var docs []plugin.RawDocument
-	for {
-		part, err := mr.NextPart()
-		if err != nil {
-			break
-		}
-		filename := part.FileName()
-		if filename == "" {
-			_ = part.Close()
-			continue
-		}
-		ext := strings.ToLower(filepath.Ext(filename))
-		if len(accept) > 0 {
-			if _, ok := accept[ext]; !ok {
-				_ = part.Close()
-				continue
-			}
-		}
-		body, err := io.ReadAll(io.LimitReader(part, 25<<20))
-		_ = part.Close()
-		if err != nil || len(body) == 0 {
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(part.Header.Get("Content-Transfer-Encoding")), "base64") {
-			if decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(strings.ReplaceAll(string(body), "\r", ""), "\n", "")); err == nil {
-				body = decoded
-			}
-		}
-		docs = append(docs, plugin.RawDocument{
-			Pipeline:    pipelineName,
-			Filename:    filename,
-			ContentType: detectMIME(filename, body),
-			Bytes:       body,
-			SourceMeta: map[string]string{
-				"origin":  "email_imap",
-				"from":    msg.Header.Get("From"),
-				"subject": msg.Header.Get("Subject"),
-			},
-		})
-	}
+	walkMIMEPart(pipelineName, msg.Header.Get("Content-Type"), msg.Header.Get("Content-Transfer-Encoding"), "", msg.Body, accept, meta, 0, &docs)
 	return docs
+}
+
+func walkMIMEPart(pipelineName, contentType, transferEncoding, fallbackFilename string, body io.Reader, accept map[string]struct{}, meta map[string]string, depth int, out *[]plugin.RawDocument) {
+	if depth > maxMIMEDepth {
+		return
+	}
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return
+	}
+	lowerType := strings.ToLower(mediaType)
+	if strings.HasPrefix(lowerType, "multipart/") {
+		boundary := params["boundary"]
+		if boundary == "" {
+			return
+		}
+		mr := multipart.NewReader(body, boundary)
+		for {
+			part, err := mr.NextPart()
+			if err != nil {
+				break
+			}
+			partCT := part.Header.Get("Content-Type")
+			partCTE := part.Header.Get("Content-Transfer-Encoding")
+			partName := part.FileName()
+			if partName == "" {
+				if _, pParams, pErr := mime.ParseMediaType(partCT); pErr == nil {
+					partName = pParams["name"]
+				}
+			}
+			partMedia, _, _ := mime.ParseMediaType(partCT)
+			if strings.HasPrefix(strings.ToLower(partMedia), "multipart/") {
+				walkMIMEPart(pipelineName, partCT, partCTE, "", part, accept, meta, depth+1, out)
+			} else if partName != "" {
+				collectAttachmentPart(pipelineName, partName, partCTE, part, accept, meta, out)
+			}
+			_ = part.Close()
+		}
+		return
+	}
+	name := fallbackFilename
+	if name == "" {
+		name = params["name"]
+	}
+	if name != "" {
+		collectAttachmentPart(pipelineName, name, transferEncoding, body, accept, meta, out)
+	}
+}
+
+func collectAttachmentPart(pipelineName, filename, transferEncoding string, r io.Reader, accept map[string]struct{}, meta map[string]string, out *[]plugin.RawDocument) {
+	ext := strings.ToLower(filepath.Ext(filename))
+	if len(accept) > 0 {
+		if _, ok := accept[ext]; !ok {
+			return
+		}
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, maxIMAPMessageBytes+1))
+	if err != nil || len(raw) == 0 || len(raw) > maxIMAPMessageBytes {
+		return
+	}
+	cte := strings.ToLower(strings.TrimSpace(transferEncoding))
+	switch cte {
+	case "base64":
+		cleaned := strings.NewReplacer("\r", "", "\n", "", " ", "", "\t", "").Replace(string(raw))
+		decoded, err := base64.StdEncoding.DecodeString(cleaned)
+		if err != nil {
+			slog.Warn("imap_base64_decode_failed", "pipeline", pipelineName, "file", filename, "error", err)
+			return
+		}
+		raw = decoded
+	case "quoted-printable":
+		decoded, err := io.ReadAll(io.LimitReader(quotedprintable.NewReader(bytes.NewReader(raw)), maxIMAPMessageBytes+1))
+		if err != nil || len(decoded) > maxIMAPMessageBytes {
+			return
+		}
+		raw = decoded
+	}
+	if len(raw) == 0 {
+		return
+	}
+	metaCopy := make(map[string]string, len(meta))
+	for k, v := range meta {
+		metaCopy[k] = v
+	}
+	*out = append(*out, plugin.RawDocument{
+		Pipeline:    pipelineName,
+		Filename:    filename,
+		ContentType: detectMIME(filename, raw),
+		Bytes:       raw,
+		SourceMeta:  metaCopy,
+	})
 }

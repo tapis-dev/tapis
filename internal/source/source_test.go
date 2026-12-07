@@ -99,10 +99,19 @@ func TestIMAPSourcePollOnce(t *testing.T) {
 				_, _ = fmt.Fprintf(conn, "%s OK LOGIN completed\r\n", tag)
 			case "SELECT":
 				_, _ = fmt.Fprintf(conn, "%s OK SELECT completed\r\n", tag)
-			case "SEARCH":
-				_, _ = fmt.Fprintf(conn, "* SEARCH 1\r\n%s OK SEARCH completed\r\n", tag)
-			case "FETCH":
-				_, _ = fmt.Fprintf(conn, "* 1 FETCH (RFC822 {%d}\r\n%s)\r\n%s OK FETCH completed\r\n", len(rawEmail), rawEmail, tag)
+			case "UID":
+				sub := ""
+				if len(parts) >= 3 {
+					sub = strings.ToUpper(parts[2])
+				}
+				switch sub {
+				case "SEARCH":
+					_, _ = fmt.Fprintf(conn, "* SEARCH 101\r\n%s OK UID SEARCH completed\r\n", tag)
+				case "FETCH":
+					_, _ = fmt.Fprintf(conn, "* 1 FETCH (UID 101 BODY[] {%d}\r\n%s)\r\n%s OK UID FETCH completed\r\n", len(rawEmail), rawEmail, tag)
+				case "STORE":
+					_, _ = fmt.Fprintf(conn, "%s OK UID STORE completed\r\n", tag)
+				}
 			case "LOGOUT":
 				_, _ = fmt.Fprintf(conn, "* BYE\r\n%s OK LOGOUT\r\n", tag)
 				return

@@ -97,7 +97,7 @@ func EvaluateWithOptions(ctx context.Context, cfg *pipeline.Config, data map[str
 		case "expr":
 			errs = append(errs, evalExpr(rule, data)...)
 		case "webhook":
-			errs = append(errs, evalWebhook(ctx, cfg.Pipeline, rule, data, opts.HTTPClient)...)
+			errs = append(errs, evalWebhook(ctx, cfg.Pipeline, rule, data, cfg.Compliance.LocalOnly, opts.HTTPClient)...)
 		}
 	}
 

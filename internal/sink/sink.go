@@ -8,14 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
+	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
@@ -45,7 +46,6 @@ func NewFromConfig(pipelineName string, cfg pipeline.SinkConfig) (plugin.SinkPlu
 // JSONLSink appends idempotent JSON Lines records to a local file.
 type JSONLSink struct {
 	Path string
-	mu   sync.Mutex
 }
 
 func NewJSONL(path string) *JSONLSink {
@@ -55,15 +55,19 @@ func NewJSONL(path string) *JSONLSink {
 func (s *JSONLSink) Name() string { return "jsonl" }
 
 func (s *JSONLSink) Deliver(_ context.Context, idempotencyKey string, data map[string]any) (plugin.DeliveryResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock := lockSinkPath(s.Path)
+	defer unlock()
 
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
 		return plugin.DeliveryResult{}, fmt.Errorf("mkdir sink dir: %w", err)
 	}
 
 	// Idempotent check: skip duplicate write if idempotency_key already exists in file.
-	if existing, _ := s.hasKey(idempotencyKey); existing {
+	existing, err := s.hasKey(idempotencyKey)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return plugin.DeliveryResult{}, fmt.Errorf("scan jsonl idempotency: %w", err)
+	}
+	if existing {
 		return plugin.DeliveryResult{
 			SinkType:       s.Name(),
 			IdempotencyKey: idempotencyKey,
@@ -106,6 +110,7 @@ func (s *JSONLSink) hasKey(key string) (bool, error) {
 	defer f.Close()
 
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	for sc.Scan() {
 		var row struct {
 			IdempotencyKey string `json:"idempotency_key"`
@@ -135,7 +140,7 @@ func NewWebhook(url string, headers map[string]string, secret ...string) *Webhoo
 		URL:     url,
 		Headers: headers,
 		Secret:  sec,
-		Client:  &http.Client{Timeout: 20 * time.Second},
+		Client:  netguard.SafeHTTPClient(20 * time.Second),
 	}
 }
 
@@ -154,15 +159,15 @@ func (w *WebhookSink) Deliver(ctx context.Context, idempotencyKey string, data m
 	if err != nil {
 		return plugin.DeliveryResult{}, err
 	}
+	for k, v := range w.Headers {
+		req.Header.Set(k, v)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 	if w.Secret != "" {
 		mac := hmac.New(sha256.New, []byte(w.Secret))
 		_, _ = mac.Write(body)
 		req.Header.Set("X-Tapis-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	}
-	for k, v := range w.Headers {
-		req.Header.Set(k, v)
 	}
 	resp, err := w.Client.Do(req)
 	if err != nil {
