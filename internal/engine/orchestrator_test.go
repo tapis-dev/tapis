@@ -74,3 +74,66 @@ func TestFullEndToEndFlywheel(t *testing.T) {
 		t.Fatalf("unexpected metrics: %+v", m)
 	}
 }
+
+func TestApproveHumanOptionsSaveMemoryAndConflictGuard(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+
+	st, err := store.Open(filepath.Join(tmpDir, "tapis.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	cfg, err := pipeline.LoadFile("../../examples/pipelines/supplier_invoices.yaml")
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	cfg.Sink.Path = filepath.Join(tmpDir, "delivered.jsonl")
+
+	eng := New(st, Options{DataDir: tmpDir})
+	if err := eng.RegisterPipeline(ctx, cfg); err != nil {
+		t.Fatalf("RegisterPipeline: %v", err)
+	}
+
+	d1, err := eng.LoadSampleInvoice(ctx, cfg.Pipeline)
+	if err != nil {
+		t.Fatalf("LoadSampleInvoice: %v", err)
+	}
+	edited := map[string]any{}
+	for k, v := range d1.Extraction.Data {
+		edited[k] = v
+	}
+	edited["tax"] = 74.40
+
+	// 1. Approve with SaveMemory=false -> delivers cleanly without adding a vendor learning rule.
+	approved, err := eng.ApproveHumanWithOptions(ctx, d1.Document.ID, ApproveOptions{
+		Data:       edited,
+		Note:       "One-off manual fix",
+		Reviewer:   "tester",
+		SaveMemory: false,
+	})
+	if err != nil {
+		t.Fatalf("ApproveHumanWithOptions(SaveMemory=false): %v", err)
+	}
+	if approved.Document.Status != store.StatusDelivered {
+		t.Fatalf("expected DELIVERED, got %s", approved.Document.Status)
+	}
+	if len(approved.LearnedFields) != 0 {
+		t.Fatalf("expected no learned fields when SaveMemory=false, got %v", approved.LearnedFields)
+	}
+	m, _ := st.GetMetrics(ctx, cfg.Pipeline)
+	if m.TotalCorrections != 0 {
+		t.Fatalf("expected 0 corrections when SaveMemory=false, got %d", m.TotalCorrections)
+	}
+
+	// 2. Re-approving an already DELIVERED document must be blocked with ErrAlreadyDelivered.
+	_, err = eng.ApproveHumanWithOptions(ctx, d1.Document.ID, ApproveOptions{
+		Data:       edited,
+		Reviewer:   "tester",
+		SaveMemory: true,
+	})
+	if err == nil || err != ErrAlreadyDelivered {
+		t.Fatalf("expected ErrAlreadyDelivered, got %v", err)
+	}
+}

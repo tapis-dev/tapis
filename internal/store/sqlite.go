@@ -690,23 +690,16 @@ func (s *Store) ListVendorHints(ctx context.Context, pipelineName, vendorKey str
 	if limit <= 0 {
 		limit = 3
 	}
-	var rows *sql.Rows
-	var err error
-	if strings.TrimSpace(vendorKey) != "" {
-		rows, err = s.db.QueryContext(ctx, `
-			SELECT vendor_key, before_json, after_json, diff_fields, note
-			FROM corrections
-			WHERE pipeline_name = ? AND vendor_key = ?
-			ORDER BY created_at DESC LIMIT ?
-		`, pipelineName, vendorKey, limit)
-	} else {
-		rows, err = s.db.QueryContext(ctx, `
-			SELECT vendor_key, before_json, after_json, diff_fields, note
-			FROM corrections
-			WHERE pipeline_name = ?
-			ORDER BY created_at DESC LIMIT ?
-		`, pipelineName, limit)
+	vendorKey = strings.TrimSpace(vendorKey)
+	if vendorKey == "" {
+		return []plugin.CorrectionHint{}, nil
 	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT vendor_key, before_json, after_json, diff_fields, note
+		FROM corrections
+		WHERE pipeline_name = ? AND vendor_key = ?
+		ORDER BY created_at DESC LIMIT ?
+	`, pipelineName, vendorKey, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -722,22 +715,26 @@ func (s *Store) ListVendorHints(ctx context.Context, pipelineName, vendorKey str
 		_ = json.Unmarshal([]byte(beforeRaw), &beforeMap)
 		_ = json.Unmarshal([]byte(afterRaw), &afterMap)
 		_ = json.Unmarshal([]byte(diffRaw), &diffFields)
-		field := ""
-		var beforeVal, afterVal any
-		if len(diffFields) > 0 {
-			field = diffFields[0]
-			beforeVal = beforeMap[field]
-			afterVal = afterMap[field]
+		if len(diffFields) == 0 {
+			hints = append(hints, plugin.CorrectionHint{
+				VendorKey:  vk,
+				Note:       note,
+				BeforeJSON: beforeMap,
+				AfterJSON:  afterMap,
+			})
+			continue
 		}
-		hints = append(hints, plugin.CorrectionHint{
-			VendorKey:   vk,
-			Field:       field,
-			BeforeValue: beforeVal,
-			AfterValue:  afterVal,
-			Note:        note,
-			BeforeJSON:  beforeMap,
-			AfterJSON:   afterMap,
-		})
+		for _, field := range diffFields {
+			hints = append(hints, plugin.CorrectionHint{
+				VendorKey:   vk,
+				Field:       field,
+				BeforeValue: beforeMap[field],
+				AfterValue:  afterMap[field],
+				Note:        note,
+				BeforeJSON:  beforeMap,
+				AfterJSON:   afterMap,
+			})
+		}
 	}
 	return hints, rows.Err()
 }

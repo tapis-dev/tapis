@@ -42,8 +42,23 @@ type Options struct {
 type DocumentDetail struct {
 	Document   *store.DocumentRecord   `json:"document"`
 	Extraction *store.ExtractionRecord `json:"extraction,omitempty"`
-	Pipeline   *pipeline.Config        `json:"pipeline,omitempty"`
-	Deduplicated bool                  `json:"deduplicated,omitempty"`
+	Pipeline      *pipeline.Config        `json:"pipeline,omitempty"`
+	Deduplicated  bool                    `json:"deduplicated,omitempty"`
+	LearnedFields []string                `json:"learned_fields,omitempty"`
+}
+
+// ErrAlreadyDelivered is returned when a reviewer attempts to approve a document
+// that has already been synced to its destination.
+var ErrAlreadyDelivered = errors.New("document is already synced; use Re-scan to process it again")
+
+// ApproveOptions controls human approval behavior, including exception overrides
+// and whether edits should be saved into vendor learning rules.
+type ApproveOptions struct {
+	Data       map[string]any
+	Note       string
+	Reviewer   string
+	Force      bool
+	SaveMemory bool
 }
 
 // Engine coordinates ingestion, extraction, deterministic validation, HITL review,
@@ -309,10 +324,13 @@ func (e *Engine) Ingest(ctx context.Context, pipelineName, filename, contentType
 func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, doc *store.DocumentRecord, raw []byte, attempt int, overrideModel string) (*DocumentDetail, error) {
 	_ = e.store.UpdateDocumentState(ctx, doc.ID, store.StatusExtracting, doc.VendorKey, doc.IdempotencyKey, doc.FinalData, "")
 
-	// Load historical vendor corrections (Vendor Correction Flywheel).
+	// Load vendor-specific historical corrections only when vendor_key is known
+	// so unrelated vendors never contaminate first-pass extraction.
 	var hints []plugin.CorrectionHint
-	if cfg.Extractor.UseVendorMemory {
+	hadVendorHints := false
+	if cfg.Extractor.UseVendorMemory && strings.TrimSpace(doc.VendorKey) != "" {
 		hints, _ = e.store.ListVendorHints(ctx, cfg.Pipeline, doc.VendorKey, 3)
+		hadVendorHints = len(hints) > 0
 	}
 
 	extPlugin, _, err := e.selectExtractorChecked(ctx, cfg, "", overrideModel)
@@ -389,10 +407,23 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 
 	autoApprove := len(valErrs) == 0 && res.MinConfidence >= cfg.Routing.MinConfidence
 
+	// Vendor-specific memory retry: once attempt 1 identifies vendor_key, if that exact
+	// vendor has saved learning rules that were not yet injected, automatically re-run once
+	// with ONLY that vendor's rules before escalating or routing to human review.
+	if !autoApprove && attempt == 1 && !hadVendorHints && cfg.Extractor.UseVendorMemory && strings.TrimSpace(vendorKey) != "" {
+		if vendorHints, err := e.store.ListVendorHints(ctx, cfg.Pipeline, vendorKey, 3); err == nil && len(vendorHints) > 0 {
+			doc.VendorKey = vendorKey
+			if memDetail, memErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, overrideModel); memErr == nil {
+				return memDetail, nil
+			}
+		}
+	}
+
 	// Automatic fallback escalation: if primary real VLM struggled and fallback_model is configured,
 	// try once with the stronger fallback model before routing to human review.
 	if !autoApprove && attempt == 1 && strings.TrimSpace(overrideModel) == "" &&
 		strings.TrimSpace(cfg.Extractor.FallbackModel) != "" && extPlugin.Name() != "demo" {
+		doc.VendorKey = vendorKey
 		if fbDetail, fbErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, cfg.Extractor.FallbackModel); fbErr == nil {
 			return fbDetail, nil
 		}
@@ -422,12 +453,27 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	return e.deliver(ctx, cfg, doc.ID, vendorKey, idemKey, res.Data, &extRec)
 }
 
-// ApproveHuman applies human edits, records Vendor Correction Memory when fields changed,
-// re-checks deterministic rules, and idempotently delivers the record to the Sink.
+// ApproveHuman applies human edits, records vendor learning rules when fields changed,
+// re-checks deterministic rules, and safely delivers the record to the configured destination.
 func (e *Engine) ApproveHuman(ctx context.Context, docID string, editedData map[string]any, note, reviewer string, force bool) (*DocumentDetail, error) {
+	return e.ApproveHumanWithOptions(ctx, docID, ApproveOptions{
+		Data:       editedData,
+		Note:       note,
+		Reviewer:   reviewer,
+		Force:      force,
+		SaveMemory: true,
+	})
+}
+
+// ApproveHumanWithOptions applies human edits with explicit control over exception force-approval
+// and vendor learning persistence.
+func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts ApproveOptions) (*DocumentDetail, error) {
 	doc, err := e.store.GetDocument(ctx, docID)
 	if err != nil {
 		return nil, err
+	}
+	if doc.Status == store.StatusDelivered {
+		return nil, ErrAlreadyDelivered
 	}
 	cfg, ok := e.GetPipeline(doc.PipelineName)
 	if !ok {
@@ -435,6 +481,7 @@ func (e *Engine) ApproveHuman(ctx context.Context, docID string, editedData map[
 	}
 	latestExt, _ := e.store.GetLatestExtraction(ctx, docID)
 
+	editedData := opts.Data
 	if editedData == nil {
 		editedData = doc.FinalData
 	}
@@ -442,14 +489,14 @@ func (e *Engine) ApproveHuman(ctx context.Context, docID string, editedData map[
 		return e.store.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
 	}
 	valErrs := validator.EvaluateWithOptions(ctx, cfg, editedData, validator.Options{Lookup: lookup})
-	if len(valErrs) > 0 && !force {
+	if len(valErrs) > 0 && !opts.Force {
 		return nil, &ValidationFailedError{Errors: valErrs}
 	}
 
 	vendorKey := deriveVendorKey(editedData)
 	idemKey := cfg.RenderIdempotencyKey(editedData, doc.ID)
 
-	// Record Vendor Correction Flywheel if human modified extracted fields.
+	// Record vendor learning rule only when SaveMemory is enabled and human modified fields or added a note.
 	var beforeData map[string]any
 	if latestExt != nil {
 		beforeData = latestExt.Data
@@ -457,11 +504,13 @@ func (e *Engine) ApproveHuman(ctx context.Context, docID string, editedData map[
 		beforeData = doc.FinalData
 	}
 	diffFields := computeDiffFields(beforeData, editedData)
-	if len(diffFields) > 0 || strings.TrimSpace(note) != "" {
-		if strings.TrimSpace(reviewer) == "" {
+	var learnedFields []string
+	if opts.SaveMemory && (len(diffFields) > 0 || strings.TrimSpace(opts.Note) != "") {
+		reviewer := strings.TrimSpace(opts.Reviewer)
+		if reviewer == "" {
 			reviewer = "human"
 		}
-		_ = e.store.SaveCorrection(ctx, store.CorrectionRecord{
+		if err := e.store.SaveCorrection(ctx, store.CorrectionRecord{
 			ID:           newID("cor"),
 			PipelineName: doc.PipelineName,
 			VendorKey:    vendorKey,
@@ -469,15 +518,22 @@ func (e *Engine) ApproveHuman(ctx context.Context, docID string, editedData map[
 			BeforeData:   beforeData,
 			AfterData:    editedData,
 			DiffFields:   diffFields,
-			Note:         note,
+			Note:         opts.Note,
 			Reviewer:     reviewer,
-		})
+		}); err == nil {
+			learnedFields = diffFields
+		}
 	}
 
 	if err := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusApprovedHuman, vendorKey, idemKey, editedData, ""); err != nil {
 		return nil, err
 	}
-	return e.deliver(ctx, cfg, doc.ID, vendorKey, idemKey, editedData, latestExt)
+	detail, err := e.deliver(ctx, cfg, doc.ID, vendorKey, idemKey, editedData, latestExt)
+	if err != nil {
+		return nil, err
+	}
+	detail.LearnedFields = learnedFields
+	return detail, nil
 }
 
 // RejectDocument marks a document as rejected with an audit reason.

@@ -236,7 +236,15 @@ export default function App() {
   const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([]);
 
   const [formData, setFormData] = useState<Record<string, unknown>>({});
+  const [initialSnapshot, setInitialSnapshot] = useState<Record<string, unknown>>({});
+  const [initialErrorFields, setInitialErrorFields] = useState<string[]>([]);
   const [reviewNote, setReviewNote] = useState<string>("");
+  const [saveMemory, setSaveMemory] = useState<boolean>(true);
+  const [showExceptionBox, setShowExceptionBox] = useState<boolean>(false);
+  const [exceptionReason, setExceptionReason] = useState<string>("");
+  const [rejectModalOpen, setRejectModalOpen] = useState<boolean>(false);
+  const [rejectReason, setRejectReason] = useState<string>("");
+  const [pendingSwitchId, setPendingSwitchId] = useState<string | null>(null);
   const [activeField, setActiveField] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>("");
@@ -247,13 +255,23 @@ export default function App() {
   const [rotation, setRotation] = useState<number>(0);
   const [xrayBoxes, setXrayBoxes] = useState<boolean>(false);
   const [dragging, setDragging] = useState<boolean>(false);
+  const [isPanning, setIsPanning] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
+  const canvasStageRef = useRef<HTMLDivElement | null>(null);
+  const panOriginRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null);
   const deepLinkHandledRef = useRef<boolean>(false);
+  const sseStateRef = useRef({ activePipeline, statusFilter, selectedId });
   const noteId = useId();
+  const rejectReasonId = useId();
+  const exceptionReasonId = useId();
   const pipelineSelectId = useId();
   const t = MESSAGES[locale];
+
+  useEffect(() => {
+    sseStateRef.current = { activePipeline, statusFilter, selectedId };
+  }, [activePipeline, statusFilter, selectedId]);
 
   const handleLocaleChange = (next: Locale) => {
     setLocale(next);
@@ -358,21 +376,22 @@ export default function App() {
     })();
   }, [authChecked, authRequired, authenticated, fetchOverview]);
 
-  // Real-time Server-Sent Events (SSE) subscription for background ingests & team updates.
+  // Real-time Server-Sent Events (SSE) subscription (single persistent connection).
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
     if (typeof EventSource === "undefined") return;
     const es = new EventSource("/api/v1/events");
     es.addEventListener("connected", () => setSseConnected(true));
     es.addEventListener("update", () => {
-      void fetchOverview(activePipeline, statusFilter, selectedId);
+      const { activePipeline: p, statusFilter: f, selectedId: s } = sseStateRef.current;
+      void fetchOverview(p, f, s);
     });
     es.onerror = () => setSseConnected(false);
     return () => {
       es.close();
       setSseConnected(false);
     };
-  }, [authChecked, authRequired, authenticated, activePipeline, statusFilter, selectedId, fetchOverview]);
+  }, [authChecked, authRequired, authenticated, fetchOverview]);
 
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
@@ -412,25 +431,38 @@ export default function App() {
     if (!selectedId) {
       setDetail(null);
       setFormData({});
+      setInitialSnapshot({});
+      setInitialErrorFields([]);
       setValidationErrors([]);
+      setShowExceptionBox(false);
+      setExceptionReason("");
       return;
     }
     let cancelled = false;
     (async () => {
-      const res = await fetch(`/api/v1/documents/${encodeURIComponent(selectedId)}`);
-      if (!res.ok || cancelled) return;
-      const d: DocumentDetail = await res.json();
+      const res = await apiFetch<DocumentDetail>(`/api/v1/documents/${encodeURIComponent(selectedId)}`);
+      if (!res.ok || !res.data || cancelled) return;
+      const d = res.data;
       setDetail(d);
       const initial =
         d.document.final_data && Object.keys(d.document.final_data).length > 0
           ? d.document.final_data
           : d.extraction?.data ?? {};
-      setFormData({ ...initial });
-      setValidationErrors(d.extraction?.validation_errors ?? []);
+      const cloned = JSON.parse(JSON.stringify(initial)) as Record<string, unknown>;
+      setFormData(cloned);
+      setInitialSnapshot(JSON.parse(JSON.stringify(initial)) as Record<string, unknown>);
+      const errs = d.extraction?.validation_errors ?? [];
+      setValidationErrors(errs);
+      setInitialErrorFields(errs.map((e) => e.field));
       setReviewNote("");
+      setSaveMemory(true);
+      setShowExceptionBox(false);
+      setExceptionReason("");
+      setRejectModalOpen(false);
+      setRejectReason("");
       setZoom(1);
       setRotation(0);
-      setActiveField(d.extraction?.validation_errors?.[0]?.field ?? null);
+      setActiveField(errs[0]?.field ?? null);
     })();
     return () => {
       cancelled = true;
@@ -446,6 +478,27 @@ export default function App() {
     return map;
   }, [validationErrors]);
 
+  const isDirty = useMemo(() => {
+    if (!detail || detail.document.status === "DELIVERED") return false;
+    return (
+      JSON.stringify(formData) !== JSON.stringify(initialSnapshot) ||
+      reviewNote.trim().length > 0
+    );
+  }, [detail, formData, initialSnapshot, reviewNote]);
+
+  const requestSelectDoc = useCallback(
+    (nextId: string) => {
+      if (nextId === selectedId) return;
+      if (isDirty) {
+        setPendingSwitchId(nextId);
+        return;
+      }
+      setSelectedId(nextId);
+    },
+    [selectedId, isDirty]
+  );
+
+  // Keep field card order stable during typing (only sorted by initial/submitted error set).
   const scalarFields = useMemo(() => {
     const schema = detail?.pipeline?.schema ?? {};
     const keys = Object.keys(schema).filter((k) => schema[k].type !== "array");
@@ -453,12 +506,13 @@ export default function App() {
       ...ORDERED_FIELDS.filter((k) => keys.includes(k)),
       ...keys.filter((k) => !ORDERED_FIELDS.includes(k)).sort(),
     ];
+    const errSet = new Set(initialErrorFields);
     return ordered.sort((a, b) => {
-      const aErr = (errorByField[a]?.length ?? 0) > 0 ? 0 : 1;
-      const bErr = (errorByField[b]?.length ?? 0) > 0 ? 0 : 1;
+      const aErr = errSet.has(a) ? 0 : 1;
+      const bErr = errSet.has(b) ? 0 : 1;
       return aErr - bErr;
     });
-  }, [detail, errorByField]);
+  }, [detail, initialErrorFields]);
 
   const arrayFields = useMemo(() => {
     const schema = detail?.pipeline?.schema ?? {};
@@ -489,7 +543,7 @@ export default function App() {
         kind: "money" as const,
         taxKey,
         matched,
-        summary: `${humanizeField(subKey)} ${sub.toFixed(2)} + ${humanizeField(taxKey)} ${tax.toFixed(2)} = ${expected.toFixed(2)} vs ${humanizeField(totKey)} ${tot.toFixed(2)}`,
+        summary: `${t.inspector.subtotalLabel} ${sub.toFixed(2)} + ${t.inspector.taxLabel} ${tax.toFixed(2)} = ${expected.toFixed(2)} vs ${t.inspector.totalLabel} ${tot.toFixed(2)}`,
         suggestedTax: +(tot - sub).toFixed(2),
       };
     }
@@ -501,12 +555,12 @@ export default function App() {
         kind: "qty" as const,
         taxKey: "total_qty",
         matched: Math.abs(diff) <= 0.001,
-        summary: `Line Qty Sum ${qtySum} vs Total Qty ${totQty}`,
+        summary: `${t.inspector.qtySumLabel} ${qtySum} vs ${t.inspector.totalQtyLabel} ${totQty}`,
         suggestedQty: qtySum,
       };
     }
     return null;
-  }, [detail, formData]);
+  }, [detail, formData, t.inspector]);
 
   const handleLoadSample = async () => {
     setBusy(true);
@@ -600,122 +654,169 @@ export default function App() {
     }
   };
 
-  const handleApprove = useCallback(async () => {
-    if (!detail || busy) return;
-    setBusy(true);
-    setStatusMsg("");
-    try {
-      const payload: Record<string, unknown> = { ...formData };
-      const schema = detail.pipeline?.schema ?? {};
-      for (const [k, spec] of Object.entries(schema)) {
-        if (spec.type === "number" && typeof payload[k] === "string") {
-          const parsed = Number(String(payload[k]).replace(/,/g, "").trim());
-          if (!Number.isNaN(parsed)) payload[k] = parsed;
-        } else if (spec.type === "boolean") {
-          payload[k] = toBool(payload[k]);
-        } else if (spec.type === "array" && Array.isArray(payload[k]) && spec.items) {
-          payload[k] = (payload[k] as Array<Record<string, unknown>>).map((row) => {
-            const cleaned: Record<string, unknown> = { ...row };
-            for (const [ck, cspec] of Object.entries(spec.items ?? {})) {
-              if (cspec.type === "number") {
-                cleaned[ck] = toNum(cleaned[ck]);
-              } else if (cspec.type === "boolean") {
-                cleaned[ck] = toBool(cleaned[ck]);
+  const handleApprove = useCallback(
+    async (forceOverride = false) => {
+      if (!detail || busy || detail.document.status === "DELIVERED") return;
+      setBusy(true);
+      setStatusMsg("");
+      try {
+        const payload: Record<string, unknown> = { ...formData };
+        const schema = detail.pipeline?.schema ?? {};
+        for (const [k, spec] of Object.entries(schema)) {
+          if (spec.type === "number" && typeof payload[k] === "string") {
+            const parsed = Number(String(payload[k]).replace(/,/g, "").trim());
+            if (!Number.isNaN(parsed)) payload[k] = parsed;
+          } else if (spec.type === "boolean") {
+            payload[k] = toBool(payload[k]);
+          } else if (spec.type === "array" && Array.isArray(payload[k]) && spec.items) {
+            payload[k] = (payload[k] as Array<Record<string, unknown>>).map((row) => {
+              const cleaned: Record<string, unknown> = { ...row };
+              for (const [ck, cspec] of Object.entries(spec.items ?? {})) {
+                if (cspec.type === "number") {
+                  cleaned[ck] = toNum(cleaned[ck]);
+                } else if (cspec.type === "boolean") {
+                  cleaned[ck] = toBool(cleaned[ck]);
+                }
               }
-            }
-            return cleaned;
-          });
+              return cleaned;
+            });
+          }
         }
-      }
-      const res = await fetch(
-        `/api/v1/documents/${encodeURIComponent(detail.document.id)}/approve`,
-        {
+        const combinedNote = forceOverride
+          ? [reviewNote.trim(), exceptionReason.trim() ? `[Exception] ${exceptionReason.trim()}` : ""]
+              .filter(Boolean)
+              .join(" | ")
+          : reviewNote;
+
+        const res = await apiFetch<
+          DocumentDetail & { validation_errors?: ValidationError[]; error?: string }
+        >(`/api/v1/documents/${encodeURIComponent(detail.document.id)}/approve`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             data: payload,
-            note: reviewNote,
-            reviewer: "studio-reviewer",
+            note: combinedNote,
+            reviewer: authUser || "studio-reviewer",
+            force: forceOverride,
+            save_memory: saveMemory,
           }),
+        });
+        if (res.status === 422) {
+          const errs = res.data?.validation_errors ?? [];
+          setValidationErrors(errs);
+          setInitialErrorFields(errs.map((e) => e.field));
+          if (!authRequired || authRole !== "clerk") {
+            setShowExceptionBox(true);
+          }
+          notify(t.inspector.checksStillFailing, "error");
+          return;
         }
-      );
-      const json = await res.json();
-      if (res.status === 422) {
-        setValidationErrors(json.validation_errors ?? []);
-        notify("Some checks are still failing. Please fix the highlighted fields first.", "error");
-        return;
+        if (!res.ok) {
+          notify(`Approve failed: ${res.errorMessage}`, "error");
+          return;
+        }
+        setValidationErrors([]);
+        setShowExceptionBox(false);
+        setExceptionReason("");
+        setInitialSnapshot(JSON.parse(JSON.stringify(formData)) as Record<string, unknown>);
+        const learned = res.data?.learned_fields ?? [];
+        const suffix = !saveMemory
+          ? t.inspector.memorySkippedNote
+          : learned.length > 0
+          ? `${t.inspector.learnedPrefix} ${learned.map(humanizeField).join(", ")}.`
+          : "";
+        notify(`${t.inspector.approvedSyncedPrefix} ${detail.document.filename}. ${suffix}`.trim());
+        await fetchOverview(activePipeline, statusFilter);
+      } finally {
+        setBusy(false);
       }
-      if (!res.ok) {
-        notify(`Approve failed: ${json.error ?? res.statusText}`, "error");
-        return;
-      }
-      setValidationErrors([]);
-      notify(`Approved and synced ${detail.document.filename}. Vendor learning rule saved.`);
-      await fetchOverview(activePipeline, statusFilter);
-    } finally {
-      setBusy(false);
-    }
-  }, [detail, busy, formData, reviewNote, fetchOverview, activePipeline, statusFilter]);
+    },
+    [
+      detail,
+      busy,
+      formData,
+      reviewNote,
+      exceptionReason,
+      authUser,
+      authRequired,
+      authRole,
+      saveMemory,
+      t.inspector,
+      fetchOverview,
+      activePipeline,
+      statusFilter,
+    ]
+  );
 
-  const handleReject = useCallback(async () => {
-    if (!detail || busy) return;
+  const handleConfirmReject = useCallback(async () => {
+    if (!detail || busy || detail.document.status === "DELIVERED") return;
     setBusy(true);
     setStatusMsg("");
     try {
-      const res = await fetch(
+      const res = await apiFetch<DocumentDetail>(
         `/api/v1/documents/${encodeURIComponent(detail.document.id)}/reject`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            reason: reviewNote || "Rejected in Tapis workbench",
+            reason: rejectReason.trim() || "Rejected during review",
           }),
         }
       );
       if (res.ok) {
-        notify(`Rejected ${detail.document.filename}.`);
+        setRejectModalOpen(false);
+        setRejectReason("");
+        setInitialSnapshot(JSON.parse(JSON.stringify(formData)) as Record<string, unknown>);
+        notify(`${t.inspector.rejectedToastPrefix} ${detail.document.filename}.`);
         await fetchOverview(activePipeline, statusFilter);
+      } else {
+        notify(`Reject failed: ${res.errorMessage}`, "error");
       }
     } finally {
       setBusy(false);
     }
-  }, [detail, busy, reviewNote, fetchOverview, activePipeline, statusFilter]);
+  }, [detail, busy, rejectReason, formData, t.inspector.rejectedToastPrefix, fetchOverview, activePipeline, statusFilter]);
 
   const handleReextract = useCallback(async () => {
     if (!detail || busy) return;
     setBusy(true);
     setStatusMsg("");
     try {
-      const res = await fetch(
+      const res = await apiFetch<DocumentDetail>(
         `/api/v1/documents/${encodeURIComponent(detail.document.id)}/reextract`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", timeoutMs: 90_000 }
       );
-      if (res.ok) {
-        const updated: DocumentDetail = await res.json();
+      if (res.ok && res.data) {
+        const updated = res.data;
         setDetail(updated);
-        setFormData({ ...(updated.extraction?.data ?? {}) });
-        setValidationErrors(updated.extraction?.validation_errors ?? []);
-        notify(`Re-scanned attempt #${updated.extraction?.attempt} (${updated.extraction?.model}).`);
+        const nextData = JSON.parse(JSON.stringify(updated.extraction?.data ?? {})) as Record<string, unknown>;
+        setFormData(nextData);
+        setInitialSnapshot(JSON.parse(JSON.stringify(nextData)) as Record<string, unknown>);
+        const errs = updated.extraction?.validation_errors ?? [];
+        setValidationErrors(errs);
+        setInitialErrorFields(errs.map((e) => e.field));
+        setShowExceptionBox(false);
+        notify(`${t.inspector.rescanToastPrefix} #${updated.extraction?.attempt} (${updated.extraction?.model}).`);
         await fetchOverview(activePipeline, statusFilter, updated.document.id);
+      } else if (!res.ok) {
+        notify(`Re-scan failed: ${res.errorMessage}`, "error");
       }
     } finally {
       setBusy(false);
     }
-  }, [detail, busy, fetchOverview, activePipeline, statusFilter]);
+  }, [detail, busy, t.inspector.rescanToastPrefix, fetchOverview, activePipeline, statusFilter]);
 
   const handleRetryDelivery = async (docId: string) => {
     setBusy(true);
     setStatusMsg("");
     try {
-      const res = await fetch(
-        `/api/v1/documents/${encodeURIComponent(docId)}/retry-delivery`,
-        { method: "POST" }
-      );
+      const res = await apiFetch(`/api/v1/documents/${encodeURIComponent(docId)}/retry-delivery`, {
+        method: "POST",
+      });
       if (res.ok) {
         notify(`Sync retried successfully for ${docId}.`);
       } else {
-        const j = await res.json();
-        notify(`Retry failed: ${j.error ?? res.statusText}`, "error");
+        notify(`Retry failed: ${res.errorMessage}`, "error");
       }
       await fetchOverview(activePipeline, statusFilter, selectedId);
     } finally {
@@ -724,12 +825,14 @@ export default function App() {
   };
 
   const handleDeleteCorrection = async (id: string) => {
-    const res = await fetch(`/api/v1/corrections/${encodeURIComponent(id)}`, {
+    const res = await apiFetch(`/api/v1/corrections/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
     if (res.ok) {
-      notify("Deleted vendor correction rule.");
+      notify("Deleted vendor learning rule.");
       await fetchOverview(activePipeline, statusFilter, selectedId);
+    } else {
+      notify(`Delete failed: ${res.errorMessage}`, "error");
     }
   };
 
@@ -786,54 +889,6 @@ export default function App() {
     });
   };
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      const target = e.target as HTMLElement | null;
-      const inInput =
-        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
-
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && detail && activeTab === "workbench") {
-        e.preventDefault();
-        void handleApprove();
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === "Backspace" && detail && activeTab === "workbench") {
-        e.preventDefault();
-        void handleReject();
-        return;
-      }
-      if (!inInput && activeTab === "workbench") {
-        if (e.key === "x" || e.key === "X") {
-          setXrayBoxes((v) => !v);
-        } else if (e.key === "r" || e.key === "R") {
-          void handleReextract();
-        } else if (e.key === "j" && docs.length > 1 && selectedId) {
-          const idx = docs.findIndex((d) => d.id === selectedId);
-          if (idx >= 0 && idx < docs.length - 1) setSelectedId(docs[idx + 1].id);
-        } else if (e.key === "k" && docs.length > 1 && selectedId) {
-          const idx = docs.findIndex((d) => d.id === selectedId);
-          if (idx > 0) setSelectedId(docs[idx - 1].id);
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [detail, activeTab, docs, selectedId, handleApprove, handleReject, handleReextract]);
-
-  const boxesToRender: Array<{ field: string; box: BoundingBox }> = useMemo(() => {
-    const all = detail?.extraction?.bounding_boxes ?? {};
-    if (xrayBoxes) {
-      return Object.entries(all).map(([field, box]) => ({ field, box }));
-    }
-    if (activeField && all[activeField]) {
-      return [{ field: activeField, box: all[activeField] }];
-    }
-    return [];
-  }, [detail, xrayBoxes, activeField]);
-
-  const activePipelineObj = pipelines.find((p) => p.pipeline === activePipeline);
-
   const visibleDocs = useMemo(() => {
     const q = queueQuery.trim().toLowerCase();
     const filtered = q
@@ -850,6 +905,66 @@ export default function App() {
     }
     return filtered;
   }, [docs, queueQuery, queueSort]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        if (rejectModalOpen) setRejectModalOpen(false);
+        if (pendingSwitchId) setPendingSwitchId(null);
+        return;
+      }
+      if (rejectModalOpen || pendingSwitchId) return;
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && detail && activeTab === "workbench") {
+        if (detail.document.status === "DELIVERED") return;
+        e.preventDefault();
+        void handleApprove(false);
+        return;
+      }
+      if (!inInput && activeTab === "workbench") {
+        if (e.key === "x" || e.key === "X") {
+          setXrayBoxes((v) => !v);
+        } else if (e.key === "r" || e.key === "R") {
+          void handleReextract();
+        } else if ((e.key === "j" || e.key === "J") && visibleDocs.length > 1 && selectedId) {
+          const idx = visibleDocs.findIndex((d) => d.id === selectedId);
+          if (idx >= 0 && idx < visibleDocs.length - 1) requestSelectDoc(visibleDocs[idx + 1].id);
+        } else if ((e.key === "k" || e.key === "K") && visibleDocs.length > 1 && selectedId) {
+          const idx = visibleDocs.findIndex((d) => d.id === selectedId);
+          if (idx > 0) requestSelectDoc(visibleDocs[idx - 1].id);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    detail,
+    activeTab,
+    visibleDocs,
+    selectedId,
+    rejectModalOpen,
+    pendingSwitchId,
+    requestSelectDoc,
+    handleApprove,
+    handleReextract,
+  ]);
+
+  const boxesToRender: Array<{ field: string; box: BoundingBox }> = useMemo(() => {
+    const all = detail?.extraction?.bounding_boxes ?? {};
+    if (xrayBoxes) {
+      return Object.entries(all).map(([field, box]) => ({ field, box }));
+    }
+    if (activeField && all[activeField]) {
+      return [{ field: activeField, box: all[activeField] }];
+    }
+    return [];
+  }, [detail, xrayBoxes, activeField]);
+
+  const activePipelineObj = pipelines.find((p) => p.pipeline === activePipeline);
 
   const pageTitle = t.tabs[activeTab];
 
@@ -1269,7 +1384,7 @@ export default function App() {
                       className={`queue-card ${queueTone(doc.status)} ${
                         selectedId === doc.id ? "selected" : ""
                       }`}
-                      onClick={() => setSelectedId(doc.id)}
+                      onClick={() => requestSelectDoc(doc.id)}
                     >
                       <span className="queue-card-title">{doc.filename}</span>
                       <span className="meta-row">
@@ -1361,7 +1476,44 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="canvas-stage">
+                    <div
+                      ref={canvasStageRef}
+                      className={`canvas-stage ${zoom > 1 ? "pannable" : ""} ${isPanning ? "panning" : ""}`}
+                      title={t.inspector.panZoomHint}
+                      onWheel={(e) => {
+                        if (!e.ctrlKey && !e.metaKey) return;
+                        e.preventDefault();
+                        const delta = e.deltaY < 0 ? 0.15 : -0.15;
+                        setZoom((z) => Math.max(0.6, Math.min(2.4, +(z + delta).toFixed(2))));
+                      }}
+                      onMouseDown={(e) => {
+                        if (zoom <= 1 || e.button !== 0 || !canvasStageRef.current) return;
+                        const target = e.target as HTMLElement | null;
+                        if (target?.closest("button, .bbox-box")) return;
+                        panOriginRef.current = {
+                          x: e.clientX,
+                          y: e.clientY,
+                          scrollLeft: canvasStageRef.current.scrollLeft,
+                          scrollTop: canvasStageRef.current.scrollTop,
+                        };
+                        setIsPanning(true);
+                      }}
+                      onMouseMove={(e) => {
+                        if (!panOriginRef.current || !canvasStageRef.current) return;
+                        const dx = e.clientX - panOriginRef.current.x;
+                        const dy = e.clientY - panOriginRef.current.y;
+                        canvasStageRef.current.scrollLeft = panOriginRef.current.scrollLeft - dx;
+                        canvasStageRef.current.scrollTop = panOriginRef.current.scrollTop - dy;
+                      }}
+                      onMouseUp={() => {
+                        panOriginRef.current = null;
+                        setIsPanning(false);
+                      }}
+                      onMouseLeave={() => {
+                        panOriginRef.current = null;
+                        setIsPanning(false);
+                      }}
+                    >
                       {detail.document.content_type.includes("pdf") ? (
                         <PDFCanvasViewer
                           url={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
@@ -1369,11 +1521,21 @@ export default function App() {
                           zoom={zoom}
                           rotation={rotation}
                           boxes={boxesToRender}
+                          allBoxes={detail.extraction?.bounding_boxes}
                           activeField={activeField}
                           errorByField={errorByField}
+                          labelForField={humanizeField}
+                          labels={{
+                            prevPage: t.inspector.prevPage,
+                            nextPage: t.inspector.nextPage,
+                            pageLabel: t.inspector.pageLabel,
+                            fallbackPrefix: t.inspector.pdfFallbackPrefix,
+                          }}
                           onSelectField={(field) => {
                             setActiveField(field);
-                            document.getElementById(`field-${field}`)?.focus();
+                            const el = document.getElementById(`field-${field}`);
+                            el?.focus();
+                            el?.scrollIntoView({ behavior: "smooth", block: "center" });
                           }}
                         />
                       ) : (
@@ -1384,6 +1546,7 @@ export default function App() {
                           <img
                             src={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
                             alt={`Document ${detail.document.filename}`}
+                            draggable={false}
                           />
                           {boxesToRender.map(({ field, box }) => {
                             const hasErr = (errorByField[field]?.length ?? 0) > 0;
@@ -1391,6 +1554,7 @@ export default function App() {
                             return (
                               <div
                                 key={field}
+                                title={field}
                                 className={`bbox-box ${isActive ? "active" : ""} ${
                                   hasErr ? "issue" : ""
                                 }`}
@@ -1402,10 +1566,12 @@ export default function App() {
                                 }}
                                 onClick={() => {
                                   setActiveField(field);
-                                  document.getElementById(`field-${field}`)?.focus();
+                                  const el = document.getElementById(`field-${field}`);
+                                  el?.focus();
+                                  el?.scrollIntoView({ behavior: "smooth", block: "center" });
                                 }}
                               >
-                                <span className="bbox-tag">{field}</span>
+                                <span className="bbox-tag">{humanizeField(field)}</span>
                               </div>
                             );
                           })}
@@ -1455,9 +1621,15 @@ export default function App() {
                       method="POST"
                       onSubmit={(e) => {
                         e.preventDefault();
-                        void handleApprove();
+                        void handleApprove(false);
                       }}
                     >
+                      {detail.document.status === "DELIVERED" && (
+                        <div className="synced-readonly-banner">
+                          <span>{t.inspector.syncedReadOnlyNotice}</span>
+                        </div>
+                      )}
+
                       {validationErrors.length > 0 && (
                         <div role="alert" className="validation-banner">
                           <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
@@ -1474,13 +1646,44 @@ export default function App() {
                         </div>
                       )}
 
+                      {showExceptionBox && detail.document.status !== "DELIVERED" && (
+                        <div className="exception-override-card">
+                          <strong>{t.inspector.exceptionTitle}</strong>
+                          <span>{t.inspector.exceptionDesc}</span>
+                          <input
+                            id={exceptionReasonId}
+                            type="text"
+                            placeholder={t.inspector.exceptionPlaceholder}
+                            value={exceptionReason}
+                            onChange={(e) => setExceptionReason(e.target.value)}
+                          />
+                          <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => setShowExceptionBox(false)}
+                            >
+                              {t.inspector.cancelBtn}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ink"
+                              disabled={busy || exceptionReason.trim().length < 3}
+                              onClick={() => void handleApprove(true)}
+                            >
+                              {t.inspector.exceptionBtn}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       {mathProof && (
                         <div className={`policy-strip ${mathProof.matched ? "matched" : "mismatch"}`}>
                           <span>
                             {mathProof.matched ? t.inspector.mathVerified : t.inspector.mathMismatch}
                             {mathProof.summary}
                           </span>
-                          {!mathProof.matched && mathProof.kind === "money" && (
+                          {!mathProof.matched && mathProof.kind === "money" && detail.document.status !== "DELIVERED" && (
                             <button
                               type="button"
                               className="btn btn-sm btn-ink"
@@ -1494,10 +1697,10 @@ export default function App() {
                                 );
                               }}
                             >
-                              Set {mathProof.taxKey} = {mathProof.suggestedTax.toFixed(2)}
+                              {t.inspector.setFieldPrefix} {humanizeField(mathProof.taxKey)} = {mathProof.suggestedTax.toFixed(2)}
                             </button>
                           )}
-                          {!mathProof.matched && mathProof.kind === "qty" && (
+                          {!mathProof.matched && mathProof.kind === "qty" && detail.document.status !== "DELIVERED" && (
                             <button
                               type="button"
                               className="btn btn-sm btn-ink"
@@ -1511,7 +1714,7 @@ export default function App() {
                                 );
                               }}
                             >
-                              Set total_qty = {mathProof.suggestedQty}
+                              {t.inspector.setFieldPrefix} {t.inspector.totalQtyLabel} = {mathProof.suggestedQty}
                             </button>
                           )}
                         </div>
@@ -1526,9 +1729,17 @@ export default function App() {
                           const errId = `err-${field}`;
                           const isLow = typeof conf === "number" && conf < 0.9;
                           const hasIssue = errs.length > 0 || isLow;
+                          const isReadOnly = detail.document.status === "DELIVERED";
+                          const origVal = initialSnapshot[field];
+                          const currVal = formData[field];
+                          const fieldChanged =
+                            String(origVal ?? "").trim() !== String(currVal ?? "").trim();
 
                           return (
-                            <div className="field-card" key={field}>
+                            <div
+                              className={`field-card ${activeField === field ? "field-active" : ""}`}
+                              key={field}
+                            >
                               <div className="field-head">
                                 <label htmlFor={inputId} title={field}>
                                   {humanizeField(field)}
@@ -1544,6 +1755,7 @@ export default function App() {
                                 <select
                                   id={inputId}
                                   name={field}
+                                  disabled={isReadOnly}
                                   required={Boolean(spec?.required)}
                                   aria-invalid={hasIssue ? "true" : undefined}
                                   aria-describedby={errs.length > 0 ? errId : undefined}
@@ -1584,6 +1796,7 @@ export default function App() {
                                     id={inputId}
                                     name={field}
                                     type="checkbox"
+                                    disabled={isReadOnly}
                                     checked={toBool(formData[field])}
                                     onFocus={() => setActiveField(field)}
                                     onChange={(e) => {
@@ -1602,6 +1815,7 @@ export default function App() {
                                 <input
                                   id={inputId}
                                   name={field}
+                                  disabled={isReadOnly}
                                   type={spec?.type === "date" ? "date" : "text"}
                                   inputMode={spec?.type === "number" ? "decimal" : undefined}
                                   spellCheck={false}
@@ -1625,6 +1839,22 @@ export default function App() {
                                   }}
                                 />
                               )}
+                              {fieldChanged && !isReadOnly && (
+                                <div className="field-diff-row">
+                                  <span className="field-diff-pill">
+                                    {t.inspector.editedFromPrefix} {String(origVal ?? "")})
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn-link-reset"
+                                    onClick={() =>
+                                      setFormData((prev) => ({ ...prev, [field]: origVal }))
+                                    }
+                                  >
+                                    {t.inspector.resetField}
+                                  </button>
+                                </div>
+                              )}
                               {errs.length > 0 && (
                                 <span id={errId} className="field-err-msg">
                                   {errs[0].message}
@@ -1640,6 +1870,7 @@ export default function App() {
                         const rows = Array.isArray(formData[arrField])
                           ? (formData[arrField] as Array<Record<string, unknown>>)
                           : [];
+                        const isReadOnly = detail.document.status === "DELIVERED";
                         return (
                           <div key={arrField} onMouseEnter={() => setActiveField(arrField)}>
                             <div className="field-head" style={{ marginBottom: "0.35rem" }}>
@@ -1649,6 +1880,7 @@ export default function App() {
                               <button
                                 type="button"
                                 className="btn btn-sm"
+                                disabled={isReadOnly}
                                 onClick={() => addArrayRow(arrField, arrSpec.items)}
                               >
                                 <Plus size={13} aria-hidden="true" />
@@ -1678,6 +1910,7 @@ export default function App() {
                                           {colSpec.type === "boolean" ? (
                                             <input
                                               type="checkbox"
+                                              disabled={isReadOnly}
                                               aria-label={`${humanizeField(arrField)} row ${idx + 1} ${colKey}`}
                                               checked={toBool(row[colKey])}
                                               onChange={(e) =>
@@ -1692,6 +1925,7 @@ export default function App() {
                                             />
                                           ) : (
                                             <input
+                                              disabled={isReadOnly}
                                               aria-label={`${humanizeField(arrField)} row ${idx + 1} ${colKey}`}
                                               className={`cell-input ${
                                                 colKey === "description" ? "desc" : ""
@@ -1719,6 +1953,7 @@ export default function App() {
                                         <button
                                           type="button"
                                           className="btn btn-sm btn-danger-outline"
+                                          disabled={isReadOnly}
                                           aria-label={`Remove ${arrField} row ${idx + 1}`}
                                           onClick={() => removeArrayRow(arrField, idx)}
                                         >
@@ -1750,10 +1985,21 @@ export default function App() {
                           id={noteId}
                           name="review_note"
                           rows={2}
+                          disabled={detail.document.status === "DELIVERED"}
                           placeholder={t.inspector.memoryNotePlaceholder}
                           value={reviewNote}
                           onChange={(e) => setReviewNote(e.target.value)}
                         />
+                        {detail.document.status !== "DELIVERED" && (
+                          <label className="memory-opt-in" style={{ marginTop: "0.45rem" }}>
+                            <input
+                              type="checkbox"
+                              checked={saveMemory}
+                              onChange={(e) => setSaveMemory(e.target.checked)}
+                            />
+                            <span>{t.inspector.saveMemoryLabel}</span>
+                          </label>
+                        )}
                       </div>
 
                       <div className="action-footer">
@@ -1767,13 +2013,20 @@ export default function App() {
                           <button
                             type="button"
                             className="btn btn-danger-outline"
-                            disabled={busy}
-                            onClick={() => void handleReject()}
+                            disabled={busy || detail.document.status === "DELIVERED"}
+                            onClick={() => {
+                              setRejectReason("");
+                              setRejectModalOpen(true);
+                            }}
                           >
                             <XCircle size={15} aria-hidden="true" />
                             {t.inspector.reject}
                           </button>
-                          <button type="submit" className="btn btn-neon" disabled={busy}>
+                          <button
+                            type="submit"
+                            className="btn btn-neon"
+                            disabled={busy || detail.document.status === "DELIVERED"}
+                          >
                             <CheckCircle2 size={15} aria-hidden="true" />
                             {t.inspector.approveSync}
                           </button>
@@ -1923,6 +2176,86 @@ export default function App() {
           </main>
         )}
       </div>
+
+      {rejectModalOpen && detail && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reject-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRejectModalOpen(false);
+          }}
+        >
+          <div className="modal-card">
+            <h3 id="reject-modal-title">{t.inspector.rejectModalTitle}</h3>
+            <p>{t.inspector.rejectModalDesc}</p>
+            <textarea
+              id={rejectReasonId}
+              rows={3}
+              autoFocus
+              placeholder={t.inspector.rejectReasonPlaceholder}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+            />
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setRejectModalOpen(false)}
+              >
+                {t.inspector.cancelBtn}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger-outline"
+                disabled={busy}
+                onClick={() => void handleConfirmReject()}
+              >
+                <XCircle size={14} aria-hidden="true" />
+                {t.inspector.confirmRejectBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingSwitchId && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unsaved-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPendingSwitchId(null);
+          }}
+        >
+          <div className="modal-card">
+            <h3 id="unsaved-modal-title">{t.inspector.unsavedTitle}</h3>
+            <p>{t.inspector.unsavedDesc}</p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-ink"
+                onClick={() => setPendingSwitchId(null)}
+              >
+                {t.inspector.stayHereBtn}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger-outline"
+                onClick={() => {
+                  const target = pendingSwitchId;
+                  setPendingSwitchId(null);
+                  setSelectedId(target);
+                }}
+              >
+                {t.inspector.discardSwitchBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

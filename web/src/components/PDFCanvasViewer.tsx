@@ -7,15 +7,49 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url
 ).toString();
 
+export interface PDFViewerLabels {
+  prevPage: string;
+  nextPage: string;
+  pageLabel: string;
+  fallbackPrefix: string;
+}
+
 interface PDFCanvasViewerProps {
   url: string;
   filename: string;
   zoom: number;
   rotation: number;
   boxes: Array<{ field: string; box: BoundingBox }>;
+  allBoxes?: Record<string, BoundingBox>;
   activeField: string | null;
   errorByField: Record<string, ValidationError[]>;
+  labelForField?: (field: string) => string;
+  labels?: PDFViewerLabels;
   onSelectField: (field: string) => void;
+}
+
+/**
+ * Transforms normalized [0, 1] bounding-box coordinates to match PDF.js
+ * clockwise page rotation (0, 90, 180, 270 degrees).
+ */
+export function rotateNormalizedBox(box: BoundingBox, rotation: number): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+} {
+  const norm = ((rotation % 360) + 360) % 360;
+  const { x, y, width: w, height: h } = box;
+  switch (norm) {
+    case 90:
+      return { left: 1 - (y + h), top: x, width: h, height: w };
+    case 180:
+      return { left: 1 - (x + w), top: 1 - (y + h), width: w, height: h };
+    case 270:
+      return { left: y, top: 1 - (x + w), width: h, height: w };
+    default:
+      return { left: x, top: y, width: w, height: h };
+  }
 }
 
 export function PDFCanvasViewer({
@@ -24,19 +58,53 @@ export function PDFCanvasViewer({
   zoom,
   rotation,
   boxes,
+  allBoxes,
   activeField,
   errorByField,
+  labelForField,
+  labels,
   onSelectField,
 }: PDFCanvasViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const [pageCount, setPageCount] = useState<number>(1);
   const [pageNum, setPageNum] = useState<number>(1);
   const [loadError, setLoadError] = useState<string>("");
+
+  const copy: PDFViewerLabels = labels ?? {
+    prevPage: "Prev Page",
+    nextPage: "Next Page",
+    pageLabel: "Page",
+    fallbackPrefix: "PDF preview fallback",
+  };
 
   useEffect(() => {
     setPageNum(1);
     setLoadError("");
   }, [url]);
+
+  // Auto-jump to the page containing the active field whenever the reviewer focuses a field.
+  useEffect(() => {
+    if (!activeField) return;
+    const targetBox =
+      allBoxes?.[activeField] ?? boxes.find((b) => b.field === activeField)?.box;
+    if (!targetBox) return;
+    const targetPage = Math.max(1, targetBox.page || 1);
+    if (targetPage !== pageNum && targetPage <= pageCount) {
+      setPageNum(targetPage);
+    }
+  }, [activeField, allBoxes, boxes, pageCount, pageNum]);
+
+  // Smoothly scroll the active bounding box into view inside the scrollable canvas stage.
+  useEffect(() => {
+    if (!activeField || !frameRef.current) return;
+    const el = frameRef.current.querySelector<HTMLElement>(
+      `[data-bbox-field="${CSS.escape(activeField)}"]`
+    );
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    }
+  }, [activeField, pageNum]);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,7 +154,7 @@ export function PDFCanvasViewer({
     return (
       <div style={{ width: "100%" }}>
         <div className="validation-banner" style={{ marginBottom: "0.75rem" }}>
-          PDF.js canvas fallback ({loadError}). Showing native browser PDF preview:
+          {copy.fallbackPrefix} ({loadError}):
         </div>
         <iframe
           title={`Preview of ${filename}`}
@@ -109,10 +177,10 @@ export function PDFCanvasViewer({
             disabled={pageNum <= 1}
             onClick={() => setPageNum((p) => Math.max(1, p - 1))}
           >
-            Prev Page
+            {copy.prevPage}
           </button>
           <span className="badge badge-neutral mono">
-            Page {pageNum} / {pageCount}
+            {copy.pageLabel} {pageNum} / {pageCount}
           </span>
           <button
             type="button"
@@ -120,29 +188,33 @@ export function PDFCanvasViewer({
             disabled={pageNum >= pageCount}
             onClick={() => setPageNum((p) => Math.min(pageCount, p + 1))}
           >
-            Next Page
+            {copy.nextPage}
           </button>
         </div>
       )}
 
-      <div className="doc-frame">
+      <div className="doc-frame" ref={frameRef}>
         <canvas ref={canvasRef} style={{ display: "block", maxWidth: "100%", height: "auto", borderRadius: "6px" }} />
         {pageBoxes.map(({ field, box }) => {
           const hasErr = (errorByField[field]?.length ?? 0) > 0;
           const isActive = activeField === field;
+          const rect = rotateNormalizedBox(box, rotation);
+          const displayLabel = labelForField ? labelForField(field) : field;
           return (
             <div
               key={field}
+              data-bbox-field={field}
+              title={field}
               className={`bbox-box ${isActive ? "active" : ""} ${hasErr ? "issue" : ""}`}
               style={{
-                left: `${box.x * 100}%`,
-                top: `${box.y * 100}%`,
-                width: `${box.width * 100}%`,
-                height: `${box.height * 100}%`,
+                left: `${Math.max(0, Math.min(1, rect.left)) * 100}%`,
+                top: `${Math.max(0, Math.min(1, rect.top)) * 100}%`,
+                width: `${Math.max(0.01, Math.min(1, rect.width)) * 100}%`,
+                height: `${Math.max(0.01, Math.min(1, rect.height)) * 100}%`,
               }}
               onClick={() => onSelectField(field)}
             >
-              <span className="bbox-tag">{field}</span>
+              <span className="bbox-tag">{displayLabel}</span>
             </div>
           );
         })}

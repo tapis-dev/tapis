@@ -103,6 +103,40 @@ export interface UIStrings {
     kbdDoc: string;
     kbdHighlight: string;
     kbdApprove: string;
+    prevPage: string;
+    nextPage: string;
+    pageLabel: string;
+    pdfFallbackPrefix: string;
+    panZoomHint: string;
+    editedFromPrefix: string;
+    resetField: string;
+    setFieldPrefix: string;
+    qtySumLabel: string;
+    totalQtyLabel: string;
+    subtotalLabel: string;
+    taxLabel: string;
+    totalLabel: string;
+    saveMemoryLabel: string;
+    syncedReadOnlyNotice: string;
+    exceptionTitle: string;
+    exceptionDesc: string;
+    exceptionPlaceholder: string;
+    exceptionBtn: string;
+    rejectModalTitle: string;
+    rejectModalDesc: string;
+    rejectReasonPlaceholder: string;
+    confirmRejectBtn: string;
+    cancelBtn: string;
+    unsavedTitle: string;
+    unsavedDesc: string;
+    discardSwitchBtn: string;
+    stayHereBtn: string;
+    approvedSyncedPrefix: string;
+    learnedPrefix: string;
+    memorySkippedNote: string;
+    checksStillFailing: string;
+    rejectedToastPrefix: string;
+    rescanToastPrefix: string;
   };
   memory: {
     title: string;
@@ -320,6 +354,40 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       kbdDoc: "doc",
       kbdHighlight: "highlight",
       kbdApprove: "approve",
+      prevPage: "Prev Page",
+      nextPage: "Next Page",
+      pageLabel: "Page",
+      pdfFallbackPrefix: "PDF preview fallback",
+      panZoomHint: "Drag canvas to pan when zoomed, or Ctrl+Scroll to zoom",
+      editedFromPrefix: "Edited (AI:",
+      resetField: "Reset",
+      setFieldPrefix: "Set",
+      qtySumLabel: "Line Qty Sum",
+      totalQtyLabel: "Total Qty",
+      subtotalLabel: "Subtotal",
+      taxLabel: "Tax",
+      totalLabel: "Total",
+      saveMemoryLabel: "Remember these edits for future documents from this vendor",
+      syncedReadOnlyNotice: "This document is already synced (read-only). Click Re-scan to reprocess it.",
+      exceptionTitle: "Approve with Exception Reason",
+      exceptionDesc: "If the original document has an unavoidable rounding difference or an external check is unavailable, enter a reason to approve anyway.",
+      exceptionPlaceholder: "e.g. Supplier invoice printed 0.02 rounding discrepancy, verified by Finance",
+      exceptionBtn: "Approve with Exception",
+      rejectModalTitle: "Reject Document",
+      rejectModalDesc: "Rejected documents will not be synced or exported. Enter a reason for the audit log.",
+      rejectReasonPlaceholder: "e.g. Duplicate invoice, unreadable scan, or wrong recipient",
+      confirmRejectBtn: "Confirm Reject",
+      cancelBtn: "Cancel",
+      unsavedTitle: "Unsaved Changes",
+      unsavedDesc: "You have edited fields on this document. Switching now will discard your draft edits.",
+      discardSwitchBtn: "Discard & Switch",
+      stayHereBtn: "Keep Editing",
+      approvedSyncedPrefix: "Approved and synced",
+      learnedPrefix: "Learned rules for:",
+      memorySkippedNote: "Not added to vendor rules.",
+      checksStillFailing: "Some checks are still failing. Fix the highlighted fields or approve with an exception reason.",
+      rejectedToastPrefix: "Rejected",
+      rescanToastPrefix: "Re-scanned attempt",
     },
     memory: {
       title: "Vendor Learning Rules",
@@ -541,6 +609,40 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       kbdDoc: "切换单据",
       kbdHighlight: "高亮原图",
       kbdApprove: "通过并同步",
+      prevPage: "上一页",
+      nextPage: "下一页",
+      pageLabel: "第",
+      pdfFallbackPrefix: "PDF 预览降级显示",
+      panZoomHint: "放大后可按住画布拖拽平移，或按住 Ctrl + 滚轮缩放",
+      editedFromPrefix: "已修改（原识别：",
+      resetField: "还原",
+      setFieldPrefix: "一键设为",
+      qtySumLabel: "明细数量合计",
+      totalQtyLabel: "单据总数量",
+      subtotalLabel: "小计",
+      taxLabel: "税额",
+      totalLabel: "总额",
+      saveMemoryLabel: "记住本次改法，后续收到该供应商单据时自动应用",
+      syncedReadOnlyNotice: "该单据已完成同步（当前为只读状态）。如需重新处理请点击“重新识别”。",
+      exceptionTitle: "填写例外说明并强制通过",
+      exceptionDesc: "若供应商原票确实存在无法避免的尾差，或外部核验服务暂时不可用，请填写原因后强制放行。",
+      exceptionPlaceholder: "例如：供应商原票多印 0.02 尾差，财务已复核放行",
+      exceptionBtn: "按例外强制通过",
+      rejectModalTitle: "驳回此单据",
+      rejectModalDesc: "驳回后的单据不会同步或导出。请填写驳回原因以便留档审计。",
+      rejectReasonPlaceholder: "例如：重复单据、扫描模糊无法辨认或抬头有误",
+      confirmRejectBtn: "确认驳回",
+      cancelBtn: "取消",
+      unsavedTitle: "有未保存的修改",
+      unsavedDesc: "你已修改当前单据的字段，现在切换将丢失尚未提交的草稿。",
+      discardSwitchBtn: "放弃修改并切换",
+      stayHereBtn: "留在此页",
+      approvedSyncedPrefix: "已批准并同步",
+      learnedPrefix: "已记住供应商字段：",
+      memorySkippedNote: "本次未写入供应商记忆。",
+      checksStillFailing: "仍有校验未通过，请修正标红字段，或填写例外说明强制通过。",
+      rejectedToastPrefix: "已驳回",
+      rescanToastPrefix: "已重新识别，第",
     },
     memory: {
       title: "供应商纠错记忆",
@@ -762,6 +864,40 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       kbdDoc: "dokumen",
       kbdHighlight: "serlah",
       kbdApprove: "luluskan",
+      prevPage: "Halaman Sebelum",
+      nextPage: "Halaman Seterusnya",
+      pageLabel: "Halaman",
+      pdfFallbackPrefix: "Pratonton PDF gantian",
+      panZoomHint: "Seret kanvas apabila dizum, atau Ctrl+Tatal untuk zum",
+      editedFromPrefix: "Disunting (AI:",
+      resetField: "Tetap Semula",
+      setFieldPrefix: "Tetapkan",
+      qtySumLabel: "Jumlah Kuantiti Baris",
+      totalQtyLabel: "Jumlah Keseluruhan",
+      subtotalLabel: "Subjumlah",
+      taxLabel: "Cukai",
+      totalLabel: "Jumlah",
+      saveMemoryLabel: "Ingat suntingan ini untuk dokumen akan datang pembekal ini",
+      syncedReadOnlyNotice: "Dokumen ini telah disegerak (baca sahaja). Klik Imbas Semula untuk proses semula.",
+      exceptionTitle: "Luluskan Dengan Sebab Pengecualian",
+      exceptionDesc: "Jika dokumen asal mempunyai perbezaan pembundaran yang tidak dapat dielakkan, masukkan sebab untuk meluluskan juga.",
+      exceptionPlaceholder: "cth. Invois pembekal ada perbezaan 0.02, disahkan oleh Kewangan",
+      exceptionBtn: "Lulus Dengan Pengecualian",
+      rejectModalTitle: "Tolak Dokumen",
+      rejectModalDesc: "Dokumen yang ditolak tidak akan disegerak atau dieksport. Masukkan sebab untuk rekod audit.",
+      rejectReasonPlaceholder: "cth. Invois pendua, imbasan kabur atau penerima salah",
+      confirmRejectBtn: "Sahkan Tolakan",
+      cancelBtn: "Batal",
+      unsavedTitle: "Perubahan Belum Disimpan",
+      unsavedDesc: "Anda telah menyunting medan pada dokumen ini. Menukar sekarang akan membuang draf anda.",
+      discardSwitchBtn: "Buang & Tukar",
+      stayHereBtn: "Terus Menyunting",
+      approvedSyncedPrefix: "Diluluskan dan disegerak",
+      learnedPrefix: "Peraturan pembekal disimpan untuk:",
+      memorySkippedNote: "Tidak disimpan ke peraturan pembekal.",
+      checksStillFailing: "Beberapa semakan masih gagal. Betulkan medan bertanda atau luluskan dengan sebab pengecualian.",
+      rejectedToastPrefix: "Ditolak",
+      rescanToastPrefix: "Diimbas semula cubaan",
     },
     memory: {
       title: "Peraturan Pembekal",

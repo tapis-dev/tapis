@@ -317,10 +317,11 @@ func (s *Server) handleGetDocumentFile(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 	docID := r.PathValue("id")
 	var req struct {
-		Data     map[string]any `json:"data"`
-		Note     string         `json:"note"`
-		Reviewer string         `json:"reviewer"`
-		Force    bool           `json:"force"`
+		Data       map[string]any `json:"data"`
+		Note       string         `json:"note"`
+		Reviewer   string         `json:"reviewer"`
+		Force      bool           `json:"force"`
+		SaveMemory *bool          `json:"save_memory"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
@@ -328,6 +329,10 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	principal := s.resolvePrincipal(r)
 	if s.authEnabled() && principal.Role == "clerk" {
+		if req.Force {
+			writeError(w, http.StatusForbidden, "manager or admin role required for exception approval")
+			return
+		}
 		if latest, err := s.store.GetLatestExtraction(r.Context(), docID); err == nil {
 			for _, ve := range latest.ValidationErrors {
 				if ve.Rule == "require_review_if" {
@@ -341,7 +346,17 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 	if s.authEnabled() && principal.Username != "" {
 		reviewer = principal.Username
 	}
-	detail, err := s.engine.ApproveHuman(r.Context(), docID, req.Data, req.Note, reviewer, req.Force)
+	saveMemory := true
+	if req.SaveMemory != nil {
+		saveMemory = *req.SaveMemory
+	}
+	detail, err := s.engine.ApproveHumanWithOptions(r.Context(), docID, engine.ApproveOptions{
+		Data:       req.Data,
+		Note:       req.Note,
+		Reviewer:   reviewer,
+		Force:      req.Force,
+		SaveMemory: saveMemory,
+	})
 	if err != nil {
 		var valErr *engine.ValidationFailedError
 		if errors.As(err, &valErr) {
@@ -349,6 +364,10 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 				"error":             valErr.Error(),
 				"validation_errors": valErr.Errors,
 			})
+			return
+		}
+		if errors.Is(err, engine.ErrAlreadyDelivered) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		if errors.Is(err, store.ErrNotFound) {

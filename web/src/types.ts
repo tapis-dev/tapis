@@ -128,6 +128,7 @@ export interface DocumentDetail {
   extraction?: ExtractionRecord;
   pipeline?: PipelineConfig;
   deduplicated?: boolean;
+  learned_fields?: string[];
 }
 
 export interface Metrics {
