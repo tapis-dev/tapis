@@ -12,6 +12,8 @@ export interface PDFViewerLabels {
   nextPage: string;
   pageLabel: string;
   fallbackPrefix: string;
+  previewPrefix?: string;
+  renderFailed?: string;
 }
 
 interface PDFCanvasViewerProps {
@@ -133,7 +135,7 @@ export function PDFCanvasViewer({
         if (!cancelled) setLoadError("");
       } catch (err) {
         if (!cancelled) {
-          setLoadError(err instanceof Error ? err.message : "Unable to render PDF");
+          setLoadError(err instanceof Error ? err.message : copy.renderFailed || "Unable to render PDF");
         }
       }
     })();
@@ -148,7 +150,7 @@ export function PDFCanvasViewer({
         }
       }
     };
-  }, [url, pageNum, zoom, rotation]);
+  }, [url, pageNum, zoom, rotation, copy.renderFailed]);
 
   if (loadError) {
     return (
@@ -157,7 +159,7 @@ export function PDFCanvasViewer({
           {copy.fallbackPrefix} ({loadError}):
         </div>
         <iframe
-          title={`Preview of ${filename}`}
+          title={`${copy.previewPrefix || "Preview"}: ${filename}`}
           src={url}
           style={{ width: "100%", height: "640px", border: 0, borderRadius: "6px" }}
         />
@@ -194,18 +196,29 @@ export function PDFCanvasViewer({
       )}
 
       <div className="doc-frame" ref={frameRef}>
-        <canvas ref={canvasRef} style={{ display: "block", maxWidth: "100%", height: "auto", borderRadius: "6px" }} />
+        <canvas
+          ref={canvasRef}
+          role="img"
+          aria-label={`${copy.previewPrefix || "Preview"}: ${filename} (${copy.pageLabel} ${pageNum} / ${pageCount})`}
+          style={{ display: "block", maxWidth: "100%", height: "auto", borderRadius: "6px" }}
+        />
         {pageBoxes.map(({ field, box }) => {
           const hasErr = (errorByField[field]?.length ?? 0) > 0;
           const isActive = activeField === field;
           const rect = rotateNormalizedBox(box, rotation);
           const displayLabel = labelForField ? labelForField(field) : field;
+          const flipTagBottom = rect.top < 0.06;
           return (
-            <div
+            <button
               key={field}
+              type="button"
               data-bbox-field={field}
-              title={field}
-              className={`bbox-box ${isActive ? "active" : ""} ${hasErr ? "issue" : ""}`}
+              aria-label={displayLabel}
+              aria-pressed={isActive}
+              title={`${displayLabel} (${field})`}
+              className={`bbox-box ${isActive ? "active" : ""} ${hasErr ? "issue" : ""} ${
+                flipTagBottom ? "bbox-tag-bottom" : ""
+              }`}
               style={{
                 left: `${Math.max(0, Math.min(1, rect.left)) * 100}%`,
                 top: `${Math.max(0, Math.min(1, rect.top)) * 100}%`,
@@ -214,8 +227,8 @@ export function PDFCanvasViewer({
               }}
               onClick={() => onSelectField(field)}
             >
-              <span className="bbox-tag">{displayLabel}</span>
-            </div>
+              <span className="bbox-tag" aria-hidden="true">{displayLabel}</span>
+            </button>
           );
         })}
       </div>

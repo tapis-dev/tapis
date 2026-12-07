@@ -13,6 +13,7 @@ import {
   FileCode2,
   FlaskConical,
   Inbox,
+  Keyboard,
   Lock,
   LogOut,
   Plus,
@@ -32,6 +33,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { LoadingIndicator } from "./components/LoadingIndicator";
+import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
 import { MESSAGES, readSavedLocale, saveLocale } from "./i18n";
 
@@ -62,6 +64,14 @@ import type {
 } from "./types";
 
 type ActiveTab = "workbench" | "memory" | "deliveries" | "pipelines" | "evals" | "settings";
+
+type PendingNavAction =
+  | { type: "doc"; id: string }
+  | { type: "tab"; tab: ActiveTab }
+  | { type: "pipeline"; pipeline: string }
+  | { type: "filter"; filter: string };
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
 const ORDERED_FIELDS = [
   "vendor_name",
@@ -253,7 +263,8 @@ export default function App() {
   const [exceptionReason, setExceptionReason] = useState<string>("");
   const [rejectModalOpen, setRejectModalOpen] = useState<boolean>(false);
   const [rejectReason, setRejectReason] = useState<string>("");
-  const [pendingSwitchId, setPendingSwitchId] = useState<string | null>(null);
+  const [pendingNav, setPendingNav] = useState<PendingNavAction | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
   const [deleteCorrectionTarget, setDeleteCorrectionTarget] = useState<CorrectionRecord | null>(null);
   const [deletingCorrection, setDeletingCorrection] = useState<boolean>(false);
   const [activeField, setActiveField] = useState<string | null>(null);
@@ -460,7 +471,7 @@ export default function App() {
         skipUnauthorizedHandler: true,
       });
       if (!res.ok) {
-        setAuthError(res.errorMessage || "Invalid credentials");
+        setAuthError(res.errorMessage || t.a11y.invalidCreds);
         return;
       }
       setAuthInput("");
@@ -536,17 +547,38 @@ export default function App() {
     );
   }, [detail, formData, initialSnapshot, reviewNote]);
 
-  const requestSelectDoc = useCallback(
-    (nextId: string) => {
-      if (nextId === selectedId) return;
-      if (isDirty) {
-        setPendingSwitchId(nextId);
+  const requestNav = useCallback(
+    (action: PendingNavAction) => {
+      if (action.type === "doc" && action.id === selectedId) return;
+      if (action.type === "tab" && action.tab === activeTab) return;
+      if (action.type === "pipeline" && action.pipeline === activePipeline) return;
+      if (action.type === "filter" && action.filter === statusFilter) return;
+      if (isDirty && activeTab === "workbench") {
+        setPendingNav(action);
         return;
       }
-      setSelectedId(nextId);
+      if (action.type === "doc") setSelectedId(action.id);
+      else if (action.type === "tab") setActiveTab(action.tab);
+      else if (action.type === "pipeline") setActivePipeline(action.pipeline);
+      else if (action.type === "filter") setStatusFilter(action.filter);
     },
-    [selectedId, isDirty]
+    [selectedId, activeTab, activePipeline, statusFilter, isDirty]
   );
+
+  const requestSelectDoc = useCallback(
+    (nextId: string) => requestNav({ type: "doc", id: nextId }),
+    [requestNav]
+  );
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
 
   // Keep field card order stable during typing (only sorted by initial/submitted error set).
   const scalarFields = useMemo(() => {
@@ -979,18 +1011,29 @@ export default function App() {
     return filtered;
   }, [docs, queueQuery, queueSort]);
 
+  const pageTitle = t.tabs[activeTab];
+
+  useEffect(() => {
+    document.documentElement.lang = locale === "zh" ? "zh-Hans" : locale;
+  }, [locale]);
+
+  useEffect(() => {
+    document.title = `${pageTitle} | Tapis`;
+  }, [pageTitle]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
-      if (e.key === "Escape") {
-        if (rejectModalOpen) setRejectModalOpen(false);
-        if (pendingSwitchId) setPendingSwitchId(null);
+      if (rejectModalOpen || Boolean(pendingNav) || Boolean(deleteCorrectionTarget) || shortcutsOpen) {
         return;
       }
-      if (rejectModalOpen || pendingSwitchId) return;
       const target = e.target as HTMLElement | null;
       const inInput =
-        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+        Boolean(target) &&
+        (target!.tagName === "INPUT" ||
+          target!.tagName === "TEXTAREA" ||
+          target!.tagName === "SELECT" ||
+          target!.isContentEditable);
 
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && detail && activeTab === "workbench") {
         if (detail.document.status === "DELIVERED") return;
@@ -998,11 +1041,16 @@ export default function App() {
         void handleApprove(false);
         return;
       }
-      if (!inInput && activeTab === "workbench") {
+      if (inInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      if (activeTab === "workbench") {
         if (e.key === "x" || e.key === "X") {
           setXrayBoxes((v) => !v);
-        } else if (e.key === "r" || e.key === "R") {
-          void handleReextract();
         } else if ((e.key === "j" || e.key === "J") && visibleDocs.length > 1 && selectedId) {
           const idx = visibleDocs.findIndex((d) => d.id === selectedId);
           if (idx >= 0 && idx < visibleDocs.length - 1) requestSelectDoc(visibleDocs[idx + 1].id);
@@ -1020,10 +1068,11 @@ export default function App() {
     visibleDocs,
     selectedId,
     rejectModalOpen,
-    pendingSwitchId,
+    pendingNav,
+    deleteCorrectionTarget,
+    shortcutsOpen,
     requestSelectDoc,
     handleApprove,
-    handleReextract,
   ]);
 
   const boxesToRender: Array<{ field: string; box: BoundingBox }> = useMemo(() => {
@@ -1038,8 +1087,6 @@ export default function App() {
   }, [detail, xrayBoxes, activeField]);
 
   const activePipelineObj = pipelines.find((p) => p.pipeline === activePipeline);
-
-  const pageTitle = t.tabs[activeTab];
 
   if (!authChecked) {
     return (
@@ -1064,7 +1111,7 @@ export default function App() {
             </div>
           </div>
           {authError && (
-            <div role="alert" className="validation-banner">
+            <div id={`${authInputId}-err`} role="alert" className="validation-banner">
               {authError}
             </div>
           )}
@@ -1076,7 +1123,9 @@ export default function App() {
                 type="text"
                 autoComplete="username"
                 required
-                placeholder="e.g. alice, bob, claire"
+                aria-invalid={Boolean(authError) || undefined}
+                aria-describedby={authError ? `${authInputId}-err` : undefined}
+                placeholder="alice"
                 value={authUsernameInput}
                 onChange={(e) => setAuthUsernameInput(e.target.value)}
               />
@@ -1088,7 +1137,11 @@ export default function App() {
               id={authInputId}
               autoComplete="current-password"
               required
-              placeholder={multiUser ? "Enter your password or token" : "Paste your access token"}
+              aria-invalid={Boolean(authError) || undefined}
+              aria-describedby={authError ? `${authInputId}-err` : undefined}
+              showLabel={t.a11y.showSecret}
+              hideLabel={t.a11y.hideSecret}
+              placeholder={multiUser ? t.auth.passwordLabel : t.auth.tokenLabel}
               value={authInput}
               onValueChange={setAuthInput}
             />
@@ -1119,7 +1172,7 @@ export default function App() {
       }}
     >
       <a href="#main-workspace" className="skip-link visually-hidden">
-        Skip to main workspace
+        {t.a11y.skipLink}
       </a>
 
       {dragging && (
@@ -1132,34 +1185,42 @@ export default function App() {
       )}
 
       {/* Left Obsidian Vertical Icon Rail */}
-      <aside className="rail" aria-label="Primary navigation">
-        <div className="rail-nav">
+      <aside className="rail">
+        <nav className="rail-nav" aria-label={t.a11y.primaryNav}>
           <TapisMark />
           <button
             type="button"
             className={`rail-btn ${activeTab === "workbench" ? "active" : ""}`}
-            aria-label={t.tabs.workbench}
+            aria-label={
+              (metrics?.needs_review ?? 0) > 0
+                ? `${t.tabs.workbench} (${metrics?.needs_review})`
+                : t.tabs.workbench
+            }
             aria-current={activeTab === "workbench" ? "page" : undefined}
             title={t.tabs.workbench}
-            onClick={() => setActiveTab("workbench")}
+            onClick={() => requestNav({ type: "tab", tab: "workbench" })}
           >
             <Inbox size={20} aria-hidden="true" />
             {(metrics?.needs_review ?? 0) > 0 && (
-              <span className="rail-badge">{metrics?.needs_review}</span>
+              <span className="rail-badge" aria-hidden="true">{metrics?.needs_review}</span>
             )}
           </button>
 
           <button
             type="button"
             className={`rail-btn ${activeTab === "memory" ? "active" : ""}`}
-            aria-label={t.tabs.memory}
+            aria-label={
+              corrections.length > 0
+                ? `${t.tabs.memory} (${corrections.length})`
+                : t.tabs.memory
+            }
             aria-current={activeTab === "memory" ? "page" : undefined}
             title={t.tabs.memory}
-            onClick={() => setActiveTab("memory")}
+            onClick={() => requestNav({ type: "tab", tab: "memory" })}
           >
             <Brain size={20} aria-hidden="true" />
             {corrections.length > 0 && (
-              <span className="rail-badge">{corrections.length}</span>
+              <span className="rail-badge" aria-hidden="true">{corrections.length}</span>
             )}
           </button>
 
@@ -1169,7 +1230,7 @@ export default function App() {
             aria-label={t.tabs.deliveries}
             aria-current={activeTab === "deliveries" ? "page" : undefined}
             title={t.tabs.deliveries}
-            onClick={() => setActiveTab("deliveries")}
+            onClick={() => requestNav({ type: "tab", tab: "deliveries" })}
           >
             <Database size={20} aria-hidden="true" />
           </button>
@@ -1180,7 +1241,7 @@ export default function App() {
             aria-label={t.tabs.pipelines}
             aria-current={activeTab === "pipelines" ? "page" : undefined}
             title={t.tabs.pipelines}
-            onClick={() => setActiveTab("pipelines")}
+            onClick={() => requestNav({ type: "tab", tab: "pipelines" })}
           >
             <FileCode2 size={20} aria-hidden="true" />
           </button>
@@ -1191,7 +1252,7 @@ export default function App() {
             aria-label={t.tabs.evals}
             aria-current={activeTab === "evals" ? "page" : undefined}
             title={t.tabs.evals}
-            onClick={() => setActiveTab("evals")}
+            onClick={() => requestNav({ type: "tab", tab: "evals" })}
           >
             <FlaskConical size={20} aria-hidden="true" />
           </button>
@@ -1202,13 +1263,22 @@ export default function App() {
             aria-label={t.tabs.settings}
             aria-current={activeTab === "settings" ? "page" : undefined}
             title={t.tabs.settings}
-            onClick={() => setActiveTab("settings")}
+            onClick={() => requestNav({ type: "tab", tab: "settings" })}
           >
             <SlidersHorizontal size={20} aria-hidden="true" />
           </button>
-        </div>
+        </nav>
 
         <div className="rail-bottom">
+          <button
+            type="button"
+            className="rail-btn rail-kbd-btn"
+            aria-label={t.shortcuts.btnLabel}
+            title={t.shortcuts.btnLabel}
+            onClick={() => setShortcutsOpen(true)}
+          >
+            <Keyboard size={18} aria-hidden="true" />
+          </button>
           <button
             type="button"
             className="rail-btn"
@@ -1237,7 +1307,7 @@ export default function App() {
         <header className="topbar">
           <div className="topbar-title-group">
             <h1 className="topbar-title">{pageTitle}</h1>
-            <span className="live-indicator" title={sseConnected ? "Real-time SSE stream connected" : "Local workbench"}>
+            <span className="live-indicator" title={sseConnected ? t.a11y.liveConnectedTitle : t.a11y.localModeTitle}>
               <span className="live-dot" aria-hidden="true" />
               tapis.dev{sseConnected ? ` · ${t.topbar.liveStream}` : ""}
             </span>
@@ -1249,7 +1319,7 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
-            <div className="lang-switcher" role="group" aria-label="Language">
+            <div className="lang-switcher" role="group" aria-label={t.a11y.languageGroup}>
               {(["en", "zh", "ms"] as Locale[]).map((loc) => (
                 <button
                   key={loc}
@@ -1266,13 +1336,13 @@ export default function App() {
             {pipelines.length > 0 && (
               <>
                 <label htmlFor={pipelineSelectId} className="visually-hidden">
-                  Active pipeline
+                  {t.a11y.pipelineSelect}
                 </label>
                 <select
                   id={pipelineSelectId}
                   className="pipeline-select"
                   value={activePipeline}
-                  onChange={(e) => setActivePipeline(e.target.value)}
+                  onChange={(e) => requestNav({ type: "pipeline", pipeline: e.target.value })}
                 >
                   {pipelines.map((p) => (
                     <option key={p.pipeline} value={p.pipeline}>
@@ -1285,7 +1355,7 @@ export default function App() {
 
             <button
               type="button"
-              className={`cat-pill ${autoRouteUpload ? "active" : ""}`}
+              className={`cat-pill topbar-pill ${autoRouteUpload ? "active" : ""}`}
               aria-pressed={autoRouteUpload}
               title={t.topbar.autoDetectTitle}
               onClick={() => setAutoRouteUpload((v) => !v)}
@@ -1298,8 +1368,9 @@ export default function App() {
               type="file"
               multiple
               accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,.txt"
-              className="visually-hidden"
-              aria-label="Upload document files"
+              hidden
+              tabIndex={-1}
+              aria-hidden="true"
               onChange={(e) => {
                 if (e.target.files?.length) void handleFilesUpload(e.target.files);
               }}
@@ -1325,9 +1396,9 @@ export default function App() {
           </div>
         </header>
 
-        {/* 4-Card Bento KPI Strip */}
-        {metrics && (
-          <section className="kpi-grid" aria-label="Workflow summary">
+        {/* 4-Card Bento KPI Strip (shown on Review Inbox to maximize workspace height on secondary tabs) */}
+        {metrics && activeTab === "workbench" && (
+          <section className="kpi-grid" aria-label={t.a11y.workflowSummary}>
             <div className="kpi-card accent-neon">
               <div className="kpi-head">
                 <span>{t.kpi.autoRate}</span>
@@ -1383,8 +1454,8 @@ export default function App() {
 
         {statusMsg && (
           <div
-            role="status"
-            aria-live="polite"
+            role={statusTone === "error" ? "alert" : "status"}
+            aria-live={statusTone === "error" ? "assertive" : "polite"}
             className={`banner ${statusTone === "error" ? "banner-error" : "banner-success"}`}
           >
             <span>{statusMsg}</span>
@@ -1402,34 +1473,36 @@ export default function App() {
         {activeTab === "workbench" ? (
           <main key="workbench" id="main-workspace" tabIndex={-1} className="split-workspace view-enter">
             {/* Queue Column */}
-            <section className="queue-column" aria-label="Document queue">
+            <section className="queue-column" aria-label={t.a11y.documentQueue}>
               <div className="queue-controls">
-                <h2 className="queue-controls-title">
-                  <span>{t.queue.title}</span>
-                  <span className="badge badge-neutral mono">{visibleDocs.length}</span>
-                </h2>
+                <div className="queue-controls-title">
+                  <h2 className="queue-heading-inline">
+                    <span>{t.queue.title}</span>
+                    <span className="badge badge-neutral mono">{visibleDocs.length}</span>
+                  </h2>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title={t.a11y.toggleSort}
+                    onClick={() => setQueueSort((s) => (s === "newest" ? "name" : "newest"))}
+                  >
+                    {queueSort === "newest" ? t.queue.sortNewest : t.queue.sortFilename}
+                  </button>
+                </div>
                 <div className="queue-search-row">
                   <div className="queue-search-wrap">
                     <Search size={13} className="queue-search-icon" aria-hidden="true" />
                     <input
                       type="search"
                       className="queue-search-input"
-                      aria-label="Search documents"
+                      aria-label={t.a11y.searchDocuments}
                       placeholder={t.queue.searchPlaceholder}
                       value={queueQuery}
                       onChange={(e) => setQueueQuery(e.target.value)}
                     />
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    title="Toggle queue sort order"
-                    onClick={() => setQueueSort((s) => (s === "newest" ? "name" : "newest"))}
-                  >
-                    {queueSort === "newest" ? t.queue.sortNewest : t.queue.sortFilename}
-                  </button>
                 </div>
-                <div className="segmented-bar" role="group" aria-label="Filter queue by status">
+                <div className="segmented-bar" role="group" aria-label={t.a11y.filterStatus}>
                   {[
                     { key: "NEEDS_REVIEW", label: t.queue.review },
                     { key: "DELIVERED", label: t.queue.synced },
@@ -1441,7 +1514,7 @@ export default function App() {
                       type="button"
                       className={`seg-btn ${statusFilter === tab.key ? "active" : ""}`}
                       aria-pressed={statusFilter === tab.key}
-                      onClick={() => setStatusFilter(tab.key)}
+                      onClick={() => requestNav({ type: "filter", filter: tab.key })}
                     >
                       {tab.label}
                     </button>
@@ -1454,6 +1527,7 @@ export default function App() {
                   <li key={doc.id}>
                     <button
                       type="button"
+                      aria-current={selectedId === doc.id ? "true" : undefined}
                       className={`queue-card ${queueTone(doc.status)} ${
                         selectedId === doc.id ? "selected" : ""
                       } ${freshDocIds[doc.id] ? "sse-fresh" : ""}`}
@@ -1469,14 +1543,23 @@ export default function App() {
                 ))}
                 {visibleDocs.length === 0 && (
                   <li className="panel-card" style={{ padding: "1rem", fontSize: "0.84rem", color: "var(--ink-muted)" }}>
-                    {t.queue.empty}
+                    {queueQuery.trim() ? (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem", alignItems: "flex-start" }}>
+                        <span>{t.a11y.noSearchMatch}</span>
+                        <button type="button" className="btn btn-sm" onClick={() => setQueueQuery("")}>
+                          {t.a11y.clearSearchBtn}
+                        </button>
+                      </div>
+                    ) : (
+                      t.queue.empty
+                    )}
                   </li>
                 )}
               </ul>
             </section>
 
             {/* Detail Inspector Column */}
-            <section ref={inspectorRef} aria-label="Document inspector" style={{ minWidth: 0 }}>
+            <section ref={inspectorRef} aria-label={t.a11y.documentInspector} style={{ minWidth: 0 }}>
               {!detail ? (
                 <div className="panel-card hero-card">
                   <TapisMark />
@@ -1524,7 +1607,7 @@ export default function App() {
                         <button
                           type="button"
                           className="btn btn-sm"
-                          aria-label="Zoom out"
+                          aria-label={t.a11y.zoomOut}
                           onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
                         >
                           <ZoomOut size={14} aria-hidden="true" />
@@ -1533,7 +1616,7 @@ export default function App() {
                         <button
                           type="button"
                           className="btn btn-sm"
-                          aria-label="Zoom in"
+                          aria-label={t.a11y.zoomIn}
                           onClick={() => setZoom((z) => Math.min(2.0, +(z + 0.15).toFixed(2)))}
                         >
                           <ZoomIn size={14} aria-hidden="true" />
@@ -1541,7 +1624,7 @@ export default function App() {
                         <button
                           type="button"
                           className="btn btn-sm"
-                          aria-label="Rotate 90 degrees"
+                          aria-label={t.a11y.rotate90}
                           onClick={() => setRotation((r) => (r + 90) % 360)}
                         >
                           <RotateCw size={14} aria-hidden="true" />
@@ -1604,6 +1687,8 @@ export default function App() {
                               nextPage: t.inspector.nextPage,
                               pageLabel: t.inspector.pageLabel,
                               fallbackPrefix: t.inspector.pdfFallbackPrefix,
+                              previewPrefix: t.a11y.docPreviewPrefix,
+                              renderFailed: t.a11y.pdfRenderFailed,
                             }}
                             onSelectField={(field) => {
                               setActiveField(field);
@@ -1620,19 +1705,24 @@ export default function App() {
                         >
                           <img
                             src={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
-                            alt={`Document ${detail.document.filename}`}
+                            alt={`${t.a11y.docPreviewPrefix}: ${detail.document.filename}`}
                             draggable={false}
                           />
                           {boxesToRender.map(({ field, box }) => {
                             const hasErr = (errorByField[field]?.length ?? 0) > 0;
                             const isActive = activeField === field;
+                            const displayLabel = humanizeField(field);
+                            const flipTagBottom = box.y < 0.06;
                             return (
-                              <div
+                              <button
                                 key={field}
-                                title={field}
+                                type="button"
+                                aria-label={displayLabel}
+                                aria-pressed={isActive}
+                                title={`${displayLabel} (${field})`}
                                 className={`bbox-box ${isActive ? "active" : ""} ${
                                   hasErr ? "issue" : ""
-                                }`}
+                                } ${flipTagBottom ? "bbox-tag-bottom" : ""}`}
                                 style={{
                                   left: `${box.x * 100}%`,
                                   top: `${box.y * 100}%`,
@@ -1646,8 +1736,8 @@ export default function App() {
                                   el?.scrollIntoView({ behavior: "smooth", block: "center" });
                                 }}
                               >
-                                <span className="bbox-tag">{humanizeField(field)}</span>
-                              </div>
+                                <span className="bbox-tag" aria-hidden="true">{displayLabel}</span>
+                              </button>
                             );
                           })}
                         </div>
@@ -1694,6 +1784,7 @@ export default function App() {
                     <form
                       className="inspector-form"
                       method="POST"
+                      noValidate
                       onSubmit={(e) => {
                         e.preventDefault();
                         void handleApprove(false);
@@ -1725,6 +1816,9 @@ export default function App() {
                         <div className="exception-override-card">
                           <strong>{t.inspector.exceptionTitle}</strong>
                           <span>{t.inspector.exceptionDesc}</span>
+                          <label htmlFor={exceptionReasonId} className="visually-hidden">
+                            {t.a11y.exceptionReasonLabel}
+                          </label>
                           <input
                             id={exceptionReasonId}
                             type="text"
@@ -1807,12 +1901,14 @@ export default function App() {
                           const inputId = `field-${field}`;
                           const errId = `err-${field}`;
                           const isLow = typeof conf === "number" && conf < 0.9;
-                          const hasIssue = errs.length > 0 || isLow;
+                          const hasErr = errs.length > 0;
+                          const lowConfOnly = isLow && !hasErr;
                           const isReadOnly = detail.document.status === "DELIVERED";
                           const origVal = initialSnapshot[field];
                           const currVal = formData[field];
                           const fieldChanged =
                             String(origVal ?? "").trim() !== String(currVal ?? "").trim();
+                          const boolLabelId = `${inputId}-label`;
 
                           return (
                             <div
@@ -1822,10 +1918,17 @@ export default function App() {
                               key={field}
                             >
                               <div className="field-head">
-                                <label htmlFor={inputId} title={field}>
-                                  {humanizeField(field)}
-                                  {spec?.required ? " *" : ""}
-                                </label>
+                                {spec?.type === "boolean" ? (
+                                  <span id={boolLabelId} className="field-label-text" title={field}>
+                                    {humanizeField(field)}
+                                    {spec?.required ? <span aria-hidden="true"> *</span> : null}
+                                  </span>
+                                ) : (
+                                  <label htmlFor={inputId} title={field}>
+                                    {humanizeField(field)}
+                                    {spec?.required ? <span aria-hidden="true"> *</span> : null}
+                                  </label>
+                                )}
                                 {typeof conf === "number" && (
                                   <span className={`conf-pill ${isLow ? "low" : ""}`}>
                                     {Math.round(conf * 100)}%
@@ -1838,8 +1941,9 @@ export default function App() {
                                   name={field}
                                   disabled={isReadOnly}
                                   required={Boolean(spec?.required)}
-                                  aria-invalid={hasIssue ? "true" : undefined}
-                                  aria-describedby={errs.length > 0 ? errId : undefined}
+                                  aria-invalid={hasErr ? "true" : undefined}
+                                  data-low-conf={lowConfOnly ? "true" : undefined}
+                                  aria-describedby={hasErr ? errId : undefined}
                                   value={
                                     formData[field] === undefined || formData[field] === null
                                       ? ""
@@ -1878,6 +1982,9 @@ export default function App() {
                                     name={field}
                                     type="checkbox"
                                     disabled={isReadOnly}
+                                    aria-labelledby={boolLabelId}
+                                    aria-invalid={hasErr ? "true" : undefined}
+                                    aria-describedby={hasErr ? errId : undefined}
                                     checked={toBool(formData[field])}
                                     onFocus={() => setActiveField(field)}
                                     onChange={(e) => {
@@ -1901,8 +2008,9 @@ export default function App() {
                                   inputMode={spec?.type === "number" ? "decimal" : undefined}
                                   spellCheck={false}
                                   required={Boolean(spec?.required)}
-                                  aria-invalid={hasIssue ? "true" : undefined}
-                                  aria-describedby={errs.length > 0 ? errId : undefined}
+                                  aria-invalid={hasErr ? "true" : undefined}
+                                  data-low-conf={lowConfOnly ? "true" : undefined}
+                                  aria-describedby={hasErr ? errId : undefined}
                                   value={
                                     formData[field] === undefined || formData[field] === null
                                       ? ""
@@ -1956,9 +2064,9 @@ export default function App() {
                         return (
                           <div key={arrField} onMouseEnter={() => setActiveField(arrField)}>
                             <div className="field-head" style={{ marginBottom: "0.35rem" }}>
-                              <span style={{ fontSize: "0.8rem", fontWeight: 700 }}>
+                              <h3 className="array-section-title">
                                 {humanizeField(arrField)} ({rows.length})
-                              </span>
+                              </h3>
                               <button
                                 type="button"
                                 className="btn btn-sm"
@@ -1970,18 +2078,22 @@ export default function App() {
                               </button>
                             </div>
                             <div className="table-wrapper">
-                              <table>
+                              <table className="line-items-table">
                                 <caption className="visually-hidden">
-                                  Editable {humanizeField(arrField)} table
+                                  {t.a11y.editableTablePrefix}: {humanizeField(arrField)}
                                 </caption>
                                 <thead>
                                   <tr>
-                                    {cols.map(([colKey]) => (
-                                      <th scope="col" key={colKey}>
+                                    {cols.map(([colKey, colSpec]) => (
+                                      <th
+                                        scope="col"
+                                        key={colKey}
+                                        className={colSpec.type === "string" || colKey === "description" ? "col-desc" : "col-num"}
+                                      >
                                         {humanizeField(colKey)}
                                       </th>
                                     ))}
-                                    <th scope="col">Del</th>
+                                    <th scope="col" className="col-action">{t.a11y.tableDelCol}</th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -1992,8 +2104,9 @@ export default function App() {
                                           {colSpec.type === "boolean" ? (
                                             <input
                                               type="checkbox"
+                                              className="table-checkbox"
                                               disabled={isReadOnly}
-                                              aria-label={`${humanizeField(arrField)} row ${idx + 1} ${colKey}`}
+                                              aria-label={`${humanizeField(arrField)} #${idx + 1} ${humanizeField(colKey)}`}
                                               checked={toBool(row[colKey])}
                                               onChange={(e) =>
                                                 updateArrayCell(
@@ -2007,10 +2120,12 @@ export default function App() {
                                             />
                                           ) : (
                                             <input
+                                              type={colSpec.type === "date" ? "date" : "text"}
+                                              spellCheck={false}
                                               disabled={isReadOnly}
-                                              aria-label={`${humanizeField(arrField)} row ${idx + 1} ${colKey}`}
+                                              aria-label={`${humanizeField(arrField)} #${idx + 1} ${humanizeField(colKey)}`}
                                               className={`cell-input ${
-                                                colKey === "description" ? "desc" : ""
+                                                colSpec.type === "string" || colKey === "description" ? "desc" : "num"
                                               }`}
                                               inputMode={colSpec.type === "number" ? "decimal" : undefined}
                                               value={
@@ -2036,7 +2151,7 @@ export default function App() {
                                           type="button"
                                           className="btn btn-sm btn-danger-outline"
                                           disabled={isReadOnly}
-                                          aria-label={`Remove ${arrField} row ${idx + 1}`}
+                                          aria-label={`${t.a11y.removeRowPrefix} ${idx + 1} (${humanizeField(arrField)})`}
                                           onClick={() => removeArrayRow(arrField, idx)}
                                         >
                                           <Trash2 size={13} aria-hidden="true" />
@@ -2084,14 +2199,22 @@ export default function App() {
                         )}
                       </div>
 
-                      <div className="action-footer">
+                      <div className="action-footer sticky-footer">
                         <div className="kbd-hud">
                           <span><kbd>Tab</kbd> {t.inspector.kbdField}</span>
                           <span><kbd>J</kbd>/<kbd>K</kbd> {t.inspector.kbdDoc}</span>
                           <span><kbd>X</kbd> {t.inspector.kbdHighlight}</span>
-                          <span><kbd>Cmd+Enter</kbd> {t.inspector.kbdApprove}</span>
+                          <span><kbd>{IS_MAC ? "⌘+Enter" : "Ctrl+Enter"}</kbd> {t.inspector.kbdApprove}</span>
+                          <button
+                            type="button"
+                            className="btn-link-reset"
+                            aria-label={t.shortcuts.btnLabel}
+                            onClick={() => setShortcutsOpen(true)}
+                          >
+                            <kbd>?</kbd>
+                          </button>
                         </div>
-                        <div style={{ display: "flex", gap: "0.5rem" }}>
+                        <div className="footer-cta-group">
                           <button
                             type="button"
                             className="btn btn-danger-outline"
@@ -2171,7 +2294,7 @@ export default function App() {
             </div>
           </main>
         ) : activeTab === "pipelines" ? (
-          <Suspense fallback={<main className="page-main"><LoadingIndicator message={t.tabs.pipelines} t={t.loading} /></main>}>
+          <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.pipelines} t={t.loading} /></main>}>
             <PipelinesView
               pipelines={pipelines}
               activePipeline={activePipeline}
@@ -2186,12 +2309,12 @@ export default function App() {
             />
           </Suspense>
         ) : activeTab === "evals" ? (
-          <Suspense fallback={<main className="page-main"><LoadingIndicator message={t.tabs.evals} t={t.loading} /></main>}>
+          <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.evals} t={t.loading} /></main>}>
             <EvalView activePipeline={activePipeline} t={t.evals} onNotify={notify} />
           </Suspense>
         ) : activeTab === "settings" ? (
-          <Suspense fallback={<main className="page-main"><LoadingIndicator message={t.tabs.settings} t={t.loading} /></main>}>
-            <SettingsView activePipeline={activePipeline} t={t.settings} onNotify={notify} />
+          <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.settings} t={t.loading} /></main>}>
+            <SettingsView activePipeline={activePipeline} t={t.settings} a11y={t.a11y} onNotify={notify} />
           </Suspense>
         ) : (
           <main key="deliveries" id="main-workspace" tabIndex={-1} className="page-main view-enter">
@@ -2240,7 +2363,7 @@ export default function App() {
                         <td className="mono">
                           <button
                             type="button"
-                            className="btn-link-reset mono"
+                            className="doc-id-link mono"
                             onClick={() => {
                               setActiveTab("workbench");
                               setStatusFilter("");
@@ -2251,7 +2374,9 @@ export default function App() {
                           </button>
                         </td>
                         <td>
-                          <span className="hash-chip">{d.idempotency_key}</span>
+                          <span className="hash-chip key-chip" title={d.idempotency_key}>
+                            {d.idempotency_key}
+                          </span>
                         </td>
                         <td>
                           <span className="badge badge-neutral mono">{d.sink_type}</span>
@@ -2291,121 +2416,136 @@ export default function App() {
         )}
       </div>
 
-      {rejectModalOpen && detail && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reject-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setRejectModalOpen(false);
-          }}
-        >
-          <div className="modal-card">
-            <h3 id="reject-modal-title">{t.inspector.rejectModalTitle}</h3>
-            <p>{t.inspector.rejectModalDesc}</p>
-            <textarea
-              id={rejectReasonId}
-              rows={3}
-              autoFocus
-              placeholder={t.inspector.rejectReasonPlaceholder}
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-            />
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setRejectModalOpen(false)}
-              >
-                {t.inspector.cancelBtn}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger-outline"
-                disabled={busy}
-                onClick={() => void handleConfirmReject()}
-              >
-                <XCircle size={14} aria-hidden="true" />
-                {t.inspector.confirmRejectBtn}
-              </button>
-            </div>
-          </div>
+      <ModalDialog
+        open={Boolean(rejectModalOpen && detail)}
+        title={t.inspector.rejectModalTitle}
+        busy={busy}
+        onClose={() => setRejectModalOpen(false)}
+      >
+        <p>{t.inspector.rejectModalDesc}</p>
+        <div className="field-card">
+          <label htmlFor={rejectReasonId}>{t.a11y.rejectReasonLabel}</label>
+          <textarea
+            id={rejectReasonId}
+            rows={3}
+            autoFocus
+            placeholder={t.inspector.rejectReasonPlaceholder}
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+          />
         </div>
-      )}
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={() => setRejectModalOpen(false)}
+          >
+            {t.inspector.cancelBtn}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger-outline"
+            disabled={busy}
+            onClick={() => void handleConfirmReject()}
+          >
+            <XCircle size={14} aria-hidden="true" />
+            {t.inspector.confirmRejectBtn}
+          </button>
+        </div>
+      </ModalDialog>
 
-      {pendingSwitchId && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="unsaved-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPendingSwitchId(null);
-          }}
-        >
-          <div className="modal-card">
-            <h3 id="unsaved-modal-title">{t.inspector.unsavedTitle}</h3>
-            <p>{t.inspector.unsavedDesc}</p>
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-sm btn-ink"
-                onClick={() => setPendingSwitchId(null)}
-              >
-                {t.inspector.stayHereBtn}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger-outline"
-                onClick={() => {
-                  const target = pendingSwitchId;
-                  setPendingSwitchId(null);
-                  setSelectedId(target);
-                }}
-              >
-                {t.inspector.discardSwitchBtn}
-              </button>
-            </div>
-          </div>
+      <ModalDialog
+        open={Boolean(pendingNav)}
+        title={t.inspector.unsavedTitle}
+        onClose={() => setPendingNav(null)}
+      >
+        <p>{t.inspector.unsavedDesc}</p>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-sm btn-ink"
+            autoFocus
+            onClick={() => setPendingNav(null)}
+          >
+            {t.inspector.stayHereBtn}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger-outline"
+            onClick={() => {
+              const next = pendingNav;
+              setPendingNav(null);
+              if (!next) return;
+              if (next.type === "doc") setSelectedId(next.id);
+              else if (next.type === "tab") setActiveTab(next.tab);
+              else if (next.type === "pipeline") setActivePipeline(next.pipeline);
+              else if (next.type === "filter") setStatusFilter(next.filter);
+            }}
+          >
+            {t.inspector.discardSwitchBtn}
+          </button>
         </div>
-      )}
-      {deleteCorrectionTarget && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-correction-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setDeleteCorrectionTarget(null);
-          }}
-        >
-          <div className="modal-card">
-            <h3 id="delete-correction-title">
-              {t.memory.deleteConfirmTitle} ({deleteCorrectionTarget.vendor_key})
-            </h3>
-            <p>{t.memory.deleteConfirmDesc}</p>
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setDeleteCorrectionTarget(null)}
-              >
-                {t.memory.cancelBtn}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger-outline"
-                disabled={deletingCorrection}
-                onClick={() => void handleConfirmDeleteCorrection()}
-              >
-                <Trash2 size={13} aria-hidden="true" />
-                {t.memory.confirmDeleteBtn}
-              </button>
-            </div>
-          </div>
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(deleteCorrectionTarget)}
+        title={
+          deleteCorrectionTarget
+            ? `${t.memory.deleteConfirmTitle} (${deleteCorrectionTarget.vendor_key})`
+            : t.memory.deleteConfirmTitle
+        }
+        busy={deletingCorrection}
+        onClose={() => setDeleteCorrectionTarget(null)}
+      >
+        <p>{t.memory.deleteConfirmDesc}</p>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            autoFocus
+            disabled={deletingCorrection}
+            onClick={() => setDeleteCorrectionTarget(null)}
+          >
+            {t.memory.cancelBtn}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger-outline"
+            disabled={deletingCorrection}
+            onClick={() => void handleConfirmDeleteCorrection()}
+          >
+            <Trash2 size={13} aria-hidden="true" />
+            {t.memory.confirmDeleteBtn}
+          </button>
         </div>
-      )}
+      </ModalDialog>
+
+      <ModalDialog
+        open={shortcutsOpen}
+        title={t.shortcuts.modalTitle}
+        onClose={() => setShortcutsOpen(false)}
+      >
+        <p>{t.shortcuts.modalDesc}</p>
+        <ul className="shortcuts-list">
+          <li><span>{t.shortcuts.nextPrevDoc}</span><span><kbd>J</kbd> / <kbd>K</kbd></span></li>
+          <li><span>{t.shortcuts.toggleHighlights}</span><kbd>X</kbd></li>
+          <li><span>{t.shortcuts.approveSync}</span><kbd>{IS_MAC ? "⌘ + Enter" : "Ctrl + Enter"}</kbd></li>
+          <li><span>{t.shortcuts.focusFields}</span><kbd>Tab</kbd></li>
+          <li><span>{t.shortcuts.zoomCanvas}</span><kbd>{IS_MAC ? "⌘ + Scroll" : "Ctrl + Scroll"}</kbd></li>
+          <li><span>{t.shortcuts.closeDialog}</span><kbd>Esc</kbd></li>
+        </ul>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-sm btn-ink"
+            autoFocus
+            onClick={() => setShortcutsOpen(false)}
+          >
+            {t.shortcuts.closeBtn}
+          </button>
+        </div>
+      </ModalDialog>
     </div>
   );
 }

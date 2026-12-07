@@ -142,7 +142,7 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
                   <Fragment key={r.id}>
                     <tr>
                       <td className="mono" title={r.id}>
-                        {r.id.length > 14 ? `${r.id.slice(0, 14)}…` : r.id}
+                        {r.id.length > 12 ? `${r.id.slice(0, 12)}…` : r.id}
                       </td>
                       <td>
                         <span className="hash-chip" title={`${r.provider} / ${r.model}`}>
@@ -152,7 +152,7 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
                       <td className="mono">{r.sample_count}</td>
                       <td>
                         <span className={`badge ${r.field_accuracy >= 0.95 ? "badge-neon" : "badge-warn"}`}>
-                          {r.field_accuracy >= 0.95 ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
+                          {r.field_accuracy >= 0.95 ? <CheckCircle2 size={11} aria-hidden="true" /> : <XCircle size={11} aria-hidden="true" />}
                           {(r.field_accuracy * 100).toFixed(1)}%
                         </span>
                       </td>
@@ -203,7 +203,7 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
                                     {dr.mismatches.map((mm, mIdx) => (
                                       <div key={`${mm.field}-${mIdx}`} className="mono">
                                         {mm.field}: <span style={{ color: "var(--danger-ink)" }}>{String(mm.got ?? "")}</span> -&gt;{" "}
-                                        <span style={{ color: "#15803d" }}>{String(mm.expected ?? "")}</span>
+                                        <span style={{ color: "var(--ok-ink)", fontWeight: 700 }}>{String(mm.expected ?? "")}</span>
                                       </div>
                                     ))}
                                   </div>

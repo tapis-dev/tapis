@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { Bell, CheckCircle2, Lock, PlugZap, Save, ShieldCheck, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Bell, CheckCircle2, Copy, Lock, PlugZap, Save, ShieldCheck, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { UIStrings } from "../i18n";
 import { apiFetch } from "../lib/api";
 import type { RuntimeSettingsView } from "../types";
+import { ModalDialog } from "./ModalDialog";
 import { PasswordInput } from "./PasswordInput";
 import { ProviderLogo } from "./ProviderLogos";
 
 interface SettingsViewProps {
   activePipeline: string;
   t: UIStrings["settings"];
+  a11y: UIStrings["a11y"];
   onNotify: (msg: string, tone?: "success" | "error") => void;
 }
 
@@ -23,7 +25,7 @@ function isValidOptionalHTTPURL(val: string): boolean {
   }
 }
 
-export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps) {
+export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsViewProps) {
   const [settings, setSettings] = useState<RuntimeSettingsView | null>(null);
   const [defaultProvider, setDefaultProvider] = useState<string>("auto");
   const [apiBase, setApiBase] = useState<string>("");
@@ -262,7 +264,7 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
         )}
 
         {validationErr && (
-          <div role="alert" className="validation-banner" style={{ marginBottom: "0.9rem" }}>
+          <div id={`${ids.cap}-err`} role="alert" className="validation-banner" style={{ marginBottom: "0.9rem" }}>
             {validationErr}
           </div>
         )}
@@ -275,7 +277,7 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
 
         {!loadError && (
           <form className="inspector-form" onSubmit={(e) => void handleSave(e)}>
-            <div className="field-grid">
+            <div className="field-grid settings-grid">
               <div className="field-card">
                 <label htmlFor={ids.prov}>{t.defaultModelLabel}</label>
                 <select
@@ -297,7 +299,7 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
                 <input
                   id={ids.model}
                   type="text"
-                  placeholder="gemini-2.5-flash / claude-sonnet-4-5 / gpt-4o-mini"
+                  placeholder="gemini-2.5-flash / gpt-4o"
                   value={apiModel}
                   onChange={(e) => setApiModel(e.target.value)}
                 />
@@ -309,25 +311,29 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
                   id={ids.cap}
                   type="text"
                   inputMode="decimal"
+                  aria-invalid={validationErr === t.invalidCapErr || undefined}
+                  aria-describedby={validationErr === t.invalidCapErr ? `${ids.cap}-err` : undefined}
                   value={monthlyCap}
                   onChange={(e) => setMonthlyCap(e.target.value)}
                 />
               </div>
             </div>
 
-            <div className="field-grid">
+            <div className="field-grid settings-grid">
               <div className="field-card">
                 <div className="field-head">
                   <label htmlFor={ids.gem} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
                     <ProviderLogo provider="gemini" size={14} />
                     {t.geminiKeyLabel}
                   </label>
-                  {settings?.has_gemini_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> {t.keySetBadge}</span>}
+                  {settings?.has_gemini_key && <span className="badge badge-neon"><CheckCircle2 size={10} aria-hidden="true" /> {t.keySetBadge}</span>}
                 </div>
                 <PasswordInput
                   id={ids.gem}
                   autoComplete="off"
                   placeholder={t.keyPlaceholder}
+                  showLabel={a11y.showSecret}
+                  hideLabel={a11y.hideSecret}
                   value={geminiKey}
                   onValueChange={setGeminiKey}
                 />
@@ -339,12 +345,14 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
                     <ProviderLogo provider="anthropic" size={14} />
                     {t.anthropicKeyLabel}
                   </label>
-                  {settings?.has_anthropic_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> {t.keySetBadge}</span>}
+                  {settings?.has_anthropic_key && <span className="badge badge-neon"><CheckCircle2 size={10} aria-hidden="true" /> {t.keySetBadge}</span>}
                 </div>
                 <PasswordInput
                   id={ids.ant}
                   autoComplete="off"
                   placeholder={t.keyPlaceholder}
+                  showLabel={a11y.showSecret}
+                  hideLabel={a11y.hideSecret}
                   value={anthropicKey}
                   onValueChange={setAnthropicKey}
                 />
@@ -356,12 +364,14 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
                     <ProviderLogo provider="openai" size={14} />
                     {t.openaiKeyLabel}
                   </label>
-                  {settings?.has_api_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> {t.keySetBadge}</span>}
+                  {settings?.has_api_key && <span className="badge badge-neon"><CheckCircle2 size={10} aria-hidden="true" /> {t.keySetBadge}</span>}
                 </div>
                 <PasswordInput
                   id={ids.key}
                   autoComplete="off"
                   placeholder={t.keyPlaceholder}
+                  showLabel={a11y.showSecret}
+                  hideLabel={a11y.hideSecret}
                   value={apiKey}
                   onValueChange={setApiKey}
                 />
@@ -375,14 +385,16 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
                 <input
                   id={ids.base}
                   type="url"
-                  placeholder="https://api.openai.com/v1 or http://localhost:11434/v1"
+                  placeholder="http://127.0.0.1:11434/v1"
+                  aria-invalid={validationErr.includes("URL") && !isValidOptionalHTTPURL(apiBase) ? true : undefined}
+                  aria-describedby={validationErr ? `${ids.cap}-err` : undefined}
                   value={apiBase}
                   onChange={(e) => setApiBase(e.target.value)}
                 />
               </div>
             </div>
 
-            <div className="field-grid">
+            <div className="field-grid settings-grid">
               <div className="field-card">
                 <div className="field-head">
                   <label htmlFor={ids.alertUrl}>{t.alertUrlLabel}</label>
@@ -399,7 +411,9 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
                 <input
                   id={ids.alertUrl}
                   type="url"
-                  placeholder="https://hooks.slack.com/services/... or Teams webhook"
+                  placeholder="https://hooks.slack.com/services/..."
+                  aria-invalid={validationErr.includes("URL") && !isValidOptionalHTTPURL(alertWebhookURL) ? true : undefined}
+                  aria-describedby={validationErr ? `${ids.cap}-err` : undefined}
                   value={alertWebhookURL}
                   onChange={(e) => setAlertWebhookURL(e.target.value)}
                 />
@@ -411,6 +425,8 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
                   id={ids.publicUrl}
                   type="url"
                   placeholder={origin}
+                  aria-invalid={validationErr.includes("URL") && !isValidOptionalHTTPURL(publicBaseURL) ? true : undefined}
+                  aria-describedby={validationErr ? `${ids.cap}-err` : undefined}
                   value={publicBaseURL}
                   onChange={(e) => setPublicBaseURL(e.target.value)}
                 />
@@ -418,8 +434,8 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
             </div>
 
             <div className="action-footer">
-              <span className="conf-pill" style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-                <ShieldCheck size={14} /> {t.privacyHint}
+              <span className="privacy-caption">
+                <ShieldCheck size={14} aria-hidden="true" /> {t.privacyHint}
               </span>
               <button type="submit" className="btn btn-neon" disabled={busy}>
                 <Save size={14} aria-hidden="true" />
@@ -432,66 +448,68 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
 
       <div className="panel-card">
         <div className="panel-heading">
-          <h3>{t.integrationsTitle}</h3>
+          <h2>{t.integrationsTitle}</h2>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
-          <div className="field-card">
-            <span style={{ fontSize: "0.78rem", fontWeight: 700 }}>{t.autoDetectEndpoint}</span>
-            <code className="hash-chip" style={{ marginTop: "0.3rem", display: "block", overflowX: "auto" }}>
-              POST {displayBase}/api/v1/route/ingest?split=true
-            </code>
-          </div>
-          <div className="field-card">
-            <span style={{ fontSize: "0.78rem", fontWeight: 700 }}>{t.messagingEndpoints}</span>
-            <code className="hash-chip" style={{ marginTop: "0.3rem", display: "block", overflowX: "auto" }}>
-              POST {displayBase}/api/v1/route/inbound-telegram | POST {displayBase}/api/v1/route/inbound-whatsapp | POST {displayBase}/api/v1/pipelines/{activePipeline}/inbound-email
-            </code>
-          </div>
-          <div className="field-card">
-            <span style={{ fontSize: "0.78rem", fontWeight: 700 }}>{t.csvExportEndpoint}</span>
-            <code className="hash-chip" style={{ marginTop: "0.3rem", display: "block", overflowX: "auto" }}>
-              GET {displayBase}/api/v1/pipelines/{activePipeline}/export?format=csv_flat&amp;status=DELIVERED
-            </code>
-          </div>
-          <div className="field-card">
-            <span style={{ fontSize: "0.78rem", fontWeight: 700 }}>{t.cliReference}</span>
-            <code className="hash-chip" style={{ marginTop: "0.3rem", display: "block", overflowX: "auto" }}>
-              tapis ingest --auto --split --dir ./inbox --concurrency 4 &amp;&amp; tapis test --fixture templates/fixtures/my-myinvois-full.json
-            </code>
-          </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          {[
+            { label: t.autoDetectEndpoint, cmd: `POST ${displayBase}/api/v1/route/ingest?split=true` },
+            { label: `${t.messagingEndpoints} (Telegram)`, cmd: `POST ${displayBase}/api/v1/route/inbound-telegram` },
+            { label: `${t.messagingEndpoints} (WhatsApp)`, cmd: `POST ${displayBase}/api/v1/route/inbound-whatsapp` },
+            { label: `${t.messagingEndpoints} (Email)`, cmd: `POST ${displayBase}/api/v1/pipelines/${activePipeline}/inbound-email` },
+            { label: t.csvExportEndpoint, cmd: `GET ${displayBase}/api/v1/pipelines/${activePipeline}/export?format=csv_flat&status=DELIVERED` },
+            { label: t.cliReference, cmd: `tapis ingest --auto --split --dir ./inbox --concurrency 4 && tapis test --fixture templates/fixtures/my-myinvois-full.json` },
+          ].map((item) => (
+            <div className="field-card" key={item.label}>
+              <div className="field-head">
+                <span style={{ fontSize: "0.8rem", fontWeight: 700 }}>{item.label}</span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-label={`${a11y.copyBtn} ${item.label}`}
+                  onClick={() => {
+                    if (navigator.clipboard?.writeText) {
+                      void navigator.clipboard.writeText(item.cmd).then(() => onNotify(a11y.copiedToast));
+                    }
+                  }}
+                >
+                  <Copy size={12} aria-hidden="true" />
+                  {a11y.copyBtn}
+                </button>
+              </div>
+              <code className="hash-chip endpoint-chip">{item.cmd}</code>
+            </div>
+          ))}
         </div>
       </div>
 
-      {purgeModalOpen && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="purge-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPurgeModalOpen(false);
-          }}
-        >
-          <div className="modal-card">
-            <h3 id="purge-modal-title">{t.purgeConfirmTitle}</h3>
-            <p>{t.purgeConfirmDesc}</p>
-            <div className="modal-actions">
-              <button type="button" className="btn btn-sm" onClick={() => setPurgeModalOpen(false)}>
-                {t.cancelBtn}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger-outline"
-                disabled={busy}
-                onClick={() => void handleConfirmDeleteExpired()}
-              >
-                <Trash2 size={13} aria-hidden="true" />
-                {t.confirmPurgeBtn}
-              </button>
-            </div>
-          </div>
+      <ModalDialog
+        open={purgeModalOpen}
+        title={t.purgeConfirmTitle}
+        busy={busy}
+        onClose={() => setPurgeModalOpen(false)}
+      >
+        <p>{t.purgeConfirmDesc}</p>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            autoFocus
+            disabled={busy}
+            onClick={() => setPurgeModalOpen(false)}
+          >
+            {t.cancelBtn}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger-outline"
+            disabled={busy}
+            onClick={() => void handleConfirmDeleteExpired()}
+          >
+            <Trash2 size={13} aria-hidden="true" />
+            {t.confirmPurgeBtn}
+          </button>
         </div>
-      )}
+      </ModalDialog>
     </main>
   );
 }

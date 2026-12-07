@@ -323,6 +323,51 @@ export interface UIStrings {
     desc: string;
     reloadBtn: string;
   };
+  a11y: {
+    skipLink: string;
+    primaryNav: string;
+    languageGroup: string;
+    pipelineSelect: string;
+    uploadFiles: string;
+    workflowSummary: string;
+    documentQueue: string;
+    searchDocuments: string;
+    toggleSort: string;
+    filterStatus: string;
+    documentInspector: string;
+    zoomOut: string;
+    zoomIn: string;
+    rotate90: string;
+    docPreviewPrefix: string;
+    tableDelCol: string;
+    editableTablePrefix: string;
+    removeRowPrefix: string;
+    showSecret: string;
+    hideSecret: string;
+    pdfRenderFailed: string;
+    liveConnectedTitle: string;
+    localModeTitle: string;
+    rejectReasonLabel: string;
+    exceptionReasonLabel: string;
+    clearSearchBtn: string;
+    noSearchMatch: string;
+    copyBtn: string;
+    copiedToast: string;
+    invalidCreds: string;
+    defaultRejectReason: string;
+  };
+  shortcuts: {
+    btnLabel: string;
+    modalTitle: string;
+    modalDesc: string;
+    closeBtn: string;
+    nextPrevDoc: string;
+    toggleHighlights: string;
+    approveSync: string;
+    focusFields: string;
+    zoomCanvas: string;
+    closeDialog: string;
+  };
 }
 
 export const MESSAGES: Record<Locale, UIStrings> = {
@@ -536,7 +581,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       providerAnthropic: "Anthropic Claude",
       providerOpenAI: "OpenAI-Compatible / Ollama",
       modelLabel: "Model Name Override (optional)",
-      modelPlaceholder: "e.g. gemini-2.5-flash, gpt-4o-mini",
+      modelPlaceholder: "gemini-2.5-flash / gpt-4o",
       runBtn: "Run Accuracy Test",
       running: "Testing...",
       colRun: "Test ID",
@@ -575,9 +620,9 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       geminiKeyLabel: "Google Gemini API Key",
       anthropicKeyLabel: "Anthropic API Key",
       openaiKeyLabel: "OpenAI-Compatible API Key",
-      openaiBaseLabel: "Custom Endpoint URL (OpenRouter / Local Ollama)",
+      openaiBaseLabel: "Custom Endpoint (OpenRouter / Ollama)",
       keySetBadge: "Saved",
-      keyPlaceholder: "Leave blank to keep existing key",
+      keyPlaceholder: "Keep existing key",
       alertUrlLabel: "Alert Webhook URL (Slack / MS Teams / JSON)",
       sendTestAlert: "Send Test Alert",
       publicUrlLabel: "Public Workbench URL (for clickable alert links)",
@@ -633,6 +678,51 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       title: "Workbench Recovery",
       desc: "Tapis ran into an unexpected display error. Your saved documents and workflows remain safe.",
       reloadBtn: "Reload Workbench",
+    },
+    a11y: {
+      skipLink: "Skip to main workspace",
+      primaryNav: "Primary",
+      languageGroup: "Language",
+      pipelineSelect: "Active workflow",
+      uploadFiles: "Upload document files",
+      workflowSummary: "Workflow summary",
+      documentQueue: "Document queue",
+      searchDocuments: "Search documents",
+      toggleSort: "Toggle queue sort order",
+      filterStatus: "Filter queue by status",
+      documentInspector: "Document review panel",
+      zoomOut: "Zoom out",
+      zoomIn: "Zoom in",
+      rotate90: "Rotate 90 degrees",
+      docPreviewPrefix: "Document preview",
+      tableDelCol: "Remove",
+      editableTablePrefix: "Editable table",
+      removeRowPrefix: "Remove row",
+      showSecret: "Show secret",
+      hideSecret: "Hide secret",
+      pdfRenderFailed: "Unable to render PDF",
+      liveConnectedTitle: "Live updates connected",
+      localModeTitle: "Local studio",
+      rejectReasonLabel: "Rejection reason",
+      exceptionReasonLabel: "Exception reason",
+      clearSearchBtn: "Clear search",
+      noSearchMatch: "No documents match your search.",
+      copyBtn: "Copy",
+      copiedToast: "Copied to clipboard.",
+      invalidCreds: "Invalid username or access token.",
+      defaultRejectReason: "Rejected by reviewer",
+    },
+    shortcuts: {
+      btnLabel: "Keyboard shortcuts (?)",
+      modalTitle: "Keyboard Shortcuts",
+      modalDesc: "Speed through document reviews without lifting your hands off the keyboard.",
+      closeBtn: "Close",
+      nextPrevDoc: "Next / previous document in queue",
+      toggleHighlights: "Toggle field highlights on document",
+      approveSync: "Approve and sync active document",
+      focusFields: "Move between extracted fields",
+      zoomCanvas: "Zoom document preview smoothly",
+      closeDialog: "Close open dialog",
     },
   },
   zh: {
@@ -722,7 +812,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       pageLabel: "第",
       pdfFallbackPrefix: "PDF 预览降级显示",
       panZoomHint: "放大后可按住画布拖拽平移，或按住 Ctrl + 滚轮缩放",
-      editedFromPrefix: "已修改（原识别：",
+      editedFromPrefix: "已修改 (原识别：",
       resetField: "还原",
       setFieldPrefix: "一键设为",
       qtySumLabel: "明细数量合计",
@@ -750,7 +840,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       memorySkippedNote: "本次未写入供应商记忆。",
       checksStillFailing: "仍有校验未通过，请修正标红字段，或填写例外说明强制通过。",
       rejectedToastPrefix: "已驳回",
-      rescanToastPrefix: "已重新识别，第",
+      rescanToastPrefix: "已重新识别，尝试次数",
     },
     memory: {
       title: "供应商纠错记忆",
@@ -845,7 +935,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       providerAnthropic: "Anthropic Claude",
       providerOpenAI: "OpenAI 兼容接口 / Ollama",
       modelLabel: "指定模型名称（选填）",
-      modelPlaceholder: "例如 gemini-2.5-flash, gpt-4o-mini",
+      modelPlaceholder: "gemini-2.5-flash / gpt-4o",
       runBtn: "运行准确率测试",
       running: "评测中...",
       colRun: "测试编号",
@@ -886,7 +976,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       openaiKeyLabel: "OpenAI 兼容 API 密钥",
       openaiBaseLabel: "自定义接口地址（OpenRouter / 本地 Ollama）",
       keySetBadge: "已保存",
-      keyPlaceholder: "留空则保持原有密钥不变",
+      keyPlaceholder: "留空保持原密钥",
       alertUrlLabel: "告警 Webhook 地址（Slack / MS Teams / 通用 JSON）",
       sendTestAlert: "发送测试告警",
       publicUrlLabel: "工作台访问地址（用于告警直达链接）",
@@ -942,6 +1032,51 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       title: "界面异常恢复",
       desc: "页面遇到意外渲染异常。你已保存的单据与工作流配置完全安全。",
       reloadBtn: "重新加载工作台",
+    },
+    a11y: {
+      skipLink: "跳至主工作区",
+      primaryNav: "主导航",
+      languageGroup: "切换语言",
+      pipelineSelect: "当前工作流",
+      uploadFiles: "上传单据文件",
+      workflowSummary: "工作流概览指标",
+      documentQueue: "单据队列",
+      searchDocuments: "搜索单据",
+      toggleSort: "切换队列排序方式",
+      filterStatus: "按状态筛选队列",
+      documentInspector: "单据复核面板",
+      zoomOut: "缩小预览",
+      zoomIn: "放大预览",
+      rotate90: "顺时针旋转 90 度",
+      docPreviewPrefix: "单据预览",
+      tableDelCol: "删除",
+      editableTablePrefix: "可编辑明细表",
+      removeRowPrefix: "删除第",
+      showSecret: "显示密钥",
+      hideSecret: "隐藏密钥",
+      pdfRenderFailed: "无法渲染 PDF",
+      liveConnectedTitle: "实时推送已连接",
+      localModeTitle: "本地工作台",
+      rejectReasonLabel: "驳回原因",
+      exceptionReasonLabel: "例外说明",
+      clearSearchBtn: "清空搜索",
+      noSearchMatch: "未找到匹配当前搜索条件的单据。",
+      copyBtn: "复制",
+      copiedToast: "已复制到剪贴板。",
+      invalidCreds: "用户名或访问令牌无效。",
+      defaultRejectReason: "审核员手动驳回",
+    },
+    shortcuts: {
+      btnLabel: "键盘快捷键 (?)",
+      modalTitle: "键盘快捷键",
+      modalDesc: "全程免鼠标，快速完成单据核对与放行。",
+      closeBtn: "关闭",
+      nextPrevDoc: "切换队列中的下一张 / 上一张单据",
+      toggleHighlights: "开启或关闭原图字段高亮框",
+      approveSync: "批准并同步当前单据",
+      focusFields: "在各识别字段之间依次切换焦点",
+      zoomCanvas: "平滑缩放单据原图",
+      closeDialog: "关闭当前弹窗",
     },
   },
   ms: {
@@ -1154,7 +1289,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       providerAnthropic: "Anthropic Claude",
       providerOpenAI: "Serasi OpenAI / Ollama",
       modelLabel: "Nama Model (pilihan)",
-      modelPlaceholder: "cth. gemini-2.5-flash, gpt-4o-mini",
+      modelPlaceholder: "gemini-2.5-flash / gpt-4o",
       runBtn: "Jalankan Ujian Ketepatan",
       running: "Menguji...",
       colRun: "ID Ujian",
@@ -1195,7 +1330,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       openaiKeyLabel: "Kunci API Serasi OpenAI",
       openaiBaseLabel: "URL Endpoint Tersuai (OpenRouter / Ollama)",
       keySetBadge: "Disimpan",
-      keyPlaceholder: "Biarkan kosong untuk kekalkan kunci sedia ada",
+      keyPlaceholder: "Kekalkan kunci sedia ada",
       alertUrlLabel: "URL Webhook Amaran (Slack / MS Teams / JSON)",
       sendTestAlert: "Hantar Amaran Ujian",
       publicUrlLabel: "URL Awam Workbench (untuk pautan amaran)",
@@ -1251,6 +1386,51 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       title: "Pemulihan Paparan",
       desc: "Tapis mengalami ralat paparan yang tidak dijangka. Dokumen dan aliran kerja anda kekal selamat.",
       reloadBtn: "Muat Semula Workbench",
+    },
+    a11y: {
+      skipLink: "Langkau ke ruang kerja utama",
+      primaryNav: "Utama",
+      languageGroup: "Bahasa",
+      pipelineSelect: "Aliran kerja aktif",
+      uploadFiles: "Muat naik fail dokumen",
+      workflowSummary: "Ringkasan aliran kerja",
+      documentQueue: "Baris dokumen",
+      searchDocuments: "Cari dokumen",
+      toggleSort: "Tukar susunan baris",
+      filterStatus: "Tapis baris mengikut status",
+      documentInspector: "Panel semakan dokumen",
+      zoomOut: "Zum keluar",
+      zoomIn: "Zum masuk",
+      rotate90: "Putar 90 darjah",
+      docPreviewPrefix: "Pratonton dokumen",
+      tableDelCol: "Padam",
+      editableTablePrefix: "Jadual boleh sunting",
+      removeRowPrefix: "Padam baris",
+      showSecret: "Papar rahsia",
+      hideSecret: "Sembunyi rahsia",
+      pdfRenderFailed: "Tidak dapat memaparkan PDF",
+      liveConnectedTitle: "Kemas kini langsung disambungkan",
+      localModeTitle: "Studio tempatan",
+      rejectReasonLabel: "Sebab penolakan",
+      exceptionReasonLabel: "Sebab pengecualian",
+      clearSearchBtn: "Kosongkan carian",
+      noSearchMatch: "Tiada dokumen sepadan dengan carian anda.",
+      copyBtn: "Salin",
+      copiedToast: "Disalin ke papan klip.",
+      invalidCreds: "Nama pengguna atau token tidak sah.",
+      defaultRejectReason: "Ditolak oleh penyemak",
+    },
+    shortcuts: {
+      btnLabel: "Pintasan papan kekunci (?)",
+      modalTitle: "Pintasan Papan Kekunci",
+      modalDesc: "Semak dan luluskan dokumen dengan pantas menggunakan papan kekunci.",
+      closeBtn: "Tutup",
+      nextPrevDoc: "Dokumen seterusnya / sebelumnya dalam baris",
+      toggleHighlights: "Togol serlahan medan pada dokumen",
+      approveSync: "Lulus dan segerak dokumen semasa",
+      focusFields: "Bergerak antara medan diekstrak",
+      zoomCanvas: "Zum pratonton dokumen dengan lancar",
+      closeDialog: "Tutup dialog terbuka",
     },
   },
 };

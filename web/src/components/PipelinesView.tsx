@@ -3,6 +3,7 @@ import { CheckCircle2, FileCode2, FlaskConical, Globe2, Plus, Sparkles, Trash2, 
 import type { UIStrings } from "../i18n";
 import { apiFetch } from "../lib/api";
 import type { DryRunResult, PipelineConfig, TemplateSummary } from "../types";
+import { ModalDialog } from "./ModalDialog";
 
 const STARTER_YAML = `# yaml-language-server: $schema=./schemas/pipeline.schema.json
 pipeline: custom_claims
@@ -150,16 +151,14 @@ export function PipelinesView({
   }, [pipelines, selectedName, isDirty, baselineYaml]);
 
   useEffect(() => {
-    if (!pendingAction && !confirmDeleteName) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setPendingAction(null);
-        setConfirmDeleteName(null);
-      }
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [pendingAction, confirmDeleteName]);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
 
   const applyEditorAction = (action: PendingEditorAction) => {
     if (action.type === "select") {
@@ -295,7 +294,7 @@ export function PipelinesView({
     <main id="main-workspace" tabIndex={-1} className="split-workspace view-enter">
       <section className="queue-column" aria-label={t.listTitle}>
         <div className="queue-controls">
-          <div className="queue-controls-title">
+          <h2 className="queue-controls-title">
             <span>{t.listTitle} ({pipelines.length})</span>
             <button
               type="button"
@@ -306,7 +305,7 @@ export function PipelinesView({
               <Plus size={13} aria-hidden="true" />
               {t.newTemplate}
             </button>
-          </div>
+          </h2>
         </div>
 
         <ul className="queue-list" role="list">
@@ -314,6 +313,7 @@ export function PipelinesView({
             <li key={p.pipeline}>
               <button
                 type="button"
+                aria-current={selectedName === p.pipeline ? "true" : undefined}
                 className={`queue-card tone-approved ${selectedName === p.pipeline ? "selected" : ""}`}
                 onClick={() => requestEditorAction({ type: "select", pipeline: p })}
               >
@@ -416,8 +416,9 @@ export function PipelinesView({
                 ref={testFileInputRef}
                 type="file"
                 accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,.txt"
-                className="visually-hidden"
-                aria-label={t.testFile}
+                hidden
+                tabIndex={-1}
+                aria-hidden="true"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) void handlePreviewTest(f);
@@ -475,7 +476,7 @@ export function PipelinesView({
           )}
 
           {yamlErr && (
-            <div role="alert" className="validation-banner" style={{ marginBottom: "0.75rem" }}>
+            <div id={`${editorId}-err`} role="alert" className="validation-banner" style={{ marginBottom: "0.75rem" }}>
               <strong>{t.yamlErrorPrefix}</strong> {yamlErr}
             </div>
           )}
@@ -539,6 +540,8 @@ export function PipelinesView({
               className="mono"
               rows={24}
               spellCheck={false}
+              aria-invalid={Boolean(yamlErr) || undefined}
+              aria-describedby={yamlErr ? `${editorId}-err` : undefined}
               style={{
                 width: "100%",
                 fontFamily: "var(--font-mono)",
@@ -560,76 +563,61 @@ export function PipelinesView({
         </section>
       </div>
 
-      {pendingAction && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pipeline-unsaved-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPendingAction(null);
-          }}
-        >
-          <div className="modal-card">
-            <h3 id="pipeline-unsaved-title">{t.unsavedTitle}</h3>
-            <p>{t.unsavedDesc}</p>
-            <div className="modal-actions">
-              <button type="button" className="btn btn-sm" onClick={() => setPendingAction(null)}>
-                {t.stayBtn}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger-outline"
-                onClick={() => {
-                  const next = pendingAction;
-                  setPendingAction(null);
-                  applyEditorAction(next);
-                }}
-              >
-                {t.discardBtn}
-              </button>
-            </div>
-          </div>
+      <ModalDialog
+        open={Boolean(pendingAction)}
+        title={t.unsavedTitle}
+        onClose={() => setPendingAction(null)}
+      >
+        <p>{t.unsavedDesc}</p>
+        <div className="modal-actions">
+          <button type="button" className="btn btn-sm" autoFocus onClick={() => setPendingAction(null)}>
+            {t.stayBtn}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger-outline"
+            onClick={() => {
+              if (!pendingAction) return;
+              const next = pendingAction;
+              setPendingAction(null);
+              applyEditorAction(next);
+            }}
+          >
+            {t.discardBtn}
+          </button>
         </div>
-      )}
+      </ModalDialog>
 
-      {confirmDeleteName && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pipeline-delete-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !deleting) setConfirmDeleteName(null);
-          }}
-        >
-          <div className="modal-card">
-            <h3 id="pipeline-delete-title">{t.deleteConfirmTitle}</h3>
-            <p>
-              {t.deleteConfirmDesc} (<code className="mono">{confirmDeleteName}</code>)
-            </p>
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={deleting}
-                onClick={() => setConfirmDeleteName(null)}
-              >
-                {t.cancelBtn}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger-outline"
-                disabled={deleting}
-                onClick={() => void handleConfirmDelete()}
-              >
-                <Trash2 size={13} aria-hidden="true" />
-                {t.confirmDeleteBtn}
-              </button>
-            </div>
-          </div>
+      <ModalDialog
+        open={Boolean(confirmDeleteName)}
+        title={t.deleteConfirmTitle}
+        busy={deleting}
+        onClose={() => setConfirmDeleteName(null)}
+      >
+        <p>
+          {t.deleteConfirmDesc} (<code className="mono">{confirmDeleteName}</code>)
+        </p>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            autoFocus
+            disabled={deleting}
+            onClick={() => setConfirmDeleteName(null)}
+          >
+            {t.cancelBtn}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger-outline"
+            disabled={deleting}
+            onClick={() => void handleConfirmDelete()}
+          >
+            <Trash2 size={13} aria-hidden="true" />
+            {t.confirmDeleteBtn}
+          </button>
         </div>
-      )}
+      </ModalDialog>
     </main>
   );
 }

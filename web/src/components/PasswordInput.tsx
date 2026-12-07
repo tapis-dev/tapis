@@ -5,9 +5,17 @@ import { Eye, EyeOff } from "lucide-react";
 interface PasswordInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
   value: string;
   onValueChange: (val: string) => void;
+  showLabel?: string;
+  hideLabel?: string;
 }
 
-export function PasswordInput({ value, onValueChange, ...rest }: PasswordInputProps) {
+export function PasswordInput({
+  value,
+  onValueChange,
+  showLabel = "Show secret",
+  hideLabel = "Hide secret",
+  ...rest
+}: PasswordInputProps) {
   const [visible, setVisible] = useState(false);
 
   return (
@@ -21,7 +29,7 @@ export function PasswordInput({ value, onValueChange, ...rest }: PasswordInputPr
       <button
         type="button"
         className="pw-toggle"
-        aria-label={visible ? "Hide secret" : "Show secret"}
+        aria-label={visible ? hideLabel : showLabel}
         aria-pressed={visible}
         onClick={() => setVisible((v) => !v)}
       >
