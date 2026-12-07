@@ -134,20 +134,26 @@ tapis templates [--category global|apac|eu|logistics]
 tapis init --template apac/my-myinvois-full [--out ./my_invoice.yaml] [--force]
 tapis validate examples/pipelines/*.yaml templates/*/*.yaml
 tapis test --fixture templates/fixtures/eu-vat-invoice.json [--pipeline ./custom.yaml]
-tapis ingest --auto --split --dir ./scans --concurrency 4 [--server http://localhost:8080] [--token ...]
+tapis ingest --auto --split --dir ./scans --concurrency 4 [--server http://localhost:8080] [--token ...] [--user ...]
 tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-2.5-flash]
+tapis mcp [--db ./data/tapis.db] [--pipeline ./pipeline.yaml] [--read-only]
 tapis version
 ```
 
-## SDKs, OpenAPI & Integrations
+## SDKs, MCP Server, OpenAPI & Documentation
 
+- **Model Context Protocol (MCP) Server (`tapis mcp`)**: Zero-dependency stdio JSON-RPC server for Claude Desktop, Cursor, Antigravity, and AI agents with built-in PII masking and policy approval guardrails: [`docs/mcp.md`](docs/mcp.md)
 - **TypeScript / JavaScript SDK** (zero dependencies, `Bearer` + multi-user RBAC auth, typed `TapisError`): [`sdk/typescript/`](sdk/typescript/)
 - **Python SDK** (zero dependencies, `Bearer` + multi-user RBAC auth, typed `TapisAPIError`): [`sdk/python/`](sdk/python/)
 - **OpenAPI 3.1 Specification**: [`docs/openapi.yaml`](docs/openapi.yaml) and live `GET /api/v1/openapi.json`
+- **Complete Developer Reference Docs**:
+  - [Declarative Pipeline YAML Reference](docs/pipeline-reference.md)
+  - [Google CEL Cookbook](docs/cel-cookbook.md)
+  - [Connectors Reference (Sources & Sinks)](docs/connectors.md)
+  - [Self-Hosting & Security Guide](docs/self-hosting.md)
+  - [Architecture Overview](docs/architecture.md)
+  - [UX Copy Guidelines & Guardrail Linter](docs/ux-copy-guidelines.md) (`pnpm check:copy`)
 - **Ready-to-Run Integration Stacks**: [`examples/integrations/`](examples/integrations/) (PostgreSQL ACID stack, 100% air-gapped Ollama offline stack, and TS/Python batch SDK scripts)
-- **Self-Hosting & Security Guide**: [`docs/self-hosting.md`](docs/self-hosting.md)
-- **UX Copy Guidelines & Guardrail Linter**: [`docs/ux-copy-guidelines.md`](docs/ux-copy-guidelines.md) (`pnpm check:copy`)
-- **Inbound Email Webhook**: `POST /api/v1/pipelines/{name}/inbound-email` (Postmark / Resend / Mailgun / generic base64 JSON attachments)
 - **Homebrew Formula**: [`packaging/homebrew/tapis.rb`](packaging/homebrew/tapis.rb)
 
 ## Declarative Pipeline YAML
@@ -236,6 +242,7 @@ internal/sink/        Process-locked CSV/Flat CSV/JSONL, PostgreSQL Parent/Child
 internal/eval/        Golden dataset regression runner (accuracy, validator pass, cost, latency)
 internal/engine/      Document state machine + Vendor Learning Rules Flywheel + Compliance controls
 internal/api/         REST API server, RBAC/Auth, SSE live stream, OpenAPI 3.1 schema, health & metrics
+internal/mcp/         Zero-dependency Model Context Protocol (MCP) stdio server for AI agents
 internal/webui/       Go embed wrapper serving the code-split Acid-Swiss React Review Studio
 web/                  React + Vite + TypeScript Visual HITL Review Studio (EN / 中文 / BM)
 sdk/                  Zero-dependency TypeScript and Python SDKs with auth & tests

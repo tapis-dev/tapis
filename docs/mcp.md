@@ -1,0 +1,95 @@
+# Tapis MCP Server (`tapis mcp`)
+
+Tapis ships with a built-in, zero-dependency **Model Context Protocol (MCP)** stdio server (`tapis mcp`). Connect Claude Desktop, Cursor, Antigravity, or any MCP-compatible AI agent directly to Tapis so agents can ingest PDFs, validate declarative YAML rules, inspect the review queue, and export clean accounting CSV/JSONL without risking hallucinated database writes.
+
+## Why Use Tapis as an MCP Guardrail?
+
+When AI agents parse PDFs and write directly to databases, silent math errors, duplicate invoices, or PII leaks are hard to prevent. Routing document workflows through `tapis mcp` enforces deterministic guardrails automatically:
+
+- **Deterministic validation before sync**: `approve_document` re-runs every L1 YAML rule, L2 Google CEL expression, and L3 compliance webhook. AI agents can never pass `force: true` to override failed checks.
+- **Policy sign-off protection**: Documents matching `routing.require_review_if` (such as high-value approvals or hazmat cargo) are blocked from agent approval by default and must be signed off by a human reviewer in Tapis Studio (unless you explicitly opt in with `--allow-policy-approval`).
+- **Automatic PII masking & secret redaction**: `compliance.pii_fields` are masked before returning data into LLM context, and `sink.dsn` / `sink.headers` / `raw_yaml` are redacted in `list_pipelines` and `get_document`.
+- **Safe local file ingestion**: `ingest_file` and `dry_run_pipeline` reject symlinks, special files, and files exceeding `25 MiB`.
+- **Optional `--read-only` mode**: Omit and block all mutating tools (`ingest_file`, `approve_document`, `reject_document`) for audit or reporting agents.
+
+## CLI Usage
+
+```bash
+tapis mcp \
+  --db ./data/tapis.db \
+  --data-dir ./data \
+  --pipeline ./examples/pipelines/supplier_invoices.yaml
+```
+
+Optional flags:
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--db` | `./data/tapis.db` | SQLite WAL database shared with `tapis up` |
+| `--data-dir` | `./data` | Directory for uploaded blobs and local sinks |
+| `--pipeline` | `examples/pipelines/*.yaml` | Repeatable path(s) to declarative pipeline YAML files |
+| `--read-only` | `false` | Expose only read, validate, dry-run, and export tools |
+| `--allow-policy-approval` | `false` | Allow agents to approve documents flagged by `require_review_if` |
+
+`tapis mcp` reserves `stdout` strictly for newline-delimited JSON-RPC 2.0 frames and writes diagnostic logs exclusively to `stderr`.
+
+## Client Configuration Examples
+
+### Claude Desktop (`claude_desktop_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "tapis": {
+      "command": "/usr/local/bin/tapis",
+      "args": [
+        "mcp",
+        "--db", "/path/to/tapis/data/tapis.db",
+        "--data-dir", "/path/to/tapis/data",
+        "--pipeline", "/path/to/tapis/examples/pipelines/supplier_invoices.yaml"
+      ],
+      "env": {
+        "GEMINI_API_KEY": "AIza..."
+      }
+    }
+  }
+}
+```
+
+### Cursor / Antigravity / Generic MCP JSON
+
+```json
+{
+  "mcpServers": {
+    "tapis-readonly": {
+      "command": "tapis",
+      "args": ["mcp", "--read-only", "--db", "./data/tapis.db"]
+    }
+  }
+}
+```
+
+## Available Tools (11)
+
+| Tool | Read-Only Safe | Description |
+| :--- | :---: | :--- |
+| `list_pipelines` | Yes | List registered pipelines (sink DSNs, auth headers, and raw YAML redacted) |
+| `list_templates` | Yes | List embedded global, APAC, EU, and logistics templates (optional `category`) |
+| `validate_pipeline_yaml` | Yes | Statically validate pipeline YAML, regexes, and sandboxed CEL expressions |
+| `dry_run_pipeline` | Yes | Simulate extraction, normalization, QR decode, and validators in memory |
+| `list_documents` | Yes | Query documents by `pipeline`, `status`, and `limit` (PII masked) |
+| `get_document` | Yes | Fetch full extracted fields, confidence scores, and validation errors (PII masked) |
+| `export_pipeline` | Yes | Export synced records as `csv_flat` or `jsonl` (PII masked) |
+| `get_metrics` | Yes | Read STP auto-approved rate, pending review count, synced count, and AI spend |
+| `ingest_file` | No | Ingest a regular local file into a pipeline or `auto_route: true` (+ `split_pdf: true`) |
+| `approve_document` | No | Validate edited fields and sync a clean document (never force-overrides failed rules) |
+| `reject_document` | No | Reject a pending document with a required audit `reason` |
+
+## Smoke-Testing Over Stdio
+
+```bash
+printf '%s\n%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | ./bin/tapis mcp --read-only
+```

@@ -1,0 +1,200 @@
+# Declarative Pipeline YAML Reference
+
+Every Tapis workflow is a single Git-friendly YAML file validated at load time against both structural invariants and [`schemas/pipeline.schema.json`](../schemas/pipeline.schema.json).
+
+## IDE Autocomplete
+
+Add this comment as line 1 of any pipeline YAML for instant VS Code / Cursor autocomplete and inline validation (requires the Red Hat YAML extension):
+
+```yaml
+# yaml-language-server: $schema=./schemas/pipeline.schema.json
+```
+
+Validate any pipeline locally via CLI:
+
+```bash
+tapis validate ./my_pipeline.yaml
+```
+
+## Top-Level Structure
+
+```yaml
+pipeline: supplier_invoices      # Required: ^[a-z0-9][a-z0-9_-]{1,63}$
+version: 1                       # Optional integer (defaults to 1)
+description: "Human summary"     # Optional description (also used by Auto-Router)
+
+source: { ... }                  # Optional (defaults to type: upload)
+extractor: { ... }               # Required
+compliance: { ... }              # Optional (retention_days, pii_fields, local_only)
+schema: { ... }                  # Required (at least 1 field)
+validators: [ ... ]              # Optional list of L1 / L2 / L3 deterministic rules
+routing: { ... }                 # Optional confidence, dedup, keywords, policy triggers
+sink: { ... }                    # Optional (defaults to jsonl at ./data/<pipeline>.jsonl)
+```
+
+---
+
+## `extractor`
+
+```yaml
+extractor:
+  provider: auto                 # auto | demo | gemini | anthropic | openai_compat
+  model: gemini-2.5-flash        # Primary model identifier
+  fallback_model: gemini-2.5-pro # Optional escalation model if primary fails validation/confidence
+  use_vendor_memory: true        # Inject vendor-isolated historical corrections as few-shot hints
+  instructions: |                # Optional domain prompt guidance passed to the extractor
+    Extract totals strictly excluding deposits. Preserve exact supplier TIN formatting.
+```
+
+- When `provider: auto`, Tapis picks configured credentials in order: runtime Settings / `GEMINI_API_KEY` -> `ANTHROPIC_API_KEY` -> `TAPIS_API_KEY` (`openai_compat`) -> built-in `demo`.
+- Loopback OpenAI-compatible endpoints (`127.0.0.1` / `localhost` Ollama or vLLM) are automatically billed at `$0.00`.
+
+---
+
+## `compliance`
+
+```yaml
+compliance:
+  local_only: true               # Blocks cloud VLMs, remote webhooks, remote alerts, and cloud evals
+  retention_days: 30             # Hourly background shredder deletes raw uploaded blobs after N days
+  pii_fields:                    # Masked in dry-run previews, vendor learning rules, MCP & non-admin API
+    - bank_account
+    - tax_id
+    - phone_number
+```
+
+---
+
+## `schema`
+
+Supported field `type` values: `string`, `number`, `date`, `boolean`, `array`.
+
+```yaml
+schema:
+  vendor_name:
+    type: string
+    required: true
+    description: "Legal supplier name"
+    normalize: [trim]
+  currency:
+    type: string
+    required: true
+    default: "USD"
+    enum: ["USD", "EUR", "MYR", "SGD"]   # Renders accessible <select> in Studio + validates membership
+    normalize: [currency_code]
+  invoice_date:
+    type: date
+    required: true
+    normalize: [date_dmy_to_iso]
+  is_credit_note:
+    type: boolean
+    default: false
+  subtotal:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  line_items:
+    type: array                           # Renders dynamic editable table in Studio
+    items:
+      description: { type: string, normalize: [trim] }
+      qty:         { type: number, normalize: [number_clean] }
+      unit_price:  { type: number, normalize: [number_clean, round2] }
+      amount:      { type: number, normalize: [number_clean, round2] }
+```
+
+### Supported Field Normalizers (`normalize: [...]`)
+
+Normalizers execute in declared order after extraction and before validation (works on both scalar fields and `array.items` sub-fields):
+
+| Normalizer | Behavior |
+| :--- | :--- |
+| `trim` | Trims leading and trailing whitespace |
+| `uppercase` | Trims and uppercases string (`inv-01` -> `INV-01`) |
+| `lowercase` | Trims and lowercases string |
+| `strip_spaces` | Removes all internal and surrounding whitespace |
+| `strip_non_alnum` | Strips everything except ASCII letters and digits |
+| `currency_code` | Maps symbols/aliases (`RM`, `MYR (RM)`, `S$`, `$`, `€`, `£`, `¥`, etc.) to ISO 4217 codes |
+| `date_dmy_to_iso` | Parses `DD/MM/YYYY`, `DD-MM-YY`, `YYYY/MM/DD`, English & Malay months (`07 Dis 2026`, `7th Dec 2026`, `Dec 7, 2026`), strips trailing timestamps, and validates calendar dates to `YYYY-MM-DD` |
+| `number_clean` | Parses formatted numbers (`RM 1,240.50`, `-RM 50.00`, `(1,240.50)`, `500.00 MYR`) to clean floats (rejects `NaN`/`Inf`) |
+| `round2` | Rounds numbers to 2 decimal places |
+| `round_5sen` | Rounds numbers to the nearest `0.05` (cash rounding) |
+
+---
+
+## `validators` (3-Layer Compliance Engine)
+
+Every validator accepts an optional conditional `when` guard:
+
+```yaml
+when:
+  field: tax          # Field to inspect
+  equals: "MYR"       # Optional exact string match
+  gt: 0               # Optional numeric > threshold
+  gte: 100            # Optional numeric >= threshold
+```
+
+### L1 Declarative Validators
+
+| `type` | Required Keys | Optional Keys | Purpose |
+| :--- | :--- | :--- | :--- |
+| `sum_match` | `array_field`, `item_field`, `target_field` | `tolerance`, `when`, `message` | Sum of `array_field[].item_field` equals `target_field` |
+| `add_match` | `left_fields`, `target_field` | `tolerance`, `when`, `message` | Sum of scalar `left_fields` equals `target_field` |
+| `ratio_in` | `field`, `denominator_field`, `allowed_ratios` | `tolerance`, `when`, `message` | `field / denominator_field` matches one of `allowed_ratios` (e.g. `[0.06, 0.08, 0.10]`) |
+| `in_set` | `field`, `allowed_values` | `when`, `message` | Case-insensitive membership check |
+| `gt` / `gte` | `field` | `value`, `when`, `message` | Numeric field `>` or `>=` `value` |
+| `regex` | `field`, `pattern` | `when`, `message` | Go RE2 regular expression match |
+| `date_range` | `field` | `max_past_days`, `max_future_days`, `when`, `message` | Bounds ISO date relative to today |
+| `lookup` | `field`, `target_pipeline`, `match_field` | `compare_field`, `compare_target`, `tolerance_pct`, `when`, `message` | Cross-document 2-way / 3-way match against approved records in another pipeline |
+
+### L2 Sandboxed Google CEL (`type: expr`)
+
+```yaml
+- name: mixed_vat_math
+  type: expr
+  field: tax
+  expr: 'abs(sum_product(get_list(doc, "line_items"), "net_amount", "tax_rate") - get_num(doc, "tax")) <= 0.02'
+  message: "Calculated per-line tax does not match header tax"
+```
+
+Expressions are statically compiled at YAML load time and bounded by `CostLimit(50000)`. See [CEL Cookbook](cel-cookbook.md) for all built-in functions and recipes.
+
+### L3 External Compliance Webhook (`type: webhook`)
+
+```yaml
+- name: erp_vendor_check
+  type: webhook
+  field: supplier_tin
+  url: "https://compliance.internal/verify-tin"
+  secret_env: COMPLIANCE_HMAC_SECRET   # Optional HMAC-SHA256 X-Tapis-Signature header
+  timeout_ms: 4000                     # Defaults to 5000ms
+  fail_open: false                     # Fail-closed routes to NEEDS_REVIEW on network error
+  message: "External supplier registry verification failed"
+```
+
+Blocked automatically when `compliance.local_only: true`. Protected against SSRF via `internal/netguard`.
+
+---
+
+## `routing`
+
+```yaml
+routing:
+  min_confidence: 0.92                 # Below this -> NEEDS_REVIEW (default 0.90)
+  on_duplicate: review_queue           # review_queue | skip
+  match_keywords:                      # Used by POST /api/v1/route/ingest & tapis ingest --auto
+    - "tax invoice"
+    - "sst"
+  require_review_if:                   # Policy triggers force manager/admin review even when math passes
+    - field: total
+      op: gte                          # gt | gte | lt | lte | eq
+      value: 10000
+      message: "Invoices >= 10,000 require finance manager sign-off"
+    - expr: 'get_bool(doc, "auto_renew") && get_num(doc, "annual_value") >= 25000'
+      message: "High-value auto-renewing contract requires legal review"
+```
+
+---
+
+## `source` & `sink`
+
+See [Connectors Reference](connectors.md) for full configuration keys and examples for all Sources (`upload`, `folder`, `email_imap`, `s3`, webhooks) and Sinks (`jsonl`, `csv`, `csv_flat`, `postgres`, `webhook`).

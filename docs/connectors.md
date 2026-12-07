@@ -1,0 +1,183 @@
+# Connectors Reference (Sources & Sinks)
+
+Tapis decouples document ingestion (`SourcePlugin`) and idempotent delivery (`SinkPlugin`) from extraction and validation so every connector works identically across all pipelines.
+
+---
+
+## Ingestion Sources
+
+### 1. Web Upload & REST API (`type: upload`, default)
+
+Upload directly through Tapis Studio, SDKs, CLI, or `curl`:
+
+```bash
+# Direct pipeline upload
+curl -X POST http://localhost:8080/api/v1/pipelines/supplier_invoices/ingest \
+  -F "file=@./invoice.pdf"
+
+# Auto-route across registered pipelines via routing.match_keywords + split multi-page PDF
+curl -X POST "http://localhost:8080/api/v1/route/ingest?split=true" \
+  -F "file=@./copier_batch.pdf"
+
+# Parallel CLI directory batch upload
+tapis ingest --auto --split --dir ./inbox --concurrency 4 --server http://localhost:8080
+```
+
+### 2. Local Folder Watcher (`type: folder`)
+
+Continuously polls a directory, skips hidden files, symlinks, non-regular files, files exceeding `25 MiB`, and half-written files (verifies stable file size/mtime across polls before ingesting):
+
+```yaml
+source:
+  type: folder
+  path: /srv/scans/invoices
+  poll_interval_seconds: 5
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+  split_pdf_pages: true
+  split_pages_per_doc: 1
+```
+
+### 3. Email IMAP Poller (`type: email_imap`)
+
+Connects over TLS (`993` default), uses `UID SEARCH UNSEEN` + `UID FETCH (BODY.PEEK[])` so attachments are never silently marked `\Seen` if ingestion fails, decodes nested MIME / `quoted-printable` / `base64` attachments, and marks `\Seen` only after successful processing:
+
+```yaml
+source:
+  type: email_imap
+  imap_host: imap.gmail.com
+  imap_port: 993
+  imap_username: ap-inbox@example.com
+  imap_password_env: TAPIS_IMAP_PASSWORD
+  imap_mailbox: INBOX
+  imap_tls: true
+  poll_interval_seconds: 30
+  accept: [".pdf", ".png", ".jpg"]
+```
+
+### 4. S3 / Cloudflare R2 / MinIO Bucket Poller (`type: s3`)
+
+Pure-Go AWS SigV4 (RFC 3986 canonical encoding) poller with full `ListObjectsV2` continuation-token pagination:
+
+```yaml
+source:
+  type: s3
+  s3_endpoint: https://s3.us-east-1.amazonaws.com   # Or MinIO / Cloudflare R2 endpoint
+  s3_bucket: finance-documents
+  s3_prefix: incoming/invoices/
+  s3_region: us-east-1
+  s3_access_key_env: AWS_ACCESS_KEY_ID
+  s3_secret_key_env: AWS_SECRET_ACCESS_KEY
+  poll_interval_seconds: 30
+  accept: [".pdf", ".png", ".jpg"]
+```
+
+### 5. Inbound Webhooks (Email, Telegram, WhatsApp)
+
+All inbound webhooks accept documents for a specific pipeline (`/api/v1/pipelines/{name}/inbound-*`) or via the declarative Auto-Router (`/api/v1/route/inbound-*`):
+
+| Channel | Endpoint | Verification Secret Env | Notes |
+| :--- | :--- | :--- | :--- |
+| Inbound Email | `POST /api/v1/pipelines/{name}/inbound-email` | `INBOUND_EMAIL_SECRET` | Supports Postmark, Resend, Mailgun, and generic base64 JSON attachments; respects `source.accept` |
+| Telegram Bot | `POST /api/v1/route/inbound-telegram` | `TELEGRAM_WEBHOOK_SECRET` + `TELEGRAM_BOT_TOKEN` | Validates `X-Telegram-Bot-Api-Secret-Token`; downloads photo/document attachments safely |
+| WhatsApp Cloud API | `GET`/`POST /api/v1/route/inbound-whatsapp` | `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN` | Verifies `X-Hub-Signature-256`; media fetch pinned to Meta CDN HTTPS allowlist via `netguard` |
+
+Provider-native webhook authentication works seamlessly even when `TAPIS_AUTH_TOKEN` or `TAPIS_USERS` is enabled.
+
+---
+
+## Delivery Sinks
+
+Every sink is **idempotent** using `sink.idempotency_key` (template syntax `{{field_name}}`, normalized lowercase, fallback `<pipeline>:<doc_id>`).
+
+### 1. JSON Lines (`type: jsonl`)
+
+Process-locked idempotent upsert per `idempotency_key` (up to `16 MiB` per line):
+
+```yaml
+sink:
+  type: jsonl
+  path: ./data/supplier_invoices.jsonl
+  idempotency_key: "{{vendor_name}}:{{invoice_no}}"
+```
+
+### 2. Standard CSV (`type: csv`)
+
+One row per document with process-wide file locking, spreadsheet CSV formula-injection neutralization (preserves negative numbers like `-125.50`), and non-scientific decimal formatting:
+
+```yaml
+sink:
+  type: csv
+  path: ./data/expense_receipts.csv
+  columns: [receipt_date, merchant, category, currency, total]
+  idempotency_key: "{{merchant}}:{{receipt_date}}:{{total}}"
+```
+
+### 3. Master+Detail Flat Accounting CSV (`type: csv_flat`)
+
+Expands header fields + each line item row into flat rows ready for direct ERP / accounting import (Xero, AutoCount, SQL Accounting, Bukku). Also available on-demand via `GET /api/v1/pipelines/{name}/export?format=csv_flat`:
+
+```yaml
+sink:
+  type: csv_flat
+  path: ./data/ap_flat.csv
+  idempotency_key: "{{vendor_name}}:{{invoice_no}}"
+```
+
+### 4. PostgreSQL ACID Sink (`type: postgres`)
+
+Supports two modes (auto-creates tables with `pgx.Identifier` quoting and evolves newly added mapped columns via `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`):
+
+**Mode A: JSONB Upsert** (omit `column_map` and `child_table`):
+
+```yaml
+sink:
+  type: postgres
+  dsn_env: TAPIS_PG_DSN
+  table: supplier_invoices
+  idempotency_key: "{{vendor_name}}:{{invoice_no}}"
+```
+
+**Mode B: Normalized Parent + Child Relational ACID Upsert**:
+
+```yaml
+sink:
+  type: postgres
+  dsn_env: TAPIS_PG_DSN
+  table: invoices
+  idempotency_key: "{{vendor_name}}:{{invoice_no}}"
+  column_map:
+    vendor_name: vendor_name
+    invoice_no: invoice_no
+    invoice_date: invoice_date
+    total: total
+  child_table: invoice_line_items
+  child_array_field: line_items
+  child_foreign_key: invoice_id
+  child_columns:
+    description: description
+    qty: qty
+    unit_price: unit_price
+    amount: amount
+```
+
+See [`examples/integrations/postgres-stack/`](../examples/integrations/postgres-stack/) for a full runnable Compose stack.
+
+### 5. HMAC-Signed Webhook (`type: webhook`)
+
+Posts validated JSON payloads with optional `HMAC-SHA256` signature (`X-Tapis-Signature: sha256=<hex>`), `X-Tapis-Idempotency-Key`, and SSRF protection (`netguard.SafeHTTPClient`; blocked when `compliance.local_only: true`):
+
+```yaml
+sink:
+  type: webhook
+  url: https://erp.example.com/webhooks/tapis
+  secret_env: ERP_WEBHOOK_SECRET
+  headers:
+    X-Environment: production
+  idempotency_key: "{{vendor_name}}:{{invoice_no}}"
+```
+
+## Troubleshooting Tips
+
+- **Delivery failed after approval**: Inspect the error in **Sync & Export History**, fix the target DB/webhook, and click **Re-sync** (or call `POST /api/v1/documents/{id}/retry-delivery`). Tapis replays the exact `idempotency_key` safely.
+- **Docker relative file paths (`./data/...`)**: The official image symlinks `/app/data -> /data` owned by `tapis` (UID `10001`), so default `./data/*.jsonl` and `./data/*.csv` sink paths persist automatically inside your `/data` volume.
+- **Local-only air-gapped errors**: When `compliance.local_only: true`, remote webhook sinks, remote webhook validators, and remote alert webhooks are intentionally blocked. Use `jsonl`, `csv`, `csv_flat`, or a local `postgres` instance.

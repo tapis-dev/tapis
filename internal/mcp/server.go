@@ -1,0 +1,753 @@
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/tapis-dev/tapis/internal/engine"
+	"github.com/tapis-dev/tapis/internal/pipeline"
+	"github.com/tapis-dev/tapis/internal/sink"
+	"github.com/tapis-dev/tapis/internal/store"
+	"github.com/tapis-dev/tapis/internal/validator"
+	"github.com/tapis-dev/tapis/templates"
+)
+
+const (
+	defaultProtocolVersion = "2024-11-05"
+	maxMCPMessageBytes     = 10 << 20 // 10 MiB JSON-RPC frame cap
+	maxMCPFileBytes        = 25 << 20 // 25 MiB local document cap
+)
+
+// Options configures safety guardrails for the Tapis MCP stdio server.
+type Options struct {
+	Version             string
+	ReadOnly            bool // Block all mutating tools (ingest, approve, reject)
+	AllowPolicyApproval bool // Allow MCP agents to approve require_review_if policy-flagged documents
+}
+
+// Server exposes Tapis workflows and deterministic HITL guardrails over Model Context Protocol (stdio JSON-RPC 2.0).
+type Server struct {
+	store  *store.Store
+	engine *engine.Engine
+	opts   Options
+	outMu  sync.Mutex
+}
+
+// NewServer constructs a zero-dependency Tapis MCP server backed directly by Store and Engine.
+func NewServer(st *store.Store, eng *engine.Engine, opts Options) *Server {
+	if strings.TrimSpace(opts.Version) == "" {
+		opts.Version = "dev"
+	}
+	return &Server{
+		store:  st,
+		engine: eng,
+		opts:   opts,
+	}
+}
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type toolDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+type toolCallParams struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+type toolContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type toolCallResult struct {
+	Content []toolContent `json:"content"`
+	IsError bool          `json:"isError,omitempty"`
+}
+
+// ServeStdio reads newline-delimited JSON-RPC 2.0 frames from in and writes responses to out until EOF or ctx cancellation.
+func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) error {
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxMCPMessageBytes)
+
+	for scanner.Scan() {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var req rpcRequest
+		if err := json.Unmarshal(line, &req); err != nil {
+			_ = s.writeResponse(out, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("null"),
+				Error:   &rpcError{Code: -32700, Message: "parse error: " + err.Error()},
+			})
+			continue
+		}
+		// JSON-RPC notifications omit "id" and must not receive a response.
+		isNotification := len(bytes.TrimSpace(req.ID)) == 0
+		resp := s.handleRequest(ctx, req)
+		if isNotification || resp == nil {
+			continue
+		}
+		if err := s.writeResponse(out, *resp); err != nil {
+			return err
+		}
+	}
+	if err := scanner.Err(); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Server) writeResponse(out io.Writer, resp rpcResponse) error {
+	b, err := json.Marshal(resp)
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	_, err = out.Write(b)
+	return err
+}
+
+func (s *Server) handleRequest(ctx context.Context, req rpcRequest) *rpcResponse {
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		proto := defaultProtocolVersion
+		if p.ProtocolVersion == "2025-03-26" || p.ProtocolVersion == "2024-11-05" {
+			proto = p.ProtocolVersion
+		}
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"protocolVersion": proto,
+				"capabilities": map[string]any{
+					"tools": map[string]any{},
+				},
+				"serverInfo": map[string]any{
+					"name":    "tapis",
+					"version": s.opts.Version,
+				},
+				"instructions": "Tapis deterministic document-to-database sync engine. Sensitive sink credentials are redacted and configured compliance.pii_fields are masked automatically. Documents with failed validation checks or require_review_if policy triggers cannot be force-overridden via MCP and must be reviewed by a human in Tapis Studio.",
+			},
+		}
+	case "notifications/initialized", "notifications/cancelled":
+		return nil
+	case "ping":
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  map[string]any{},
+		}
+	case "tools/list":
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"tools": s.toolDefinitions(),
+			},
+		}
+	case "tools/call":
+		var params toolCallParams
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32602, Message: "invalid tools/call params: " + err.Error()},
+			}
+		}
+		res := s.dispatchTool(ctx, params.Name, params.Arguments)
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  res,
+		}
+	default:
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error:   &rpcError{Code: -32601, Message: fmt.Sprintf("method not found: %s", req.Method)},
+		}
+	}
+}
+
+func (s *Server) toolDefinitions() []toolDefinition {
+	defs := []toolDefinition{
+		{
+			Name:        "list_pipelines",
+			Description: "List all registered Tapis workflow pipelines (sink secrets and raw YAML redacted).",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:        "list_templates",
+			Description: "List built-in global, APAC, EU, and logistics declarative YAML workflow templates.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"category": map[string]any{"type": "string", "description": "Optional filter: global | apac | eu | logistics"},
+				},
+			},
+		},
+		{
+			Name:        "validate_pipeline_yaml",
+			Description: "Statically validate a declarative Tapis pipeline YAML including schema, regexes, and sandboxed CEL AST compilation.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"yaml"},
+				"properties": map[string]any{
+					"yaml": map[string]any{"type": "string", "description": "Declarative Tapis pipeline YAML content"},
+				},
+			},
+		},
+		{
+			Name:        "dry_run_pipeline",
+			Description: "Simulate extraction, normalization, QR decoding, validation, and policy triggers in memory with zero DB or sink writes.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"yaml"},
+				"properties": map[string]any{
+					"yaml":       map[string]any{"type": "string", "description": "Declarative Tapis pipeline YAML content"},
+					"file_path":  map[string]any{"type": "string", "description": "Optional local path to a PDF or image file to test"},
+					"use_sample": map[string]any{"type": "boolean", "description": "Use built-in synthetic sample when file_path is omitted (default true)"},
+				},
+			},
+		},
+		{
+			Name:        "list_documents",
+			Description: "List documents in Tapis filtered by pipeline and status (NEEDS_REVIEW, DELIVERED, REJECTED, DELIVERY_FAILED).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"pipeline": map[string]any{"type": "string"},
+					"status":   map[string]any{"type": "string"},
+					"limit":    map[string]any{"type": "integer", "description": "Max items (default 20, max 100)"},
+				},
+			},
+		},
+		{
+			Name:        "get_document",
+			Description: "Fetch full document status, extracted fields (PII masked), confidence scores, and deterministic validation errors.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"document_id"},
+				"properties": map[string]any{
+					"document_id": map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "export_pipeline",
+			Description: "Export synced documents for a pipeline as flat accounting CSV (csv_flat) or JSONL (jsonl) with PII masking.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"pipeline"},
+				"properties": map[string]any{
+					"pipeline": map[string]any{"type": "string"},
+					"format":   map[string]any{"type": "string", "enum": []string{"csv_flat", "jsonl"}, "default": "csv_flat"},
+					"status":   map[string]any{"type": "string", "default": "DELIVERED"},
+				},
+			},
+		},
+		{
+			Name:        "get_metrics",
+			Description: "Get workspace KPIs (Straight-Through Processing rate, review queue count, synced count, and AI spend).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"pipeline": map[string]any{"type": "string"},
+				},
+			},
+		},
+	}
+
+	if !s.opts.ReadOnly {
+		defs = append(defs,
+			toolDefinition{
+				Name:        "ingest_file",
+				Description: "Ingest a local PDF or image into a specific pipeline or auto-route via match_keywords, with optional multi-page PDF splitting.",
+				InputSchema: map[string]any{
+					"type":     "object",
+					"required": []string{"file_path"},
+					"properties": map[string]any{
+						"file_path":  map[string]any{"type": "string", "description": "Path to local regular file (max 25 MiB)"},
+						"pipeline":   map[string]any{"type": "string", "description": "Target pipeline name (required unless auto_route is true)"},
+						"auto_route": map[string]any{"type": "boolean", "description": "Auto-classify across registered pipelines via match_keywords"},
+						"split_pdf":  map[string]any{"type": "boolean", "description": "Split multi-page PDF into standalone single-page documents"},
+					},
+				},
+			},
+			toolDefinition{
+				Name:        "approve_document",
+				Description: "Validate edited fields and sync a clean document to its configured sink. Cannot force-override failed rules or bypass require_review_if policy triggers.",
+				InputSchema: map[string]any{
+					"type":     "object",
+					"required": []string{"document_id", "data"},
+					"properties": map[string]any{
+						"document_id": map[string]any{"type": "string"},
+						"data":        map[string]any{"type": "object", "description": "Corrected key/value payload matching pipeline schema"},
+						"note":        map[string]any{"type": "string"},
+						"reviewer":    map[string]any{"type": "string", "default": "mcp-agent"},
+						"save_memory": map[string]any{"type": "boolean", "default": false},
+					},
+				},
+			},
+			toolDefinition{
+				Name:        "reject_document",
+				Description: "Reject a pending document with an audit reason (cannot reject already-delivered documents).",
+				InputSchema: map[string]any{
+					"type":     "object",
+					"required": []string{"document_id", "reason"},
+					"properties": map[string]any{
+						"document_id": map[string]any{"type": "string"},
+						"reason":      map[string]any{"type": "string"},
+					},
+				},
+			},
+		)
+	}
+	return defs
+}
+
+func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.RawMessage) toolCallResult {
+	switch name {
+	case "list_pipelines":
+		list := s.engine.ListPipelines()
+		redacted := make([]*pipeline.Config, len(list))
+		for i, p := range list {
+			redacted[i] = p.Redacted()
+		}
+		return jsonOK(map[string]any{"pipelines": redacted})
+
+	case "list_templates":
+		var args struct {
+			Category string `json:"category"`
+		}
+		_ = json.Unmarshal(rawArgs, &args)
+		all, err := templates.List()
+		if err != nil {
+			return errResult(err)
+		}
+		cat := strings.ToLower(strings.TrimSpace(args.Category))
+		out := make([]templates.Template, 0, len(all))
+		for _, item := range all {
+			if cat != "" && strings.ToLower(item.Category) != cat {
+				continue
+			}
+			out = append(out, item)
+		}
+		return jsonOK(map[string]any{"templates": out})
+
+	case "validate_pipeline_yaml":
+		var args struct {
+			YAML string `json:"yaml"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return errResult(err)
+		}
+		cfg, err := pipeline.Parse([]byte(args.YAML))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonOK(map[string]any{
+			"valid":           true,
+			"pipeline":        cfg.Pipeline,
+			"version":         cfg.Version,
+			"source_type":     cfg.Source.Type,
+			"field_count":     len(cfg.Schema),
+			"validator_count": len(cfg.Validators),
+			"trigger_count":   len(cfg.Routing.RequireReviewIf),
+			"sink_type":       cfg.Sink.Type,
+		})
+
+	case "dry_run_pipeline":
+		var args struct {
+			YAML      string `json:"yaml"`
+			FilePath  string `json:"file_path"`
+			UseSample *bool  `json:"use_sample"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return errResult(err)
+		}
+		var (
+			filename, contentType string
+			fileBytes             []byte
+			useSample             bool
+		)
+		if strings.TrimSpace(args.FilePath) != "" {
+			raw, ct, base, err := readLocalRegularFile(args.FilePath)
+			if err != nil {
+				return errResult(err)
+			}
+			fileBytes, contentType, filename = raw, ct, base
+		} else {
+			useSample = true
+			if args.UseSample != nil {
+				useSample = *args.UseSample
+			}
+		}
+		res, err := s.engine.DryRun(ctx, args.YAML, filename, contentType, fileBytes, useSample)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonOK(res)
+
+	case "list_documents":
+		var args struct {
+			Pipeline string `json:"pipeline"`
+			Status   string `json:"status"`
+			Limit    int    `json:"limit"`
+		}
+		_ = json.Unmarshal(rawArgs, &args)
+		if args.Limit <= 0 {
+			args.Limit = 20
+		}
+		if args.Limit > 100 {
+			args.Limit = 100
+		}
+		docs, err := s.store.ListDocuments(ctx, strings.TrimSpace(args.Pipeline), strings.TrimSpace(args.Status), args.Limit)
+		if err != nil {
+			return errResult(err)
+		}
+		for i := range docs {
+			if cfg, ok := s.engine.GetPipeline(docs[i].PipelineName); ok && len(cfg.Compliance.PIIFields) > 0 {
+				docs[i].FinalData = engine.MaskPII(cfg, docs[i].FinalData)
+			}
+		}
+		return jsonOK(map[string]any{"documents": docs})
+
+	case "get_document":
+		var args struct {
+			DocumentID string `json:"document_id"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return errResult(err)
+		}
+		docID := strings.TrimSpace(args.DocumentID)
+		if docID == "" {
+			return errResult(errors.New("document_id is required"))
+		}
+		doc, err := s.store.GetDocument(ctx, docID)
+		if err != nil {
+			return errResult(err)
+		}
+		ext, _ := s.store.GetLatestExtraction(ctx, docID)
+		cfg, _ := s.engine.GetPipeline(doc.PipelineName)
+		if cfg != nil && len(cfg.Compliance.PIIFields) > 0 {
+			doc.FinalData = engine.MaskPII(cfg, doc.FinalData)
+			if ext != nil {
+				cp := *ext
+				cp.Data = engine.MaskPII(cfg, ext.Data)
+				ext = &cp
+			}
+		}
+		return jsonOK(map[string]any{
+			"document":   doc,
+			"extraction": ext,
+			"pipeline":   cfg.Redacted(),
+		})
+
+	case "export_pipeline":
+		var args struct {
+			Pipeline string `json:"pipeline"`
+			Format   string `json:"format"`
+			Status   string `json:"status"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return errResult(err)
+		}
+		pipeName := strings.TrimSpace(args.Pipeline)
+		cfg, ok := s.engine.GetPipeline(pipeName)
+		if !ok {
+			return errResult(fmt.Errorf("pipeline %q not found", pipeName))
+		}
+		status := strings.TrimSpace(args.Status)
+		if status == "" {
+			status = store.StatusDelivered
+		}
+		format := strings.ToLower(strings.TrimSpace(args.Format))
+		if format == "" {
+			format = "csv_flat"
+		}
+		if format != "csv_flat" && format != "jsonl" {
+			return errResult(fmt.Errorf("unsupported format %q (use csv_flat or jsonl)", format))
+		}
+		docs, err := s.store.ListDocumentsForExport(ctx, pipeName, status)
+		if err != nil {
+			return errResult(err)
+		}
+		mask := len(cfg.Compliance.PIIFields) > 0
+		if format == "jsonl" {
+			var buf bytes.Buffer
+			for _, d := range docs {
+				data := d.FinalData
+				if mask {
+					data = engine.MaskPII(cfg, data)
+				}
+				b, _ := json.Marshal(map[string]any{
+					"document_id":     d.ID,
+					"idempotency_key": d.IdempotencyKey,
+					"status":          d.Status,
+					"data":            data,
+				})
+				buf.Write(b)
+				buf.WriteByte('\n')
+			}
+			return textOK(buf.String())
+		}
+		recs := make([]sink.ExportRecord, 0, len(docs))
+		for _, d := range docs {
+			data := d.FinalData
+			if mask {
+				data = engine.MaskPII(cfg, data)
+			}
+			recs = append(recs, sink.ExportRecord{
+				DocumentID:     d.ID,
+				IdempotencyKey: d.IdempotencyKey,
+				Data:           data,
+			})
+		}
+		var buf bytes.Buffer
+		if err := sink.WriteFlatCSVBatch(&buf, cfg, recs); err != nil {
+			return errResult(err)
+		}
+		return textOK(buf.String())
+
+	case "get_metrics":
+		var args struct {
+			Pipeline string `json:"pipeline"`
+		}
+		_ = json.Unmarshal(rawArgs, &args)
+		m, err := s.store.GetMetrics(ctx, strings.TrimSpace(args.Pipeline))
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonOK(m)
+
+	case "ingest_file":
+		if s.opts.ReadOnly {
+			return errResult(errors.New("mcp server is running in --read-only mode"))
+		}
+		var args struct {
+			FilePath  string `json:"file_path"`
+			Pipeline  string `json:"pipeline"`
+			AutoRoute bool   `json:"auto_route"`
+			SplitPDF  bool   `json:"split_pdf"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return errResult(err)
+		}
+		raw, ct, base, err := readLocalRegularFile(args.FilePath)
+		if err != nil {
+			return errResult(err)
+		}
+		meta := map[string]string{"origin": "mcp"}
+		if args.AutoRoute || strings.TrimSpace(args.Pipeline) == "" {
+			res, err := s.engine.RouteAndIngest(ctx, base, ct, raw, meta, args.SplitPDF)
+			if err != nil {
+				return errResult(err)
+			}
+			return jsonOK(redactRouteResult(res))
+		}
+		docs, err := s.engine.IngestWithSplit(ctx, strings.TrimSpace(args.Pipeline), base, ct, raw, meta, args.SplitPDF)
+		if err != nil {
+			return errResult(err)
+		}
+		for _, d := range docs {
+			redactDetail(d)
+		}
+		if len(docs) == 1 {
+			return jsonOK(docs[0])
+		}
+		return jsonOK(map[string]any{"split_count": len(docs), "documents": docs})
+
+	case "approve_document":
+		if s.opts.ReadOnly {
+			return errResult(errors.New("mcp server is running in --read-only mode"))
+		}
+		var args struct {
+			DocumentID string         `json:"document_id"`
+			Data       map[string]any `json:"data"`
+			Note       string         `json:"note"`
+			Reviewer   string         `json:"reviewer"`
+			SaveMemory bool           `json:"save_memory"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return errResult(err)
+		}
+		docID := strings.TrimSpace(args.DocumentID)
+		if docID == "" || args.Data == nil {
+			return errResult(errors.New("document_id and data are required"))
+		}
+		doc, err := s.store.GetDocument(ctx, docID)
+		if err != nil {
+			return errResult(err)
+		}
+		cfg, ok := s.engine.GetPipeline(doc.PipelineName)
+		if !ok {
+			return errResult(fmt.Errorf("pipeline %q not found", doc.PipelineName))
+		}
+		if !s.opts.AllowPolicyApproval && len(cfg.Routing.RequireReviewIf) > 0 {
+			if triggers := validator.EvaluateReviewTriggers(cfg, args.Data); len(triggers) > 0 {
+				return errResult(fmt.Errorf("policy approval guardrail: document triggers require_review_if (%s); approve in Tapis Studio or start with --allow-policy-approval", triggers[0].Message))
+			}
+		}
+		reviewer := strings.TrimSpace(args.Reviewer)
+		if reviewer == "" {
+			reviewer = "mcp-agent"
+		}
+		detail, err := s.engine.ApproveHumanWithOptions(ctx, docID, engine.ApproveOptions{
+			Data:       args.Data,
+			Note:       args.Note,
+			Reviewer:   reviewer,
+			Force:      false, // AI agents may never force-override failed deterministic checks
+			SaveMemory: args.SaveMemory,
+		})
+		if err != nil {
+			return errResult(err)
+		}
+		redactDetail(detail)
+		return jsonOK(detail)
+
+	case "reject_document":
+		if s.opts.ReadOnly {
+			return errResult(errors.New("mcp server is running in --read-only mode"))
+		}
+		var args struct {
+			DocumentID string `json:"document_id"`
+			Reason     string `json:"reason"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return errResult(err)
+		}
+		if strings.TrimSpace(args.DocumentID) == "" || strings.TrimSpace(args.Reason) == "" {
+			return errResult(errors.New("document_id and reason are required"))
+		}
+		detail, err := s.engine.RejectDocument(ctx, strings.TrimSpace(args.DocumentID), strings.TrimSpace(args.Reason))
+		if err != nil {
+			return errResult(err)
+		}
+		redactDetail(detail)
+		return jsonOK(detail)
+
+	default:
+		return errResult(fmt.Errorf("unknown tool: %s", name))
+	}
+}
+
+func readLocalRegularFile(path string) ([]byte, string, string, error) {
+	cleaned := filepath.Clean(strings.TrimSpace(path))
+	if cleaned == "" || cleaned == "." {
+		return nil, "", "", errors.New("file_path is required")
+	}
+	info, err := os.Lstat(cleaned)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("stat file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "", "", errors.New("file_path must point to a regular file (symlinks and special files are not allowed)")
+	}
+	if info.Size() > maxMCPFileBytes {
+		return nil, "", "", fmt.Errorf("file exceeds %d MiB limit", maxMCPFileBytes>>20)
+	}
+	raw, err := os.ReadFile(cleaned)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("read file: %w", err)
+	}
+	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(cleaned)))
+	if ct == "" {
+		ct = http.DetectContentType(raw)
+	}
+	return raw, ct, filepath.Base(cleaned), nil
+}
+
+func redactDetail(d *engine.DocumentDetail) {
+	if d == nil {
+		return
+	}
+	if d.Pipeline != nil {
+		if len(d.Pipeline.Compliance.PIIFields) > 0 {
+			if d.Document != nil {
+				d.Document.FinalData = engine.MaskPII(d.Pipeline, d.Document.FinalData)
+			}
+			if d.Extraction != nil {
+				d.Extraction.Data = engine.MaskPII(d.Pipeline, d.Extraction.Data)
+			}
+		}
+		d.Pipeline = d.Pipeline.Redacted()
+	}
+}
+
+func redactRouteResult(r *engine.RouteResult) *engine.RouteResult {
+	if r == nil {
+		return nil
+	}
+	redactDetail(r.Document)
+	for _, d := range r.Documents {
+		redactDetail(d)
+	}
+	return r
+}
+
+func jsonOK(v any) toolCallResult {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return errResult(err)
+	}
+	return toolCallResult{
+		Content: []toolContent{{Type: "text", Text: string(b)}},
+	}
+}
+
+func textOK(text string) toolCallResult {
+	return toolCallResult{
+		Content: []toolContent{{Type: "text", Text: text}},
+	}
+}
+
+func errResult(err error) toolCallResult {
+	return toolCallResult{
+		Content: []toolContent{{Type: "text", Text: err.Error()}},
+		IsError: true,
+	}
+}

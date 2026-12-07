@@ -23,6 +23,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/api"
 	"github.com/tapis-dev/tapis/internal/engine"
 	"github.com/tapis-dev/tapis/internal/eval"
+	"github.com/tapis-dev/tapis/internal/mcp"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/store"
 	"github.com/tapis-dev/tapis/internal/validator"
@@ -73,6 +74,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "tapis test: %v\n", err)
 			os.Exit(1)
 		}
+	case "mcp":
+		if err := runMCP(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "tapis mcp: %v\n", err)
+			os.Exit(1)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("tapis %s (tapis.dev)\n", version)
 	case "help", "-h", "--help":
@@ -95,6 +101,7 @@ Usage:
   tapis test [flags]        Run deterministic pass/fail fixture cases against a pipeline YAML
   tapis ingest [flags]      Send a single file or whole directory (--dir) to a running Tapis server
   tapis eval [flags]        Run golden-dataset regression eval against approved documents
+  tapis mcp [flags]         Start zero-dependency Model Context Protocol (MCP) stdio server for AI agents
   tapis version             Print version information
 
 Examples:
@@ -666,5 +673,72 @@ func runTest(args []string) error {
 		return fmt.Errorf("%d/%d fixture case(s) failed", failed, len(results))
 	}
 	fmt.Printf("\nAll %d fixture case(s) passed for %s.\n", len(results), cfg.Pipeline)
+	return nil
+}
+
+func runMCP(args []string) error {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	dbPath := fs.String("db", "./data/tapis.db", "SQLite database path")
+	dataDir := fs.String("data-dir", "./data", "Directory for uploaded blobs and default sinks")
+	readOnly := fs.Bool("read-only", false, "Expose only read/validate/dry-run/export tools (block ingest, approve, reject)")
+	allowPolicy := fs.Bool("allow-policy-approval", false, "Allow MCP agents to approve documents flagged by require_review_if triggers")
+	var pipelines stringSliceFlag
+	fs.Var(&pipelines, "pipeline", "Path to pipeline YAML file (repeatable)")
+	if help, err := parseFlags(fs, args); err != nil {
+		return err
+	} else if help {
+		return nil
+	}
+
+	if len(pipelines) == 0 {
+		matches, _ := filepath.Glob("examples/pipelines/*.yaml")
+		pipelines = append(pipelines, matches...)
+	}
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	eng := engine.New(st, engine.Options{
+		DataDir:         *dataDir,
+		APIBase:         os.Getenv("TAPIS_API_BASE"),
+		APIKey:          os.Getenv("TAPIS_API_KEY"),
+		APIModel:        os.Getenv("TAPIS_MODEL"),
+		GeminiKey:       os.Getenv("GEMINI_API_KEY"),
+		AnthropicKey:    os.Getenv("ANTHROPIC_API_KEY"),
+		AlertWebhookURL: os.Getenv("TAPIS_ALERT_WEBHOOK_URL"),
+		PublicBaseURL:   os.Getenv("TAPIS_PUBLIC_URL"),
+	})
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	for _, p := range pipelines {
+		cfg, err := pipeline.LoadFile(p)
+		if err != nil {
+			return err
+		}
+		if err := eng.RegisterPipeline(ctx, cfg); err != nil {
+			return fmt.Errorf("register pipeline %s: %w", cfg.Pipeline, err)
+		}
+	}
+	if err := eng.LoadPersistedPipelines(ctx); err != nil {
+		return fmt.Errorf("load persisted pipelines: %w", err)
+	}
+
+	fmt.Fprintf(os.Stderr, "tapis mcp %s ready (db=%s, pipelines=%d, read_only=%v)\n",
+		version, *dbPath, len(eng.ListPipelines()), *readOnly)
+
+	srv := mcp.NewServer(st, eng, mcp.Options{
+		Version:             version,
+		ReadOnly:            *readOnly,
+		AllowPolicyApproval: *allowPolicy,
+	})
+	if err := srv.ServeStdio(ctx, os.Stdin, os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
+		return err
+	}
 	return nil
 }
