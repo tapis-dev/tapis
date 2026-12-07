@@ -43,12 +43,13 @@ To keep Tapis clean, fast, and universally useful:
 2. **Deterministic validation first**: Never rely solely on an LLM's self-reported confidence score when a mathematical or structural invariant can be checked deterministically.
 3. **Zero-CGO single binary**: Keep `go build ./cmd/tapis` working without C toolchains (`CGO_ENABLED=0`).
 4. **Tests required**: Every bug fix or new validator/sink must include table-driven unit tests passing under `go test -race ./...`.
+5. **Dual-audience plain-language UI**: All user-facing copy in `web/src/` must follow [docs/ux-copy-guidelines.md](docs/ux-copy-guidelines.md) (no backend or AI jargon on reviewer screens, humanized field labels with raw keys on hover, and 100% `EN / 中文 / BM` parity in `web/src/i18n.ts`).
 
 ## Pull Request Workflow
 
 1. Fork the repo and create a descriptive branch (`feat/postgres-sink`, `fix/subtotal-tolerance`).
 2. Keep commits focused and well-scoped.
-3. Run `make check` (`go vet ./...`, `go test -race ./...`, and web typecheck/build if `web/` changed).
+3. Run `cd web && pnpm check:copy` (when editing `web/`) and `make check` (`go vet ./...`, `go test -race ./...`, and web typecheck/build).
 4. Open a Pull Request using the PR template and link any related issue.
 
 ## Challenging Tapis with Messy Documents

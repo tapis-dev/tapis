@@ -31,19 +31,34 @@ export interface UIStrings {
     evals: string;
     settings: string;
   };
+  statuses: {
+    NEEDS_REVIEW: string;
+    APPROVED_AUTO: string;
+    APPROVED_HUMAN: string;
+    DELIVERED: string;
+    DELIVERY_FAILED: string;
+    REJECTED: string;
+    EXTRACTING: string;
+    DELIVERING: string;
+  };
   topbar: {
-    autoRoute: string;
+    autoDetect: string;
+    autoDetectTitle: string;
     uploadFiles: string;
     loadSample: string;
     liveStream: string;
+    refresh: string;
+    lock: string;
   };
   kpi: {
-    stp: string;
+    autoRate: string;
     needsReview: string;
-    delivered: string;
-    flywheel: string;
+    synced: string;
+    learningRules: string;
+    autoSub: string;
     interceptedSub: string;
-    flywheelSub: string;
+    spendPrefix: string;
+    learningSub: string;
   };
   queue: {
     title: string;
@@ -55,38 +70,211 @@ export interface UIStrings {
     sortNewest: string;
     sortFilename: string;
     empty: string;
+    unclassified: string;
   };
-  actions: {
+  hero: {
+    title: string;
+    defaultDesc: string;
+    runSample: string;
+    uploadLocal: string;
+    dropTitlePrefix: string;
+    dropDesc: string;
+  };
+  inspector: {
+    title: string;
+    highlightBtn: string;
+    rescan: string;
+    retrySync: string;
+    checksFlagged: string;
+    mathVerified: string;
+    mathMismatch: string;
+    addRow: string;
+    noRows: string;
+    memoryNoteLabel: string;
+    memoryNotePlaceholder: string;
     approveSync: string;
     reject: string;
-    reextract: string;
+    dismiss: string;
+    boolTrue: string;
+    boolFalse: string;
+    selectOption: string;
+    outOfOptions: string;
+    kbdField: string;
+    kbdDoc: string;
+    kbdHighlight: string;
+    kbdApprove: string;
+  };
+  memory: {
+    title: string;
+    badge: string;
+    empty: string;
+    deleteBtn: string;
+    notePrefix: string;
+    byPrefix: string;
+  };
+  deliveries: {
+    title: string;
     exportCsv: string;
+    colDoc: string;
+    colKey: string;
+    colDest: string;
+    colStatus: string;
+    colAttempts: string;
+    colDetail: string;
+    colAction: string;
+    retryBtn: string;
+    empty: string;
+  };
+  pipelines: {
+    listTitle: string;
+    newTemplate: string;
+    galleryTitle: string;
+    catAll: string;
+    catGlobal: string;
+    catApac: string;
+    catEu: string;
+    catLogistics: string;
+    activeBadge: string;
+    fieldsSuffix: string;
+    rulesSuffix: string;
+    policySuffix: string;
+    loadTemplate: string;
+    studioTitle: string;
+    testSample: string;
+    testing: string;
+    testFile: string;
+    deleteBtn: string;
+    saveActivate: string;
+    loadedBannerPrefix: string;
+    loadedBannerSuffix: string;
+    yamlErrorPrefix: string;
+    previewTitle: string;
+    wouldAuto: string;
+    wouldReview: string;
+    checksFailed: string;
+    policyTrigger: string;
+    editorLabel: string;
+    sourcePrefix: string;
+    destPrefix: string;
+    savedToastPrefix: string;
+    savedToastSuffix: string;
+    testDonePrefix: string;
+    testDoneSuffix: string;
+    deletedToastPrefix: string;
+    deleteFailedPrefix: string;
+  };
+  evals: {
+    title: string;
+    badge: string;
+    providerLabel: string;
+    defaultProvider: string;
+    modelLabel: string;
+    modelPlaceholder: string;
+    runBtn: string;
+    running: string;
+    colRun: string;
+    colModel: string;
+    colSamples: string;
+    colAccuracy: string;
+    colRulePass: string;
+    colCost: string;
+    colSpeed: string;
+    empty: string;
+  };
+  settings: {
+    title: string;
+    encryptedBadge: string;
+    monthSpend: string;
+    uncapped: string;
+    deleteExpired: string;
+    testAI: string;
+    defaultModelLabel: string;
+    optAuto: string;
+    optDemo: string;
+    optGemini: string;
+    optAnthropic: string;
+    optOpenAI: string;
+    modelOverrideLabel: string;
+    spendCapLabel: string;
+    geminiKeyLabel: string;
+    anthropicKeyLabel: string;
+    openaiKeyLabel: string;
+    openaiBaseLabel: string;
+    keySetBadge: string;
+    keyPlaceholder: string;
+    alertUrlLabel: string;
+    sendTestAlert: string;
+    publicUrlLabel: string;
+    privacyHint: string;
+    saveBtn: string;
+    integrationsTitle: string;
+    autoDetectEndpoint: string;
+    messagingEndpoints: string;
+    csvExportEndpoint: string;
+    cliReference: string;
+  };
+  auth: {
+    connecting: string;
+    title: string;
+    subtitle: string;
+    usernameLabel: string;
+    passwordLabel: string;
+    tokenLabel: string;
+    unlockBtn: string;
+    verifying: string;
+  };
+  loading: {
+    extractSample: string;
+    autoDetectUpload: string;
+    uploadInto: string;
+    nextTip: string;
+    tips: string[];
+  };
+  recovery: {
+    title: string;
+    desc: string;
+    reloadBtn: string;
   };
 }
 
 export const MESSAGES: Record<Locale, UIStrings> = {
   en: {
     tabs: {
-      workbench: "Tapis Review Inbox",
-      memory: "Vendor Correction Flywheel",
-      deliveries: "Idempotent Sink Deliveries",
-      pipelines: "YAML Pipeline Studio",
-      evals: "Golden Dataset Evals",
-      settings: "BYOK Providers & Settings",
+      workbench: "Review Inbox",
+      memory: "Vendor Learning Rules",
+      deliveries: "Sync & Export History",
+      pipelines: "Workflow Templates & Rules",
+      evals: "Accuracy Benchmark",
+      settings: "AI Models & Settings",
+    },
+    statuses: {
+      NEEDS_REVIEW: "Needs Review",
+      APPROVED_AUTO: "Auto-Approved",
+      APPROVED_HUMAN: "Approved",
+      DELIVERED: "Synced",
+      DELIVERY_FAILED: "Sync Failed",
+      REJECTED: "Rejected",
+      EXTRACTING: "Reading...",
+      DELIVERING: "Syncing...",
     },
     topbar: {
-      autoRoute: "Auto-Route",
+      autoDetect: "Auto-Detect Type",
+      autoDetectTitle: "Automatically detect which workflow template matches uploaded files",
       uploadFiles: "Upload Files",
       loadSample: "Load Sample",
       liveStream: "live",
+      refresh: "Refresh workspace",
+      lock: "Sign out & lock",
     },
     kpi: {
-      stp: "Straight-Through (STP)",
+      autoRate: "Auto-Approved Rate",
       needsReview: "Needs Review",
-      delivered: "Delivered to Sink",
-      flywheel: "Vendor Flywheel Rules",
-      interceptedSub: "Intercepted by deterministic rules",
-      flywheelSub: "Injected as future few-shot hints",
+      synced: "Synced & Exported",
+      learningRules: "Vendor Learning Rules",
+      autoSub: "auto-approved / total docs",
+      interceptedSub: "Flagged by checks before sync",
+      spendPrefix: "AI spend",
+      learningSub: "Remembered automatically for future docs",
     },
     queue: {
       title: "Document Queue",
@@ -98,77 +286,437 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       sortNewest: "Newest",
       sortFilename: "Name",
       empty: "Queue is empty. Click Load Sample or drag-and-drop files anywhere.",
+      unclassified: "unclassified",
     },
-    actions: {
+    hero: {
+      title: "Turn Messy Documents Into Verified, Ready-to-Sync Data",
+      defaultDesc:
+        "Drop PDFs, invoices, receipts, or bank slips anywhere on this window. Tapis checks every total and rule before syncing clean records to your database or accounting software.",
+      runSample: "Try Live Sample",
+      uploadLocal: "Upload Local File",
+      dropTitlePrefix: "Drop documents into",
+      dropDesc: "PDF, PNG, JPG, WebP, SVG, or text files supported. Duplicate files are skipped automatically.",
+    },
+    inspector: {
+      title: "Extracted Fields",
+      highlightBtn: "Highlight Fields (X)",
+      rescan: "Re-scan",
+      retrySync: "Retry Sync",
+      checksFlagged: "Checks Flagged Before Sync",
+      mathVerified: "TOTALS MATCH: ",
+      mathMismatch: "TOTALS MISMATCH: ",
+      addRow: "Add Row",
+      noRows: "No rows extracted yet. Click Add Row to insert manually.",
+      memoryNoteLabel: "Note for This Vendor (remembered automatically on future documents)",
+      memoryNotePlaceholder: "e.g. Tax amount is printed near the bottom right stamp for this supplier",
       approveSync: "Approve & Sync",
       reject: "Reject",
-      reextract: "Re-extract",
+      dismiss: "Dismiss",
+      boolTrue: "Yes (Enabled)",
+      boolFalse: "No",
+      selectOption: "-- Select --",
+      outOfOptions: "not in allowed list",
+      kbdField: "field",
+      kbdDoc: "doc",
+      kbdHighlight: "highlight",
+      kbdApprove: "approve",
+    },
+    memory: {
+      title: "Vendor Learning Rules",
+      badge: "AUTO-LEARNING ON",
+      empty: "No vendor rules learned yet. Edit and approve a document in Review Inbox to save your first rule.",
+      deleteBtn: "Delete",
+      notePrefix: "Note:",
+      byPrefix: "by",
+    },
+    deliveries: {
+      title: "Sync & Export History",
       exportCsv: "Export Flat CSV (Accounting)",
+      colDoc: "Document",
+      colKey: "Unique Record Key",
+      colDest: "Destination",
+      colStatus: "Status",
+      colAttempts: "Attempts",
+      colDetail: "Result / Error",
+      colAction: "Action",
+      retryBtn: "Retry Sync",
+      empty: "No synced records yet.",
+    },
+    pipelines: {
+      listTitle: "Workflows",
+      newTemplate: "New YAML",
+      galleryTitle: "Workflow Template Gallery",
+      catAll: "All",
+      catGlobal: "Global",
+      catApac: "APAC",
+      catEu: "EU",
+      catLogistics: "Logistics",
+      activeBadge: "ACTIVE",
+      fieldsSuffix: "fields",
+      rulesSuffix: "checks",
+      policySuffix: "review triggers",
+      loadTemplate: "Load Template",
+      studioTitle: "Workflow Rules Editor (YAML)",
+      testSample: "Test with Sample",
+      testing: "Testing...",
+      testFile: "Test Local File",
+      deleteBtn: "Delete",
+      saveActivate: "Save & Activate",
+      loadedBannerPrefix: "Loaded template",
+      loadedBannerSuffix: "into editor. Click Test with Sample to preview, or Save & Activate.",
+      yamlErrorPrefix: "YAML Check Error:",
+      previewTitle: "Test Preview (Not Saved)",
+      wouldAuto: "WOULD AUTO-APPROVE",
+      wouldReview: "WOULD SEND TO REVIEW",
+      checksFailed: "Flagged Checks",
+      policyTrigger: "Review Policy Trigger",
+      editorLabel: "Workflow YAML Definition (saved locally and activated live without restart)",
+      sourcePrefix: "input:",
+      destPrefix: "export:",
+      savedToastPrefix: "Workflow",
+      savedToastSuffix: "saved and activated.",
+      testDonePrefix: "Test preview finished",
+      testDoneSuffix: "nothing saved or exported.",
+      deletedToastPrefix: "Deleted workflow",
+      deleteFailedPrefix: "Delete failed:",
+    },
+    evals: {
+      title: "Accuracy Benchmark",
+      badge: "COMPARE AI MODELS SAFELY",
+      providerLabel: "AI Provider to Test",
+      defaultProvider: "Workflow Default (auto)",
+      modelLabel: "Model Name Override (optional)",
+      modelPlaceholder: "e.g. gemini-2.5-flash, gpt-4o-mini",
+      runBtn: "Run Accuracy Test",
+      running: "Testing...",
+      colRun: "Test ID",
+      colModel: "Provider / Model",
+      colSamples: "Approved Docs",
+      colAccuracy: "Field Accuracy",
+      colRulePass: "Rule Pass Rate",
+      colCost: "Total Cost",
+      colSpeed: "Avg Speed",
+      empty: "No benchmark runs yet. Approve at least one document in Review Inbox, then click Run Accuracy Test.",
+    },
+    settings: {
+      title: "AI Models, Alerts & Data Governance",
+      encryptedBadge: "AES-256-GCM Encrypted",
+      monthSpend: "Month AI Spend:",
+      uncapped: "(no cap)",
+      deleteExpired: "Delete Expired Files",
+      testAI: "Test AI Connection",
+      defaultModelLabel: "Default AI Model Provider",
+      optAuto: "Auto (use configured API key, or built-in Demo)",
+      optDemo: "Built-in Demo (no API key needed)",
+      optGemini: "Google Gemini (native PDF & image reading)",
+      optAnthropic: "Anthropic Claude (native PDF & image reading)",
+      optOpenAI: "OpenAI-Compatible (OpenAI / OpenRouter / Ollama)",
+      modelOverrideLabel: "Default Model Name (optional)",
+      spendCapLabel: "Monthly AI Spend Limit ($USD, 0 = unlimited)",
+      geminiKeyLabel: "Google Gemini API Key",
+      anthropicKeyLabel: "Anthropic API Key",
+      openaiKeyLabel: "OpenAI-Compatible API Key",
+      openaiBaseLabel: "Custom Endpoint URL (OpenRouter / Local Ollama)",
+      keySetBadge: "Saved",
+      keyPlaceholder: "Leave blank to keep existing key",
+      alertUrlLabel: "Alert Webhook URL (Slack / MS Teams / JSON)",
+      sendTestAlert: "Send Test Alert",
+      publicUrlLabel: "Public Workbench URL (for clickable alert links)",
+      privacyHint: "Set TAPIS_MASTER_KEY to encrypt stored keys with AES-256-GCM. Set compliance.local_only in YAML to keep documents local.",
+      saveBtn: "Save Settings",
+      integrationsTitle: "Automatic Intake Endpoints & CLI Quick Reference",
+      autoDetectEndpoint: "Auto-Detect Intake + Optional Multi-Page PDF Split (?split=true)",
+      messagingEndpoints: "Messaging & Email Intake Webhooks (Telegram / WhatsApp / Email)",
+      csvExportEndpoint: "Flat Accounting CSV Export (AutoCount / SQL Accounting / Xero)",
+      cliReference: "Batch Folder Upload & Template Test CLI",
+    },
+    auth: {
+      connecting: "Connecting to Tapis workbench...",
+      title: "Tapis Access Lock",
+      subtitle: "Protected workspace sign-in",
+      usernameLabel: "Username",
+      passwordLabel: "Password / Access Token",
+      tokenLabel: "Access Token",
+      unlockBtn: "Unlock Workbench",
+      verifying: "Verifying...",
+    },
+    loading: {
+      extractSample: "Reading sample document and running checks...",
+      autoDetectUpload: "Detecting document type and reading fields...",
+      uploadInto: "Reading document fields and running checks...",
+      nextTip: "Next tip",
+      tips: [
+        "Press X to highlight where every extracted field was found on the original document.",
+        "Press Cmd/Ctrl + Enter to approve and sync the active document right away.",
+        "Press J and K to move down and up through the review queue without using your mouse.",
+        "Use Test with Sample inside Workflow Templates & Rules to preview changes without saving.",
+        "Turn on Auto-Detect Type in the top bar to sort mixed uploads into the right workflow automatically.",
+      ],
+    },
+    recovery: {
+      title: "Workbench Recovery",
+      desc: "Tapis ran into an unexpected display error. Your saved documents and workflows remain safe.",
+      reloadBtn: "Reload Workbench",
     },
   },
   zh: {
     tabs: {
-      workbench: "Tapis 审核收件箱",
-      memory: "供应商纠错飞轮",
-      deliveries: "幂等同步投递记录",
-      pipelines: "YAML 管道工作台",
-      evals: "黄金样本回归评测",
-      settings: "模型密钥与系统设置",
+      workbench: "单据审核收件箱",
+      memory: "供应商纠错记忆",
+      deliveries: "同步与导出记录",
+      pipelines: "工作流模板与规则",
+      evals: "模型准确率评测",
+      settings: "AI 模型与系统设置",
+    },
+    statuses: {
+      NEEDS_REVIEW: "待人工复核",
+      APPROVED_AUTO: "自动通过",
+      APPROVED_HUMAN: "人工通过",
+      DELIVERED: "已同步",
+      DELIVERY_FAILED: "同步失败",
+      REJECTED: "已驳回",
+      EXTRACTING: "识别中...",
+      DELIVERING: "同步中...",
     },
     topbar: {
-      autoRoute: "自动路由",
+      autoDetect: "自动识别类型",
+      autoDetectTitle: "自动识别上传单据所属的工作流模板并归类",
       uploadFiles: "上传单据",
       loadSample: "加载样例",
       liveStream: "实时",
+      refresh: "刷新工作台",
+      lock: "退出并锁定",
     },
     kpi: {
-      stp: "直通率 (STP)",
+      autoRate: "自动直通率",
       needsReview: "待人工复核",
-      delivered: "已同步至下游",
-      flywheel: "飞轮记忆规则",
-      interceptedSub: "由确定性规则拦截",
-      flywheelSub: "自动注入后续 Few-Shot 提示",
+      synced: "已同步导出",
+      learningRules: "供应商学习规则",
+      autoSub: "自动通过 / 单据总数",
+      interceptedSub: "同步前由校验规则拦截",
+      spendPrefix: "AI 费用",
+      learningSub: "后续同供应商单据自动套用",
     },
     queue: {
       title: "单据队列",
       searchPlaceholder: "搜索文件名、供应商、单号...",
-      review: "待审核",
+      review: "待复核",
       synced: "已同步",
       rejected: "已驳回",
       all: "全部",
       sortNewest: "最新",
       sortFilename: "文件名",
       empty: "队列为空。点击“加载样例”或将文件拖拽至窗口任意位置。",
+      unclassified: "未归类",
     },
-    actions: {
-      approveSync: "通过并同步",
+    hero: {
+      title: "将杂乱单据转化为核验无误、可直接入库的数据",
+      defaultDesc:
+        "将 PDF、发票、收据或银行水单拖到此处。Tapis 会逐项核对金额与业务规则，再同步至数据库或财务软件。",
+      runSample: "运行实景样例",
+      uploadLocal: "上传本地文件",
+      dropTitlePrefix: "松开即可上传至",
+      dropDesc: "支持 PDF、PNG、JPG、WebP、SVG 及文本文件。重复上传的相同文件会自动跳过。",
+    },
+    inspector: {
+      title: "识别结果核对",
+      highlightBtn: "高亮原图位置 (X)",
+      rescan: "重新识别",
+      retrySync: "重新同步",
+      checksFlagged: "同步前校验提醒",
+      mathVerified: "金额核对一致：",
+      mathMismatch: "金额存在差异：",
+      addRow: "新增一行",
+      noRows: "暂未识别到明细行，点击“新增一行”可手动补充。",
+      memoryNoteLabel: "供应商备注（后续收到该供应商单据时会自动参考）",
+      memoryNotePlaceholder: "例如：该供应商税额印在右下角红章旁边",
+      approveSync: "确认通过并同步",
       reject: "驳回",
-      reextract: "重新提取",
+      dismiss: "关闭",
+      boolTrue: "是（已启用）",
+      boolFalse: "否",
+      selectOption: "-- 请选择 --",
+      outOfOptions: "不在允许选项中",
+      kbdField: "切换字段",
+      kbdDoc: "切换单据",
+      kbdHighlight: "高亮原图",
+      kbdApprove: "通过并同步",
+    },
+    memory: {
+      title: "供应商纠错记忆",
+      badge: "自动学习已开启",
+      empty: "暂无已学习的供应商规则。在审核收件箱中修改并通过一张单据即可自动保存首条规则。",
+      deleteBtn: "删除",
+      notePrefix: "备注：",
+      byPrefix: "审核人",
+    },
+    deliveries: {
+      title: "同步与导出记录",
       exportCsv: "导出扁平会计 CSV",
+      colDoc: "单据编号",
+      colKey: "防重复单号键",
+      colDest: "目标去向",
+      colStatus: "状态",
+      colAttempts: "次数",
+      colDetail: "结果 / 错误说明",
+      colAction: "操作",
+      retryBtn: "重新同步",
+      empty: "暂无同步导出记录。",
+    },
+    pipelines: {
+      listTitle: "已启用工作流",
+      newTemplate: "新建 YAML",
+      galleryTitle: "全球与行业模板画廊",
+      catAll: "全部",
+      catGlobal: "通用",
+      catApac: "亚太",
+      catEu: "欧盟",
+      catLogistics: "物流",
+      activeBadge: "已启用",
+      fieldsSuffix: "个字段",
+      rulesSuffix: "条规则",
+      policySuffix: "条复核策略",
+      loadTemplate: "载入模板",
+      studioTitle: "工作流规则编辑器 (YAML)",
+      testSample: "用样例试跑",
+      testing: "试跑中...",
+      testFile: "上传文件试跑",
+      deleteBtn: "删除",
+      saveActivate: "保存并立即生效",
+      loadedBannerPrefix: "已载入模板",
+      loadedBannerSuffix: "到编辑器。可点击“用样例试跑”预览效果，或直接“保存并立即生效”。",
+      yamlErrorPrefix: "YAML 校验错误：",
+      previewTitle: "试跑预览（不写入数据库）",
+      wouldAuto: "将自动通过",
+      wouldReview: "将进入人工复核",
+      checksFailed: "命中的校验提醒",
+      policyTrigger: "命中复核策略",
+      editorLabel: "工作流 YAML 定义（保存至本地 SQLite 并即时热生效，无需重启）",
+      sourcePrefix: "来源：",
+      destPrefix: "输出：",
+      savedToastPrefix: "工作流",
+      savedToastSuffix: "已保存并即时生效。",
+      testDonePrefix: "试跑预览完成",
+      testDoneSuffix: "未写入数据库或导出。",
+      deletedToastPrefix: "已删除工作流",
+      deleteFailedPrefix: "删除失败：",
+    },
+    evals: {
+      title: "模型准确率评测",
+      badge: "切换模型前先跑基准测试",
+      providerLabel: "待测 AI 服务商",
+      defaultProvider: "工作流默认（自动）",
+      modelLabel: "指定模型名称（选填）",
+      modelPlaceholder: "例如 gemini-2.5-flash, gpt-4o-mini",
+      runBtn: "运行准确率测试",
+      running: "评测中...",
+      colRun: "测试编号",
+      colModel: "服务商 / 模型",
+      colSamples: "已核验样本",
+      colAccuracy: "字段准确率",
+      colRulePass: "规则通过率",
+      colCost: "总费用",
+      colSpeed: "平均耗时",
+      empty: "暂无评测记录。先在审核收件箱至少通过 1 张单据，再点击“运行准确率测试”。",
+    },
+    settings: {
+      title: "AI 模型、告警通知与数据合规",
+      encryptedBadge: "AES-256-GCM 静态加密",
+      monthSpend: "本月 AI 费用：",
+      uncapped: "（未设上限）",
+      deleteExpired: "清理过期原件",
+      testAI: "测试模型连接",
+      defaultModelLabel: "默认 AI 模型服务商",
+      optAuto: "自动选择（优先已配置的密钥，否则使用内置演示模式）",
+      optDemo: "内置演示模式（无需 API 密钥）",
+      optGemini: "Google Gemini（原生 PDF 与图像识别）",
+      optAnthropic: "Anthropic Claude（原生 PDF 与图像识别）",
+      optOpenAI: "OpenAI 兼容接口（OpenAI / OpenRouter / Ollama）",
+      modelOverrideLabel: "默认模型名称（选填）",
+      spendCapLabel: "每月 AI 费用上限（美元，0 表示不限）",
+      geminiKeyLabel: "Google Gemini API 密钥",
+      anthropicKeyLabel: "Anthropic API 密钥",
+      openaiKeyLabel: "OpenAI 兼容 API 密钥",
+      openaiBaseLabel: "自定义接口地址（OpenRouter / 本地 Ollama）",
+      keySetBadge: "已保存",
+      keyPlaceholder: "留空则保持原有密钥不变",
+      alertUrlLabel: "告警 Webhook 地址（Slack / MS Teams / 通用 JSON）",
+      sendTestAlert: "发送测试告警",
+      publicUrlLabel: "工作台访问地址（用于告警直达链接）",
+      privacyHint: "配置 TAPIS_MASTER_KEY 可启用 AES-256-GCM 静态加密；在 YAML 中设置 compliance.local_only 可严格禁止数据外发云端模型。",
+      saveBtn: "保存设置",
+      integrationsTitle: "自动收单接口与命令行速查",
+      autoDetectEndpoint: "自动识别类型 + 可选多页 PDF 自动拆页 (?split=true)",
+      messagingEndpoints: "聊天与邮件收单 Webhook（Telegram / WhatsApp / Email）",
+      csvExportEndpoint: "扁平会计 CSV 导出接口（适配 AutoCount / SQL Accounting / Xero）",
+      cliReference: "批量文件夹上传与模板自测命令",
+    },
+    auth: {
+      connecting: "正在连接 Tapis 工作台...",
+      title: "Tapis 访问验证",
+      subtitle: "受保护的工作空间登录",
+      usernameLabel: "用户名",
+      passwordLabel: "密码 / 访问令牌",
+      tokenLabel: "访问令牌",
+      unlockBtn: "解锁工作台",
+      verifying: "验证中...",
+    },
+    loading: {
+      extractSample: "正在识别样例单据并执行校验...",
+      autoDetectUpload: "正在识别单据类型并提取字段...",
+      uploadInto: "正在提取单据字段并执行校验...",
+      nextTip: "下一条技巧",
+      tips: [
+        "按 X 键可在原图上高亮每个识别字段的对应位置。",
+        "按 Cmd/Ctrl + Enter 可立即确认通过并同步当前单据。",
+        "按 J 和 K 键可在单据队列中快速上下切换，全程免鼠标。",
+        "在“工作流模板与规则”中点“用样例试跑”，不写数据库即可测试规则。",
+        "开启顶栏“自动识别类型”后，混杂上传的发票、水单、收据会自动归类。",
+      ],
+    },
+    recovery: {
+      title: "界面异常恢复",
+      desc: "页面遇到意外渲染异常。你已保存的单据与工作流配置完全安全。",
+      reloadBtn: "重新加载工作台",
     },
   },
   ms: {
     tabs: {
-      workbench: "Peti Semakan Tapis",
-      memory: "Memori Pembetulan Pembekal",
-      deliveries: "Penghantaran Sink Idempoten",
-      pipelines: "Studio Saluran YAML",
-      evals: "Penilaian Dataset Emas",
-      settings: "Pembekal BYOK & Tetapan",
+      workbench: "Peti Semakan",
+      memory: "Peraturan Pembekal",
+      deliveries: "Rekod Segerak & Eksport",
+      pipelines: "Templat & Peraturan Aliran",
+      evals: "Penanda Aras Ketepatan",
+      settings: "Model AI & Tetapan",
+    },
+    statuses: {
+      NEEDS_REVIEW: "Perlu Semak",
+      APPROVED_AUTO: "Lulus Auto",
+      APPROVED_HUMAN: "Diluluskan",
+      DELIVERED: "Disegerak",
+      DELIVERY_FAILED: "Gagal Segerak",
+      REJECTED: "Ditolak",
+      EXTRACTING: "Membaca...",
+      DELIVERING: "Menyegerak...",
     },
     topbar: {
-      autoRoute: "Laluan Auto",
+      autoDetect: "Kesan Jenis Auto",
+      autoDetectTitle: "Kesan templat aliran kerja yang sepadan secara automatik",
       uploadFiles: "Muat Naik",
       loadSample: "Muat Sampel",
       liveStream: "langsung",
+      refresh: "Muat semula",
+      lock: "Log keluar & kunci",
     },
     kpi: {
-      stp: "Lulus Automatik (STP)",
+      autoRate: "Kadar Lulus Auto",
       needsReview: "Perlu Semakan",
-      delivered: "Dihantar ke Sink",
-      flywheel: "Peraturan Pembekal",
-      interceptedSub: "Ditahan oleh peraturan deterministik",
-      flywheelSub: "Disuntik sebagai panduan masa depan",
+      synced: "Disegerak & Dieksport",
+      learningRules: "Peraturan Pembekal",
+      autoSub: "lulus auto / jumlah dokumen",
+      interceptedSub: "Ditahan oleh semakan sebelum segerak",
+      spendPrefix: "Kos AI",
+      learningSub: "Diingati automatik untuk dokumen akan datang",
     },
     queue: {
       title: "Baris Dokumen",
@@ -180,12 +728,177 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       sortNewest: "Terkini",
       sortFilename: "Nama",
       empty: "Tiada dokumen. Klik Muat Sampel atau seret fail ke sini.",
+      unclassified: "belum dikelas",
     },
-    actions: {
+    hero: {
+      title: "Tukar Dokumen Berselerak Kepada Data Tepat & Sedia Segerak",
+      defaultDesc:
+        "Seret PDF, invois, resit atau slip bank ke sini. Tapis menyemak setiap jumlah dan peraturan sebelum menyegerak ke pangkalan data atau perisian perakaunan.",
+      runSample: "Cuba Sampel Langsung",
+      uploadLocal: "Muat Naik Fail",
+      dropTitlePrefix: "Lepaskan dokumen ke",
+      dropDesc: "Menyokong PDF, PNG, JPG, WebP, SVG dan teks. Fail pendua dilangkau secara automatik.",
+    },
+    inspector: {
+      title: "Medan Diekstrak",
+      highlightBtn: "Serlahkan Medan (X)",
+      rescan: "Imbas Semula",
+      retrySync: "Cuba Semula",
+      checksFlagged: "Semakan Ditahan Sebelum Segerak",
+      mathVerified: "JUMLAH SEPADAN: ",
+      mathMismatch: "JUMLAH TIDAK SEPADAN: ",
+      addRow: "Tambah Baris",
+      noRows: "Tiada baris diekstrak. Klik Tambah Baris untuk masukkan secara manual.",
+      memoryNoteLabel: "Nota Pembekal (diingati automatik untuk dokumen akan datang)",
+      memoryNotePlaceholder: "cth. Cukai SST dicetak di penjuru kanan bawah untuk pembekal ini",
       approveSync: "Lulus & Segerak",
       reject: "Tolak",
-      reextract: "Ekstrak Semula",
+      dismiss: "Tutup",
+      boolTrue: "Ya (Aktif)",
+      boolFalse: "Tidak",
+      selectOption: "-- Pilih --",
+      outOfOptions: "tiada dalam senarai dibenarkan",
+      kbdField: "medan",
+      kbdDoc: "dokumen",
+      kbdHighlight: "serlah",
+      kbdApprove: "luluskan",
+    },
+    memory: {
+      title: "Peraturan Pembekal",
+      badge: "PEMBELAJARAN AUTO AKTIF",
+      empty: "Tiada peraturan pembekal lagi. Sunting dan luluskan satu dokumen di Peti Semakan untuk mula menyimpan.",
+      deleteBtn: "Padam",
+      notePrefix: "Nota:",
+      byPrefix: "oleh",
+    },
+    deliveries: {
+      title: "Rekod Segerak & Eksport",
       exportCsv: "Eksport CSV Perakaunan",
+      colDoc: "Dokumen",
+      colKey: "Kunci Unik Rekod",
+      colDest: "Destinasi",
+      colStatus: "Status",
+      colAttempts: "Cubaan",
+      colDetail: "Keputusan / Ralat",
+      colAction: "Tindakan",
+      retryBtn: "Cuba Semula",
+      empty: "Tiada rekod segerak lagi.",
+    },
+    pipelines: {
+      listTitle: "Aliran Kerja",
+      newTemplate: "YAML Baharu",
+      galleryTitle: "Galeri Templat Aliran Kerja",
+      catAll: "Semua",
+      catGlobal: "Global",
+      catApac: "APAC",
+      catEu: "EU",
+      catLogistics: "Logistik",
+      activeBadge: "AKTIF",
+      fieldsSuffix: "medan",
+      rulesSuffix: "semakan",
+      policySuffix: "polisi",
+      loadTemplate: "Muat Templat",
+      studioTitle: "Editor Peraturan Aliran (YAML)",
+      testSample: "Uji Dengan Sampel",
+      testing: "Menguji...",
+      testFile: "Uji Fail Tempatan",
+      deleteBtn: "Padam",
+      saveActivate: "Simpan & Aktifkan",
+      loadedBannerPrefix: "Templat dimuatkan:",
+      loadedBannerSuffix: "Klik Uji Dengan Sampel untuk pratonton atau Simpan & Aktifkan.",
+      yamlErrorPrefix: "Ralat Semakan YAML:",
+      previewTitle: "Pratonton Ujian (Tidak Disimpan)",
+      wouldAuto: "AKAN LULUS AUTO",
+      wouldReview: "AKAN KE SEMAKAN",
+      checksFailed: "Semakan Ditahan",
+      policyTrigger: "Pencetus Polisi Semakan",
+      editorLabel: "Definisi Aliran YAML (disimpan dan diaktifkan serta-merta tanpa mula semula)",
+      sourcePrefix: "input:",
+      destPrefix: "eksport:",
+      savedToastPrefix: "Aliran kerja",
+      savedToastSuffix: "disimpan dan diaktifkan.",
+      testDonePrefix: "Pratonton ujian selesai",
+      testDoneSuffix: "tiada data disimpan atau dieksport.",
+      deletedToastPrefix: "Aliran kerja dipadam",
+      deleteFailedPrefix: "Gagal memadam:",
+    },
+    evals: {
+      title: "Penanda Aras Ketepatan",
+      badge: "BANDINGKAN MODEL AI DENGAN SELAMAT",
+      providerLabel: "Pembekal AI Untuk Diuji",
+      defaultProvider: "Lalai Aliran (auto)",
+      modelLabel: "Nama Model (pilihan)",
+      modelPlaceholder: "cth. gemini-2.5-flash, gpt-4o-mini",
+      runBtn: "Jalankan Ujian Ketepatan",
+      running: "Menguji...",
+      colRun: "ID Ujian",
+      colModel: "Pembekal / Model",
+      colSamples: "Dokumen Diluluskan",
+      colAccuracy: "Ketepatan Medan",
+      colRulePass: "Kadar Lulus Peraturan",
+      colCost: "Jumlah Kos",
+      colSpeed: "Purata Masa",
+      empty: "Tiada rekod ujian lagi. Luluskan sekurang-kurangnya satu dokumen dahulu, kemudian klik Jalankan Ujian Ketepatan.",
+    },
+    settings: {
+      title: "Model AI, Amaran & Tadbir Urus Data",
+      encryptedBadge: "Disulitkan AES-256-GCM",
+      monthSpend: "Kos AI Bulan Ini:",
+      uncapped: "(tanpa had)",
+      deleteExpired: "Padam Fail Tamat Tempoh",
+      testAI: "Uji Sambungan AI",
+      defaultModelLabel: "Pembekal Model AI Lalai",
+      optAuto: "Auto (guna kunci API tersimpan, atau Demo terbina)",
+      optDemo: "Demo Terbina (tiada kunci API diperlukan)",
+      optGemini: "Google Gemini (bacaan PDF & imej asli)",
+      optAnthropic: "Anthropic Claude (bacaan PDF & imej asli)",
+      optOpenAI: "Serasi OpenAI (OpenAI / OpenRouter / Ollama)",
+      modelOverrideLabel: "Nama Model Lalai (pilihan)",
+      spendCapLabel: "Had Kos AI Bulanan ($USD, 0 = tanpa had)",
+      geminiKeyLabel: "Kunci API Google Gemini",
+      anthropicKeyLabel: "Kunci API Anthropic",
+      openaiKeyLabel: "Kunci API Serasi OpenAI",
+      openaiBaseLabel: "URL Endpoint Tersuai (OpenRouter / Ollama)",
+      keySetBadge: "Disimpan",
+      keyPlaceholder: "Biarkan kosong untuk kekalkan kunci sedia ada",
+      alertUrlLabel: "URL Webhook Amaran (Slack / MS Teams / JSON)",
+      sendTestAlert: "Hantar Amaran Ujian",
+      publicUrlLabel: "URL Awam Workbench (untuk pautan amaran)",
+      privacyHint: "Tetapkan TAPIS_MASTER_KEY untuk penyulitan AES-256-GCM. Gunakan compliance.local_only dalam YAML untuk sekat penghantaran awan.",
+      saveBtn: "Simpan Tetapan",
+      integrationsTitle: "Endpoint Input Automatik & Rujukan CLI",
+      autoDetectEndpoint: "Kesan Jenis Auto + Pisah Halaman PDF (?split=true)",
+      messagingEndpoints: "Webhook Mesej & E-mel (Telegram / WhatsApp / Email)",
+      csvExportEndpoint: "Eksport CSV Perakaunan (AutoCount / SQL Accounting / Xero)",
+      cliReference: "Muat Naik Folder Berkelompok & Ujian Templat CLI",
+    },
+    auth: {
+      connecting: "Menyambung ke workbench Tapis...",
+      title: "Kunci Akses Tapis",
+      subtitle: "Log masuk ruang kerja dilindungi",
+      usernameLabel: "Nama Pengguna",
+      passwordLabel: "Kata Laluan / Token Akses",
+      tokenLabel: "Token Akses",
+      unlockBtn: "Buka Kunci Workbench",
+      verifying: "Mengesahkan...",
+    },
+    loading: {
+      extractSample: "Membaca dokumen sampel dan menjalankan semakan...",
+      autoDetectUpload: "Mengesan jenis dokumen dan membaca medan...",
+      uploadInto: "Membaca medan dokumen dan menjalankan semakan...",
+      nextTip: "Tip seterusnya",
+      tips: [
+        "Tekan X untuk menyerlahkan lokasi setiap medan pada dokumen asal.",
+        "Tekan Cmd/Ctrl + Enter untuk meluluskan dan menyegerak dokumen dengan segera.",
+        "Tekan J dan K untuk bergerak ke bawah dan ke atas dalam baris semakan.",
+        "Gunakan Uji Dengan Sampel di halaman Templat untuk pratonton tanpa menyimpan.",
+        "Aktifkan Kesan Jenis Auto untuk mengasingkan dokumen bercampur secara automatik.",
+      ],
+    },
+    recovery: {
+      title: "Pemulihan Paparan",
+      desc: "Tapis mengalami ralat paparan yang tidak dijangka. Dokumen dan aliran kerja anda kekal selamat.",
+      reloadBtn: "Muat Semula Workbench",
     },
   },
 };

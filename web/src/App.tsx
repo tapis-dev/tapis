@@ -38,7 +38,7 @@ import { PDFCanvasViewer } from "./components/PDFCanvasViewer";
 import { PipelinesView } from "./components/PipelinesView";
 import { SettingsView } from "./components/SettingsView";
 import { MESSAGES, readSavedLocale, saveLocale } from "./i18n";
-import type { Locale } from "./i18n";
+import type { Locale, UIStrings } from "./i18n";
 import { apiFetch, registerUnauthorizedHandler } from "./lib/api";
 import type {
   BoundingBox,
@@ -104,8 +104,38 @@ function toBool(v: unknown): boolean {
   return false;
 }
 
+const ACRONYM_MAP: Record<string, string> = {
+  tin: "TIN",
+  brn: "BRN",
+  uen: "UEN",
+  vat: "VAT",
+  iban: "IBAN",
+  sst: "SST",
+  gst: "GST",
+  po: "PO",
+  do: "DO",
+  bl: "B/L",
+  uuid: "UUID",
+  id: "ID",
+  sku: "SKU",
+  acv: "ACV",
+  qr: "QR",
+  einvoice: "e-Invoice",
+  no: "No.",
+  qty: "Qty",
+  kg: "(kg)",
+};
+
 function humanizeField(name: string): string {
-  return name.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return name
+    .split("_")
+    .filter(Boolean)
+    .map((part) => {
+      const lower = part.toLowerCase();
+      if (ACRONYM_MAP[lower]) return ACRONYM_MAP[lower];
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(" ");
 }
 
 function toNum(v: unknown): number {
@@ -127,7 +157,14 @@ function TapisMark() {
   );
 }
 
-function DocStatusBadge({ status }: { status: string }) {
+function DocStatusBadge({
+  status,
+  labels,
+}: {
+  status: string;
+  labels: UIStrings["statuses"];
+}) {
+  const label = (labels as Record<string, string>)[status] ?? humanizeField(status.toLowerCase());
   switch (status) {
     case "DELIVERED":
     case "APPROVED_AUTO":
@@ -135,14 +172,14 @@ function DocStatusBadge({ status }: { status: string }) {
       return (
         <span className="badge badge-neon">
           <CheckCircle2 size={11} aria-hidden="true" />
-          {status}
+          {label}
         </span>
       );
     case "NEEDS_REVIEW":
       return (
         <span className="badge badge-warn">
           <Clock size={11} aria-hidden="true" />
-          NEEDS_REVIEW
+          {label}
         </span>
       );
     case "REJECTED":
@@ -150,11 +187,11 @@ function DocStatusBadge({ status }: { status: string }) {
       return (
         <span className="badge badge-danger">
           <XCircle size={11} aria-hidden="true" />
-          {status}
+          {label}
         </span>
       );
     default:
-      return <span className="badge badge-neutral">{status}</span>;
+      return <span className="badge badge-neutral">{label}</span>;
   }
 }
 
@@ -473,7 +510,7 @@ export default function App() {
 
   const handleLoadSample = async () => {
     setBusy(true);
-    setBusyLabel("Running sample extraction & deterministic validators...");
+    setBusyLabel(t.loading.extractSample);
     setStatusMsg("");
     try {
       const res = await apiFetch<DocumentDetail>(
@@ -488,13 +525,13 @@ export default function App() {
       setActiveTab("workbench");
       if (created.document.status === "DELIVERED") {
         notify(
-          `Vendor Correction Flywheel applied: ${created.document.filename} passed all rules and auto-delivered.`
+          `Vendor learning rule applied: ${created.document.filename} passed all checks and synced automatically.`
         );
         setStatusFilter("");
         await fetchOverview(activePipeline, "", created.document.id);
       } else {
         notify(
-          `Intercepted ${created.document.filename} (${created.extraction?.validation_errors.length ?? 0} deterministic guardrail). Fix & approve to train Vendor Memory.`
+          `Flagged ${created.document.filename} (${created.extraction?.validation_errors.length ?? 0} check before sync). Fix and approve to teach Tapis this vendor's layout.`
         );
         setStatusFilter("NEEDS_REVIEW");
         await fetchOverview(activePipeline, "NEEDS_REVIEW", created.document.id);
@@ -507,11 +544,7 @@ export default function App() {
 
   const handleFilesUpload = async (files: FileList | File[]) => {
     setBusy(true);
-    setBusyLabel(
-      autoRouteUpload
-        ? `Auto-routing & extracting ${files.length} document(s)...`
-        : `Extracting ${files.length} document(s) into ${activePipeline}...`
-    );
+    setBusyLabel(autoRouteUpload ? t.loading.autoDetectUpload : t.loading.uploadInto);
     setStatusMsg("");
     try {
       let lastDetail: DocumentDetail | null = null;
@@ -545,12 +578,15 @@ export default function App() {
         if (targetPipe !== activePipeline) {
           setActivePipeline(targetPipe);
         }
+        const statusLabel =
+          (t.statuses as Record<string, string>)[lastDetail.document.status] ??
+          lastDetail.document.status;
         notify(
           count === 1 && lastDetail.deduplicated
-            ? `Exact SHA-256 duplicate skipped (matched ${lastDetail.document.id}).`
+            ? `Duplicate file skipped (already uploaded as ${lastDetail.document.id}).`
             : autoRouteUpload
-            ? `Auto-routed ${count} file(s) -> "${targetPipe}". Latest status: ${lastDetail.document.status}.`
-            : `Ingested ${count} file(s). Latest status: ${lastDetail.document.status}.`
+            ? `Matched ${count} file(s) to "${targetPipe}". Status: ${statusLabel}.`
+            : `Uploaded ${count} file(s). Status: ${statusLabel}.`
         );
         const nextFilter =
           lastDetail.document.status === "NEEDS_REVIEW" ? "NEEDS_REVIEW" : "";
@@ -606,7 +642,7 @@ export default function App() {
       const json = await res.json();
       if (res.status === 422) {
         setValidationErrors(json.validation_errors ?? []);
-        notify("Deterministic validation still failing. Resolve flagged fields first.", "error");
+        notify("Some checks are still failing. Please fix the highlighted fields first.", "error");
         return;
       }
       if (!res.ok) {
@@ -614,7 +650,7 @@ export default function App() {
         return;
       }
       setValidationErrors([]);
-      notify(`Verified & synced ${detail.document.filename}. Vendor Correction Memory updated.`);
+      notify(`Approved and synced ${detail.document.filename}. Vendor learning rule saved.`);
       await fetchOverview(activePipeline, statusFilter);
     } finally {
       setBusy(false);
@@ -659,7 +695,7 @@ export default function App() {
         setDetail(updated);
         setFormData({ ...(updated.extraction?.data ?? {}) });
         setValidationErrors(updated.extraction?.validation_errors ?? []);
-        notify(`Re-extracted attempt #${updated.extraction?.attempt} (${updated.extraction?.model}).`);
+        notify(`Re-scanned attempt #${updated.extraction?.attempt} (${updated.extraction?.model}).`);
         await fetchOverview(activePipeline, statusFilter, updated.document.id);
       }
     } finally {
@@ -676,7 +712,7 @@ export default function App() {
         { method: "POST" }
       );
       if (res.ok) {
-        notify(`Delivery replayed cleanly for ${docId}.`);
+        notify(`Sync retried successfully for ${docId}.`);
       } else {
         const j = await res.json();
         notify(`Retry failed: ${j.error ?? res.statusText}`, "error");
@@ -822,7 +858,7 @@ export default function App() {
       <main className="auth-shell dot-canvas">
         <div className="auth-card" style={{ alignItems: "center", textAlign: "center" }}>
           <TapisMark />
-          <p>Connecting to Tapis workbench...</p>
+          <p>{t.auth.connecting}</p>
         </div>
       </main>
     );
@@ -835,8 +871,8 @@ export default function App() {
           <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
             <TapisMark />
             <div>
-              <h1>Tapis Access Lock</h1>
-              <p>Protected self-hosted instance (TAPIS_AUTH_TOKEN)</p>
+              <h1>{t.auth.title}</h1>
+              <p>{t.auth.subtitle}</p>
             </div>
           </div>
           {authError && (
@@ -846,7 +882,7 @@ export default function App() {
           )}
           {multiUser && (
             <div className="field-card">
-              <label htmlFor={authUserId}>Username</label>
+              <label htmlFor={authUserId}>{t.auth.usernameLabel}</label>
               <input
                 id={authUserId}
                 type="text"
@@ -859,19 +895,19 @@ export default function App() {
             </div>
           )}
           <div className="field-card">
-            <label htmlFor={authInputId}>{multiUser ? "Password / Token" : "Access Token"}</label>
+            <label htmlFor={authInputId}>{multiUser ? t.auth.passwordLabel : t.auth.tokenLabel}</label>
             <PasswordInput
               id={authInputId}
               autoComplete="current-password"
               required
-              placeholder={multiUser ? "Enter your account token" : "Paste your TAPIS_AUTH_TOKEN"}
+              placeholder={multiUser ? "Enter your password or token" : "Paste your access token"}
               value={authInput}
               onValueChange={setAuthInput}
             />
           </div>
           <button type="submit" className="btn btn-neon" disabled={authBusy}>
             <Lock size={15} aria-hidden="true" />
-            {authBusy ? "Verifying..." : "Unlock Workbench"}
+            {authBusy ? t.auth.verifying : t.auth.unlockBtn}
           </button>
         </form>
       </main>
@@ -901,8 +937,8 @@ export default function App() {
       {dragging && (
         <div className="drop-overlay" aria-live="polite">
           <div className="drop-overlay-card">
-            <h2>Drop documents into {activePipeline}</h2>
-            <p>PDF, PNG, JPG, WebP, SVG, or text files supported. Exact SHA-256 duplicates are skipped automatically.</p>
+            <h2>{t.hero.dropTitlePrefix} {activePipeline}</h2>
+            <p>{t.hero.dropDesc}</p>
           </div>
         </div>
       )}
@@ -914,9 +950,9 @@ export default function App() {
           <button
             type="button"
             className={`rail-btn ${activeTab === "workbench" ? "active" : ""}`}
-            aria-label="Review Inbox"
+            aria-label={t.tabs.workbench}
             aria-current={activeTab === "workbench" ? "page" : undefined}
-            title="Review Inbox"
+            title={t.tabs.workbench}
             onClick={() => setActiveTab("workbench")}
           >
             <Inbox size={20} aria-hidden="true" />
@@ -928,9 +964,9 @@ export default function App() {
           <button
             type="button"
             className={`rail-btn ${activeTab === "memory" ? "active" : ""}`}
-            aria-label="Vendor Correction Flywheel"
+            aria-label={t.tabs.memory}
             aria-current={activeTab === "memory" ? "page" : undefined}
-            title="Vendor Correction Flywheel"
+            title={t.tabs.memory}
             onClick={() => setActiveTab("memory")}
           >
             <Brain size={20} aria-hidden="true" />
@@ -942,9 +978,9 @@ export default function App() {
           <button
             type="button"
             className={`rail-btn ${activeTab === "deliveries" ? "active" : ""}`}
-            aria-label="Idempotent Sink Deliveries"
+            aria-label={t.tabs.deliveries}
             aria-current={activeTab === "deliveries" ? "page" : undefined}
-            title="Sink Deliveries"
+            title={t.tabs.deliveries}
             onClick={() => setActiveTab("deliveries")}
           >
             <Database size={20} aria-hidden="true" />
@@ -953,9 +989,9 @@ export default function App() {
           <button
             type="button"
             className={`rail-btn ${activeTab === "pipelines" ? "active" : ""}`}
-            aria-label="YAML Pipeline Studio"
+            aria-label={t.tabs.pipelines}
             aria-current={activeTab === "pipelines" ? "page" : undefined}
-            title="Pipelines YAML Studio"
+            title={t.tabs.pipelines}
             onClick={() => setActiveTab("pipelines")}
           >
             <FileCode2 size={20} aria-hidden="true" />
@@ -964,9 +1000,9 @@ export default function App() {
           <button
             type="button"
             className={`rail-btn ${activeTab === "evals" ? "active" : ""}`}
-            aria-label="Golden Dataset Evals"
+            aria-label={t.tabs.evals}
             aria-current={activeTab === "evals" ? "page" : undefined}
-            title="Golden Evals"
+            title={t.tabs.evals}
             onClick={() => setActiveTab("evals")}
           >
             <FlaskConical size={20} aria-hidden="true" />
@@ -975,9 +1011,9 @@ export default function App() {
           <button
             type="button"
             className={`rail-btn ${activeTab === "settings" ? "active" : ""}`}
-            aria-label="BYOK Providers & Settings"
+            aria-label={t.tabs.settings}
             aria-current={activeTab === "settings" ? "page" : undefined}
-            title="Settings & BYOK"
+            title={t.tabs.settings}
             onClick={() => setActiveTab("settings")}
           >
             <SlidersHorizontal size={20} aria-hidden="true" />
@@ -988,8 +1024,8 @@ export default function App() {
           <button
             type="button"
             className="rail-btn"
-            aria-label="Refresh workspace"
-            title="Refresh"
+            aria-label={t.topbar.refresh}
+            title={t.topbar.refresh}
             onClick={() => void fetchOverview(activePipeline, statusFilter, selectedId)}
           >
             <RefreshCw size={18} aria-hidden="true" />
@@ -998,8 +1034,8 @@ export default function App() {
             <button
               type="button"
               className="rail-btn"
-              aria-label="Lock workbench"
-              title="Lock / Sign Out"
+              aria-label={t.topbar.lock}
+              title={t.topbar.lock}
               onClick={() => void handleAuthLogout()}
             >
               <LogOut size={18} aria-hidden="true" />
@@ -1063,10 +1099,10 @@ export default function App() {
               type="button"
               className={`cat-pill ${autoRouteUpload ? "active" : ""}`}
               aria-pressed={autoRouteUpload}
-              title="Automatically route uploaded files to the matching pipeline using YAML match_keywords"
+              title={t.topbar.autoDetectTitle}
               onClick={() => setAutoRouteUpload((v) => !v)}
             >
-              {t.topbar.autoRoute}
+              {t.topbar.autoDetect}
             </button>
 
             <input
@@ -1103,17 +1139,17 @@ export default function App() {
 
         {/* 4-Card Bento KPI Strip */}
         {metrics && (
-          <section className="kpi-grid" aria-label="Pipeline telemetry">
+          <section className="kpi-grid" aria-label="Workflow summary">
             <div className="kpi-card accent-neon">
               <div className="kpi-head">
-                <span>{t.kpi.stp}</span>
+                <span>{t.kpi.autoRate}</span>
                 <span className="kpi-icon-well">
                   <Zap size={15} aria-hidden="true" />
                 </span>
               </div>
               <div className="kpi-value">{Math.round(metrics.stp_rate * 100)}%</div>
               <div className="kpi-sub">
-                {metrics.auto_approved} auto / {metrics.total_documents} total docs
+                {metrics.auto_approved} / {metrics.total_documents} {t.kpi.autoSub}
               </div>
             </div>
 
@@ -1130,7 +1166,7 @@ export default function App() {
 
             <div className="kpi-card">
               <div className="kpi-head">
-                <span>{t.kpi.delivered}</span>
+                <span>{t.kpi.synced}</span>
                 <span className="kpi-icon-well">
                   <FileCheck2 size={15} aria-hidden="true" />
                 </span>
@@ -1138,24 +1174,24 @@ export default function App() {
               <div className="kpi-value">{metrics.delivered}</div>
               <div className="kpi-sub">
                 <Coins size={12} style={{ verticalAlign: "-2px", marginRight: "4px" }} aria-hidden="true" />
-                Spend ${metrics.total_cost_usd.toFixed(4)}
+                {t.kpi.spendPrefix} ${metrics.total_cost_usd.toFixed(4)}
               </div>
             </div>
 
             <div className="kpi-card">
               <div className="kpi-head">
-                <span>{t.kpi.flywheel}</span>
+                <span>{t.kpi.learningRules}</span>
                 <span className="kpi-icon-well">
                   <Activity size={15} aria-hidden="true" />
                 </span>
               </div>
               <div className="kpi-value">{metrics.total_corrections}</div>
-              <div className="kpi-sub">{t.kpi.flywheelSub}</div>
+              <div className="kpi-sub">{t.kpi.learningSub}</div>
             </div>
           </section>
         )}
 
-        {busy && busyLabel && <LoadingIndicator message={busyLabel} />}
+        {busy && busyLabel && <LoadingIndicator message={busyLabel} t={t.loading} />}
 
         {statusMsg && (
           <div
@@ -1169,7 +1205,7 @@ export default function App() {
               className="btn btn-sm"
               onClick={() => setStatusMsg("")}
             >
-              Dismiss
+              {t.inspector.dismiss}
             </button>
           </div>
         )}
@@ -1237,8 +1273,8 @@ export default function App() {
                     >
                       <span className="queue-card-title">{doc.filename}</span>
                       <span className="meta-row">
-                        <span>{doc.vendor_key || "unclassified"}</span>
-                        <DocStatusBadge status={doc.status} />
+                        <span>{doc.vendor_key || t.queue.unclassified}</span>
+                        <DocStatusBadge status={doc.status} labels={t.statuses} />
                       </span>
                     </button>
                   </li>
@@ -1256,11 +1292,8 @@ export default function App() {
               {!detail ? (
                 <div className="panel-card hero-card">
                   <TapisMark />
-                  <h2>Sift Messy Documents Into Deterministic Database Rows</h2>
-                  <p>
-                    {activePipelineObj?.description ||
-                      "Drop PDFs, invoices, or delivery orders anywhere on this window. Tapis runs deterministic math and schema checks before syncing to your database."}
-                  </p>
+                  <h2>{t.hero.title}</h2>
+                  <p>{activePipelineObj?.description || t.hero.defaultDesc}</p>
                   <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", justifyContent: "center" }}>
                     <button
                       type="button"
@@ -1269,7 +1302,7 @@ export default function App() {
                       onClick={() => void handleLoadSample()}
                     >
                       <Sparkles size={15} aria-hidden="true" />
-                      Run Live Sample ({activePipeline})
+                      {t.hero.runSample} ({activePipeline})
                     </button>
                     <button
                       type="button"
@@ -1278,7 +1311,7 @@ export default function App() {
                       onClick={() => fileInputRef.current?.click()}
                     >
                       <Upload size={15} aria-hidden="true" />
-                      Upload Local File
+                      {t.hero.uploadLocal}
                     </button>
                   </div>
                 </div>
@@ -1298,7 +1331,7 @@ export default function App() {
                           aria-pressed={xrayBoxes}
                           onClick={() => setXrayBoxes((v) => !v)}
                         >
-                          X-Ray (X)
+                          {t.inspector.highlightBtn}
                         </button>
                         <button
                           type="button"
@@ -1381,13 +1414,13 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Right: Structured Inspector */}
+                  {/* Right: Extracted Fields */}
                   <div className="panel-card">
                     <div className="panel-heading">
                       <h2>
                         <ShieldCheck size={16} aria-hidden="true" />
-                        Structured Inspector
-                        <DocStatusBadge status={detail.document.status} />
+                        {t.inspector.title}
+                        <DocStatusBadge status={detail.document.status} labels={t.statuses} />
                       </h2>
                       <div className="toolbar-group">
                         {detail.extraction && (
@@ -1402,7 +1435,7 @@ export default function App() {
                             disabled={busy}
                             onClick={() => void handleRetryDelivery(detail.document.id)}
                           >
-                            Retry Sync
+                            {t.inspector.retrySync}
                           </button>
                         )}
                         <button
@@ -1412,7 +1445,7 @@ export default function App() {
                           onClick={() => void handleReextract()}
                         >
                           <RefreshCw size={13} aria-hidden="true" />
-                          Re-extract
+                          {t.inspector.rescan}
                         </button>
                       </div>
                     </div>
@@ -1429,12 +1462,12 @@ export default function App() {
                         <div role="alert" className="validation-banner">
                           <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
                             <ShieldAlert size={15} aria-hidden="true" />
-                            Deterministic Guardrail Intercepted ({validationErrors.length})
+                            {t.inspector.checksFlagged} ({validationErrors.length})
                           </strong>
                           <ul>
                             {validationErrors.map((err, i) => (
                               <li key={`${err.rule}-${i}`}>
-                                <code>{err.rule}</code> (<code>{err.field}</code>): {err.message}
+                                <strong>{humanizeField(err.field)}</strong>: {err.message}
                               </li>
                             ))}
                           </ul>
@@ -1444,7 +1477,7 @@ export default function App() {
                       {mathProof && (
                         <div className={`policy-strip ${mathProof.matched ? "matched" : "mismatch"}`}>
                           <span>
-                            {mathProof.matched ? "MATH VERIFIED: " : "MATH MISMATCH: "}
+                            {mathProof.matched ? t.inspector.mathVerified : t.inspector.mathMismatch}
                             {mathProof.summary}
                           </span>
                           {!mathProof.matched && mathProof.kind === "money" && (
@@ -1497,8 +1530,8 @@ export default function App() {
                           return (
                             <div className="field-card" key={field}>
                               <div className="field-head">
-                                <label htmlFor={inputId}>
-                                  {field}
+                                <label htmlFor={inputId} title={field}>
+                                  {humanizeField(field)}
                                   {spec?.required ? " *" : ""}
                                 </label>
                                 {typeof conf === "number" && (
@@ -1530,13 +1563,13 @@ export default function App() {
                                     }
                                   }}
                                 >
-                                  <option value="">-- Select --</option>
+                                  <option value="">{t.inspector.selectOption}</option>
                                   {Boolean(formData[field]) &&
                                     !spec.enum.some(
                                       (opt) => opt.toLowerCase() === String(formData[field]).toLowerCase()
                                     ) && (
                                       <option value={String(formData[field])}>
-                                        {String(formData[field])} (out of enum)
+                                        {String(formData[field])} ({t.inspector.outOfOptions})
                                       </option>
                                     )}
                                   {spec.enum.map((opt) => (
@@ -1563,7 +1596,7 @@ export default function App() {
                                       }
                                     }}
                                   />
-                                  <span>{toBool(formData[field]) ? "True (Enabled)" : "False"}</span>
+                                  <span>{toBool(formData[field]) ? t.inspector.boolTrue : t.inspector.boolFalse}</span>
                                 </label>
                               ) : (
                                 <input
@@ -1619,7 +1652,7 @@ export default function App() {
                                 onClick={() => addArrayRow(arrField, arrSpec.items)}
                               >
                                 <Plus size={13} aria-hidden="true" />
-                                Add Row
+                                {t.inspector.addRow}
                               </button>
                             </div>
                             <div className="table-wrapper">
@@ -1700,7 +1733,7 @@ export default function App() {
                                         colSpan={cols.length + 1}
                                         style={{ color: "var(--ink-muted)", fontSize: "0.78rem", padding: "0.65rem" }}
                                       >
-                                        No rows extracted yet. Click <strong>Add Row</strong> to insert manually.
+                                        {t.inspector.noRows}
                                       </td>
                                     </tr>
                                   )}
@@ -1712,14 +1745,12 @@ export default function App() {
                       })}
 
                       <div className="field-card">
-                        <label htmlFor={noteId}>
-                          Vendor Memory Note (injected into future extractions for this vendor)
-                        </label>
+                        <label htmlFor={noteId}>{t.inspector.memoryNoteLabel}</label>
                         <textarea
                           id={noteId}
                           name="review_note"
                           rows={2}
-                          placeholder="e.g. SST 6% is stamped near bottom right for this supplier"
+                          placeholder={t.inspector.memoryNotePlaceholder}
                           value={reviewNote}
                           onChange={(e) => setReviewNote(e.target.value)}
                         />
@@ -1727,10 +1758,10 @@ export default function App() {
 
                       <div className="action-footer">
                         <div className="kbd-hud">
-                          <span><kbd>Tab</kbd> field</span>
-                          <span><kbd>J</kbd>/<kbd>K</kbd> doc</span>
-                          <span><kbd>X</kbd> X-Ray</span>
-                          <span><kbd>Cmd+Enter</kbd> approve</span>
+                          <span><kbd>Tab</kbd> {t.inspector.kbdField}</span>
+                          <span><kbd>J</kbd>/<kbd>K</kbd> {t.inspector.kbdDoc}</span>
+                          <span><kbd>X</kbd> {t.inspector.kbdHighlight}</span>
+                          <span><kbd>Cmd+Enter</kbd> {t.inspector.kbdApprove}</span>
                         </div>
                         <div style={{ display: "flex", gap: "0.5rem" }}>
                           <button
@@ -1740,11 +1771,11 @@ export default function App() {
                             onClick={() => void handleReject()}
                           >
                             <XCircle size={15} aria-hidden="true" />
-                            {t.actions.reject}
+                            {t.inspector.reject}
                           </button>
                           <button type="submit" className="btn btn-neon" disabled={busy}>
                             <CheckCircle2 size={15} aria-hidden="true" />
-                            {t.actions.approveSync}
+                            {t.inspector.approveSync}
                           </button>
                         </div>
                       </div>
@@ -1760,14 +1791,12 @@ export default function App() {
               <div className="panel-heading">
                 <h2>
                   <Brain size={17} aria-hidden="true" />
-                  Vendor Correction Flywheel ({corrections.length})
+                  {t.memory.title} ({corrections.length})
                 </h2>
-                <span className="badge badge-ink">FEW-SHOT ACTIVE</span>
+                <span className="badge badge-ink">{t.memory.badge}</span>
               </div>
               {corrections.length === 0 ? (
-                <p style={{ color: "var(--ink-muted)", margin: 0 }}>
-                  No vendor corrections learned yet. Edit and approve a document in Review Inbox to train your first rule.
-                </p>
+                <p style={{ color: "var(--ink-muted)", margin: 0 }}>{t.memory.empty}</p>
               ) : (
                 <div className="surface-grid">
                   {corrections.map((c) => (
@@ -1780,24 +1809,24 @@ export default function App() {
                           onClick={() => void handleDeleteCorrection(c.id)}
                         >
                           <Trash2 size={13} aria-hidden="true" />
-                          Delete
+                          {t.memory.deleteBtn}
                         </button>
                       </div>
                       {c.diff_fields.map((f) => (
                         <div className="diff-chip" key={f}>
-                          <strong>{f}:</strong>
-                          <span className="diff-old">{String(c.before_data?.[f] ?? "null")}</span>
+                          <strong>{humanizeField(f)}:</strong>
+                          <span className="diff-old">{String(c.before_data?.[f] ?? "empty")}</span>
                           <ArrowRight size={12} aria-hidden="true" />
-                          <span className="diff-new">{String(c.after_data?.[f] ?? "null")}</span>
+                          <span className="diff-new">{String(c.after_data?.[f] ?? "empty")}</span>
                         </div>
                       ))}
                       {c.note && (
                         <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--ink-secondary)" }}>
-                          Note: {c.note}
+                          {t.memory.notePrefix} {c.note}
                         </p>
                       )}
                       <span className="conf-pill">
-                        doc {c.document_id} | by {c.reviewer}
+                        {c.document_id} | {t.memory.byPrefix} {c.reviewer}
                       </span>
                     </article>
                   ))}
@@ -1809,6 +1838,7 @@ export default function App() {
           <PipelinesView
             pipelines={pipelines}
             activePipeline={activePipeline}
+            t={t.pipelines}
             onChanged={async (nextName) => {
               const target = nextName || activePipeline;
               if (nextName) setActivePipeline(nextName);
@@ -1817,16 +1847,16 @@ export default function App() {
             onNotify={notify}
           />
         ) : activeTab === "evals" ? (
-          <EvalView activePipeline={activePipeline} onNotify={notify} />
+          <EvalView activePipeline={activePipeline} t={t.evals} onNotify={notify} />
         ) : activeTab === "settings" ? (
-          <SettingsView activePipeline={activePipeline} onNotify={notify} />
+          <SettingsView activePipeline={activePipeline} t={t.settings} onNotify={notify} />
         ) : (
           <main id="main-workspace" tabIndex={-1} className="page-main">
             <div className="panel-card">
               <div className="panel-heading">
                 <h2>
                   <Database size={17} aria-hidden="true" />
-                  Idempotent Sink Deliveries ({deliveries.length})
+                  {t.deliveries.title} ({deliveries.length})
                 </h2>
                 <a
                   className="btn btn-sm btn-neon"
@@ -1834,21 +1864,21 @@ export default function App() {
                   download
                 >
                   <Download size={13} aria-hidden="true" />
-                  {t.actions.exportCsv}
+                  {t.deliveries.exportCsv}
                 </a>
               </div>
               <div className="table-wrapper">
                 <table>
-                  <caption className="visually-hidden">Sink delivery audit log</caption>
+                  <caption className="visually-hidden">{t.deliveries.title}</caption>
                   <thead>
                     <tr>
-                      <th scope="col">Document</th>
-                      <th scope="col">Idempotency Key</th>
-                      <th scope="col">Sink</th>
-                      <th scope="col">Status</th>
-                      <th scope="col">Attempts</th>
-                      <th scope="col">Detail / Error</th>
-                      <th scope="col">Action</th>
+                      <th scope="col">{t.deliveries.colDoc}</th>
+                      <th scope="col">{t.deliveries.colKey}</th>
+                      <th scope="col">{t.deliveries.colDest}</th>
+                      <th scope="col">{t.deliveries.colStatus}</th>
+                      <th scope="col">{t.deliveries.colAttempts}</th>
+                      <th scope="col">{t.deliveries.colDetail}</th>
+                      <th scope="col">{t.deliveries.colAction}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1862,7 +1892,7 @@ export default function App() {
                           <span className="badge badge-neutral mono">{d.sink_type}</span>
                         </td>
                         <td>
-                          <DocStatusBadge status={d.status} />
+                          <DocStatusBadge status={d.status} labels={t.statuses} />
                         </td>
                         <td className="mono">{d.attempts}</td>
                         <td>{d.last_error || d.detail || `HTTP ${d.status_code}`}</td>
@@ -1874,7 +1904,7 @@ export default function App() {
                             onClick={() => void handleRetryDelivery(d.document_id)}
                           >
                             <RefreshCw size={12} aria-hidden="true" />
-                            Replay
+                            {t.deliveries.retryBtn}
                           </button>
                         </td>
                       </tr>
@@ -1882,7 +1912,7 @@ export default function App() {
                     {deliveries.length === 0 && (
                       <tr>
                         <td colSpan={7} style={{ color: "var(--ink-muted)", padding: "1.2rem" }}>
-                          No sink deliveries recorded yet.
+                          {t.deliveries.empty}
                         </td>
                       </tr>
                     )}

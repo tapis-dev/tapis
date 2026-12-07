@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "check:copy": "node scripts/check-ux-copy.mjs",
+    "build": "pnpm check:copy && tsc -b && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

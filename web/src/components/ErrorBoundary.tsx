@@ -1,5 +1,6 @@
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
+import { MESSAGES, readSavedLocale } from "../i18n";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -29,13 +30,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   render() {
     if (this.state.hasError) {
+      const rec = MESSAGES[readSavedLocale()].recovery;
       return (
         <main className="auth-shell dot-canvas">
           <div className="auth-card" role="alert">
-            <h1>Workbench Recovery</h1>
-            <p>
-              Tapis encountered an unexpected UI error. Your SQLite database and pipelines remain safe.
-            </p>
+            <h1>{rec.title}</h1>
+            <p>{rec.desc}</p>
             <pre
               className="mono"
               style={{
@@ -54,7 +54,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               className="btn btn-neon"
               onClick={() => window.location.reload()}
             >
-              Reload Workbench
+              {rec.reloadBtn}
             </button>
           </div>
         </main>

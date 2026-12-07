@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { CheckCircle2, FlaskConical, Play, XCircle } from "lucide-react";
+import type { UIStrings } from "../i18n";
+import { apiFetch } from "../lib/api";
 import type { EvalRunRecord } from "../types";
 
 interface EvalViewProps {
   activePipeline: string;
+  t: UIStrings["evals"];
   onNotify: (msg: string, tone?: "success" | "error") => void;
 }
 
-export function EvalView({ activePipeline, onNotify }: EvalViewProps) {
+export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
   const [runs, setRuns] = useState<EvalRunRecord[]>([]);
   const [provider, setProvider] = useState<string>("");
   const [model, setModel] = useState<string>("");
@@ -16,10 +19,11 @@ export function EvalView({ activePipeline, onNotify }: EvalViewProps) {
   const modelId = useId();
 
   const loadRuns = useCallback(async () => {
-    const res = await fetch(`/api/v1/eval/runs?pipeline=${encodeURIComponent(activePipeline)}`);
-    if (res.ok) {
-      const j = await res.json();
-      setRuns(j.runs || []);
+    const res = await apiFetch<{ runs?: EvalRunRecord[] }>(
+      `/api/v1/eval/runs?pipeline=${encodeURIComponent(activePipeline)}`
+    );
+    if (res.ok && res.data) {
+      setRuns(res.data.runs || []);
     }
   }, [activePipeline]);
 
@@ -31,7 +35,7 @@ export function EvalView({ activePipeline, onNotify }: EvalViewProps) {
     e.preventDefault();
     setRunning(true);
     try {
-      const res = await fetch("/api/v1/eval/run", {
+      const res = await apiFetch<EvalRunRecord>("/api/v1/eval/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -40,14 +44,14 @@ export function EvalView({ activePipeline, onNotify }: EvalViewProps) {
           model,
           limit: 50,
         }),
+        timeoutMs: 120_000,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        onNotify(`Eval failed: ${json.error || res.statusText}`, "error");
+      if (!res.ok || !res.data) {
+        onNotify(`Accuracy test failed: ${res.errorMessage}`, "error");
         return;
       }
       onNotify(
-        `Golden Eval complete: ${(json.field_accuracy * 100).toFixed(1)}% field accuracy across ${json.sample_count} golden doc(s).`
+        `Accuracy test complete: ${(res.data.field_accuracy * 100).toFixed(1)}% field accuracy across ${res.data.sample_count} approved doc(s).`
       );
       await loadRuns();
     } finally {
@@ -61,21 +65,21 @@ export function EvalView({ activePipeline, onNotify }: EvalViewProps) {
         <div className="panel-heading">
           <h2>
             <FlaskConical size={17} aria-hidden="true" />
-            Golden Dataset Regression Eval ({activePipeline})
+            {t.title} ({activePipeline})
           </h2>
-          <span className="badge badge-ink">BENCHMARK BEFORE MODEL SWAPS</span>
+          <span className="badge badge-ink">{t.badge}</span>
         </div>
 
         <form onSubmit={(e) => void handleRun(e)} style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "flex-end", marginBottom: "1rem" }}>
           <div className="field-card" style={{ minWidth: "180px" }}>
-            <label htmlFor={provId}>Candidate Provider</label>
+            <label htmlFor={provId}>{t.providerLabel}</label>
             <select
               id={provId}
               className="pipeline-select"
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
             >
-              <option value="">Pipeline Default (auto)</option>
+              <option value="">{t.defaultProvider}</option>
               <option value="demo">Built-in Demo</option>
               <option value="gemini">Google Gemini</option>
               <option value="anthropic">Anthropic Claude</option>
@@ -83,33 +87,33 @@ export function EvalView({ activePipeline, onNotify }: EvalViewProps) {
             </select>
           </div>
           <div className="field-card" style={{ minWidth: "220px" }}>
-            <label htmlFor={modelId}>Model Override (optional)</label>
+            <label htmlFor={modelId}>{t.modelLabel}</label>
             <input
               id={modelId}
               type="text"
-              placeholder="e.g. gemini-2.5-flash, gpt-4o-mini"
+              placeholder={t.modelPlaceholder}
               value={model}
               onChange={(e) => setModel(e.target.value)}
             />
           </div>
           <button type="submit" className="btn btn-neon" disabled={running}>
             <Play size={14} aria-hidden="true" />
-            {running ? "Running Eval..." : "Run Golden Eval"}
+            {running ? t.running : t.runBtn}
           </button>
         </form>
 
         <div className="table-wrapper">
           <table>
-            <caption className="visually-hidden">Golden dataset regression eval history</caption>
+            <caption className="visually-hidden">{t.title}</caption>
             <thead>
               <tr>
-                <th scope="col">Run ID</th>
-                <th scope="col">Provider / Model</th>
-                <th scope="col">Samples</th>
-                <th scope="col">Field Accuracy</th>
-                <th scope="col">Deterministic Pass</th>
-                <th scope="col">Total Cost</th>
-                <th scope="col">Avg Latency</th>
+                <th scope="col">{t.colRun}</th>
+                <th scope="col">{t.colModel}</th>
+                <th scope="col">{t.colSamples}</th>
+                <th scope="col">{t.colAccuracy}</th>
+                <th scope="col">{t.colRulePass}</th>
+                <th scope="col">{t.colCost}</th>
+                <th scope="col">{t.colSpeed}</th>
               </tr>
             </thead>
             <tbody>
@@ -140,7 +144,7 @@ export function EvalView({ activePipeline, onNotify }: EvalViewProps) {
               {runs.length === 0 && (
                 <tr>
                   <td colSpan={7} style={{ color: "var(--ink-muted)", padding: "1.2rem" }}>
-                    No eval runs yet. Approve at least one document in Review Inbox, then click <strong>Run Golden Eval</strong> (or run <code>tapis eval --pipeline {activePipeline}</code> in CLI).
+                    {t.empty}
                   </td>
                 </tr>
               )}

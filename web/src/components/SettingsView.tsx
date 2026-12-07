@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { Bell, CheckCircle2, Lock, PlugZap, Save, ShieldCheck, SlidersHorizontal, Trash2 } from "lucide-react";
+import type { UIStrings } from "../i18n";
 import { apiFetch } from "../lib/api";
 import type { RuntimeSettingsView } from "../types";
 import { PasswordInput } from "./PasswordInput";
@@ -7,10 +8,11 @@ import { ProviderLogo } from "./ProviderLogos";
 
 interface SettingsViewProps {
   activePipeline: string;
+  t: UIStrings["settings"];
   onNotify: (msg: string, tone?: "success" | "error") => void;
 }
 
-export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
+export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps) {
   const [settings, setSettings] = useState<RuntimeSettingsView | null>(null);
   const [defaultProvider, setDefaultProvider] = useState<string>("auto");
   const [apiBase, setApiBase] = useState<string>("");
@@ -77,7 +79,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
         setApiKey("");
         setGeminiKey("");
         setAnthropicKey("");
-        onNotify("BYOK provider, spend guardrail & alert webhook settings saved.");
+        onNotify("AI model, spend limit, and alert settings saved.");
         await load();
       } else {
         onNotify(`Save failed: ${res.errorMessage}`, "error");
@@ -101,11 +103,11 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
       );
       if (res.ok && res.data?.ok) {
         setProbeResult(`CONNECTED: ${res.data.provider} / ${res.data.model} (${res.data.latency_ms}ms)`);
-        onNotify(`Provider probe succeeded: ${res.data.provider} (${res.data.model})`);
+        onNotify(`AI connection verified: ${res.data.provider} (${res.data.model})`);
       } else {
         const msg = res.data?.error || res.errorMessage;
         setProbeResult(`FAILED: ${msg}`);
-        onNotify(`Provider probe failed: ${msg}`, "error");
+        onNotify(`AI connection failed: ${msg}`, "error");
       }
     } finally {
       setBusy(false);
@@ -121,7 +123,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
         body: JSON.stringify({ url: alertWebhookURL }),
       });
       if (res.ok && res.data?.ok) {
-        onNotify("Test alert delivered to configured webhook URL.");
+        onNotify("Test alert sent to your configured webhook URL.");
       } else {
         onNotify(`Alert test failed: ${res.data?.error || res.errorMessage}`, "error");
       }
@@ -130,16 +132,16 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
     }
   };
 
-  const handlePurgeBlobs = async () => {
+  const handleDeleteExpiredFiles = async () => {
     setBusy(true);
     try {
       const res = await apiFetch<{ purged_blobs?: number }>("/api/v1/compliance/purge-expired", {
         method: "POST",
       });
       if (res.ok) {
-        onNotify(`Retention janitor complete: ${res.data?.purged_blobs ?? 0} expired raw blob file(s) shredded.`);
+        onNotify(`Cleanup complete: ${res.data?.purged_blobs ?? 0} expired original file(s) removed.`);
       } else {
-        onNotify(`Purge failed: ${res.errorMessage}`, "error");
+        onNotify(`Cleanup failed: ${res.errorMessage}`, "error");
       }
     } finally {
       setBusy(false);
@@ -154,28 +156,28 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
         <div className="panel-heading">
           <h2>
             <SlidersHorizontal size={17} aria-hidden="true" />
-            BYOK Providers, Alerts &amp; Governance
+            {t.title}
           </h2>
           <div className="toolbar-group">
             {settings?.keys_encrypted_at_rest && (
               <span className="badge badge-neon">
                 <Lock size={11} aria-hidden="true" />
-                AES-256-GCM At Rest
+                {t.encryptedBadge}
               </span>
             )}
             {settings && (
               <span className="badge badge-neutral mono">
-                Month Spend: ${settings.monthly_spend_usd.toFixed(4)}
-                {settings.monthly_cap_usd > 0 ? ` / $${settings.monthly_cap_usd.toFixed(2)}` : " (uncapped)"}
+                {t.monthSpend} ${settings.monthly_spend_usd.toFixed(4)}
+                {settings.monthly_cap_usd > 0 ? ` / $${settings.monthly_cap_usd.toFixed(2)}` : ` ${t.uncapped}`}
               </span>
             )}
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handlePurgeBlobs()}>
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleDeleteExpiredFiles()}>
               <Trash2 size={13} aria-hidden="true" />
-              Purge Expired Blobs
+              {t.deleteExpired}
             </button>
             <button type="button" className="btn btn-sm btn-ink" disabled={busy} onClick={() => void handleTest()}>
               <PlugZap size={13} aria-hidden="true" />
-              Test VLM
+              {t.testAI}
             </button>
           </div>
         </div>
@@ -189,23 +191,23 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
         <form className="inspector-form" onSubmit={(e) => void handleSave(e)}>
           <div className="field-grid">
             <div className="field-card">
-              <label htmlFor={ids.prov}>Default Extractor Provider</label>
+              <label htmlFor={ids.prov}>{t.defaultModelLabel}</label>
               <select
                 id={ids.prov}
                 className="pipeline-select"
                 value={defaultProvider}
                 onChange={(e) => setDefaultProvider(e.target.value)}
               >
-                <option value="auto">Auto (detect configured BYOK key, else Demo)</option>
-                <option value="demo">Built-in Demo (zero API key)</option>
-                <option value="gemini">Google Gemini (native PDF + vision)</option>
-                <option value="anthropic">Anthropic Claude (native PDF + vision)</option>
-                <option value="openai_compat">OpenAI-Compatible (OpenAI / OpenRouter / Ollama)</option>
+                <option value="auto">{t.optAuto}</option>
+                <option value="demo">{t.optDemo}</option>
+                <option value="gemini">{t.optGemini}</option>
+                <option value="anthropic">{t.optAnthropic}</option>
+                <option value="openai_compat">{t.optOpenAI}</option>
               </select>
             </div>
 
             <div className="field-card">
-              <label htmlFor={ids.model}>Default Model Override</label>
+              <label htmlFor={ids.model}>{t.modelOverrideLabel}</label>
               <input
                 id={ids.model}
                 type="text"
@@ -216,7 +218,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
             </div>
 
             <div className="field-card">
-              <label htmlFor={ids.cap}>Monthly Extraction Spend Cap ($USD, 0 = off)</label>
+              <label htmlFor={ids.cap}>{t.spendCapLabel}</label>
               <input
                 id={ids.cap}
                 type="text"
@@ -232,14 +234,14 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
               <div className="field-head">
                 <label htmlFor={ids.gem} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
                   <ProviderLogo provider="gemini" size={14} />
-                  Google Gemini API Key
+                  {t.geminiKeyLabel}
                 </label>
-                {settings?.has_gemini_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> Set</span>}
+                {settings?.has_gemini_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> {t.keySetBadge}</span>}
               </div>
               <PasswordInput
                 id={ids.gem}
                 autoComplete="off"
-                placeholder="Leave blank to keep existing key"
+                placeholder={t.keyPlaceholder}
                 value={geminiKey}
                 onValueChange={setGeminiKey}
               />
@@ -249,14 +251,14 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
               <div className="field-head">
                 <label htmlFor={ids.ant} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
                   <ProviderLogo provider="anthropic" size={14} />
-                  Anthropic API Key
+                  {t.anthropicKeyLabel}
                 </label>
-                {settings?.has_anthropic_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> Set</span>}
+                {settings?.has_anthropic_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> {t.keySetBadge}</span>}
               </div>
               <PasswordInput
                 id={ids.ant}
                 autoComplete="off"
-                placeholder="Leave blank to keep existing key"
+                placeholder={t.keyPlaceholder}
                 value={anthropicKey}
                 onValueChange={setAnthropicKey}
               />
@@ -266,14 +268,14 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
               <div className="field-head">
                 <label htmlFor={ids.key} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
                   <ProviderLogo provider="openai" size={14} />
-                  OpenAI-Compat API Key
+                  {t.openaiKeyLabel}
                 </label>
-                {settings?.has_api_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> Set</span>}
+                {settings?.has_api_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> {t.keySetBadge}</span>}
               </div>
               <PasswordInput
                 id={ids.key}
                 autoComplete="off"
-                placeholder="Leave blank to keep existing key"
+                placeholder={t.keyPlaceholder}
                 value={apiKey}
                 onValueChange={setApiKey}
               />
@@ -282,7 +284,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
             <div className="field-card">
               <label htmlFor={ids.base} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
                 <ProviderLogo provider="ollama" size={14} />
-                OpenAI-Compat Base URL (OpenRouter / Ollama)
+                {t.openaiBaseLabel}
               </label>
               <input
                 id={ids.base}
@@ -297,7 +299,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
           <div className="field-grid">
             <div className="field-card">
               <div className="field-head">
-                <label htmlFor={ids.alertUrl}>Alert Webhook URL (Slack / MS Teams / JSON)</label>
+                <label htmlFor={ids.alertUrl}>{t.alertUrlLabel}</label>
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -305,7 +307,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
                   onClick={() => void handleTestAlert()}
                 >
                   <Bell size={12} aria-hidden="true" />
-                  Send Test Alert
+                  {t.sendTestAlert}
                 </button>
               </div>
               <input
@@ -318,7 +320,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
             </div>
 
             <div className="field-card">
-              <label htmlFor={ids.publicUrl}>Public Workbench Base URL (for alert deep-links)</label>
+              <label htmlFor={ids.publicUrl}>{t.publicUrlLabel}</label>
               <input
                 id={ids.publicUrl}
                 type="url"
@@ -331,11 +333,11 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
 
           <div className="action-footer">
             <span className="conf-pill" style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-              <ShieldCheck size={14} /> Set TAPIS_MASTER_KEY to encrypt stored keys with AES-256-GCM. Use compliance.local_only in YAML to block cloud VLMs.
+              <ShieldCheck size={14} /> {t.privacyHint}
             </span>
             <button type="submit" className="btn btn-neon" disabled={busy}>
               <Save size={14} aria-hidden="true" />
-              Save Settings
+              {t.saveBtn}
             </button>
           </div>
         </form>
@@ -343,18 +345,18 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
 
       <div className="panel-card">
         <div className="panel-heading">
-          <h3>Ingestion Webhooks, Auto-Router &amp; CLI Quick Reference</h3>
+          <h3>{t.integrationsTitle}</h3>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
           <div>
             <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "0.25rem" }}>
-              Declarative Auto-Router + Optional Multi-Page PDF Splitter (?split=true)
+              {t.autoDetectEndpoint}
             </div>
             <span className="hash-chip">POST {origin}/api/v1/route/ingest?split=true</span>
           </div>
           <div>
             <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "0.25rem" }}>
-              Inbound Messaging &amp; Email Webhooks (Telegram / WhatsApp Cloud API / Email)
+              {t.messagingEndpoints}
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
               <span className="hash-chip">POST {origin}/api/v1/route/inbound-telegram</span>
@@ -364,7 +366,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
           </div>
           <div>
             <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "0.25rem" }}>
-              Master+Detail Flat Accounting CSV Export (AutoCount / SQL Accounting / Xero)
+              {t.csvExportEndpoint}
             </div>
             <span className="hash-chip">
               GET {origin}/api/v1/pipelines/{activePipeline}/export?format=csv_flat&amp;status=DELIVERED
@@ -372,7 +374,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
           </div>
           <div>
             <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "0.25rem" }}>
-              Parallel Directory Batch Ingestion &amp; Template Fixture CLI
+              {t.cliReference}
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
               <span className="hash-chip">

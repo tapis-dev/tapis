@@ -1,10 +1,13 @@
-.PHONY: all build build-web build-go test race vet check up clean
+.PHONY: all build build-web build-go check-copy test race vet check up clean
 
 BINARY := bin/tapis
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
 all: build
+
+check-copy:
+	cd web && pnpm check:copy
 
 build-web:
 	cd web && pnpm install --frozen-lockfile || pnpm install
@@ -27,7 +30,7 @@ race:
 vet:
 	go vet ./...
 
-check: vet race
+check: check-copy vet race
 
 up: build
 	./$(BINARY) up --pipeline examples/pipelines/supplier_invoices.yaml
