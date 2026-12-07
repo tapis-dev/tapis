@@ -214,6 +214,8 @@ func (s *Server) isAdminCaller(r *http.Request) bool {
 
 func isPublicAPIPath(path string) bool {
 	return path == "/api/v1/health" ||
+		path == "/api/v1/openapi.json" ||
+		path == "/api/v1/openapi.yaml" ||
 		path == "/api/v1/auth/status" ||
 		path == "/api/v1/auth/login" ||
 		path == "/api/v1/auth/logout" ||

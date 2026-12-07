@@ -1,4 +1,4 @@
-.PHONY: all build build-web build-go check-copy test race vet check up clean
+.PHONY: all build build-web build-go check-copy check-sdk test race vet check up clean
 
 BINARY := bin/tapis
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
@@ -8,6 +8,13 @@ all: build
 
 check-copy:
 	cd web && pnpm check:copy
+
+check-sdk:
+	./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json --noEmit
+	./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json
+	node --test sdk/typescript/index.test.mjs
+	python3 -m py_compile sdk/python/tapis_sdk.py
+	python3 -m unittest discover -s sdk/python -p "test_*.py" -v
 
 build-web:
 	cd web && pnpm install --frozen-lockfile || pnpm install
@@ -30,7 +37,7 @@ race:
 vet:
 	go vet ./...
 
-check: check-copy vet race
+check: check-copy check-sdk vet race
 
 up: build
 	./$(BINARY) up --pipeline examples/pipelines/supplier_invoices.yaml

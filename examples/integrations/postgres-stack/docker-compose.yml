@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tapis
+      POSTGRES_PASSWORD: tapis_dev_password
+      POSTGRES_DB: tapis_ap
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tapis -d tapis_ap"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  tapis:
+    build: ../../..
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      - TAPIS_PG_DSN=postgres://tapis:tapis_dev_password@postgres:5432/tapis_ap?sslmode=disable
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - TAPIS_API_BASE=${TAPIS_API_BASE:-}
+      - TAPIS_API_KEY=${TAPIS_API_KEY:-}
+      - TAPIS_MODEL=${TAPIS_MODEL:-}
+    volumes:
+      - tapis_pg_data:/data
+      - ./pipeline.yaml:/app/pipelines/ap_postgres.yaml:ro
+    command:
+      - up
+      - --addr
+      - ":8080"
+      - --db
+      - /data/tapis.db
+      - --data-dir
+      - /data
+      - --pipeline
+      - /app/pipelines/ap_postgres.yaml
+
+volumes:
+  pg_data:
+  tapis_pg_data:

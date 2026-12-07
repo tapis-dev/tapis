@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -31,13 +31,22 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { EvalView } from "./components/EvalView";
 import { LoadingIndicator } from "./components/LoadingIndicator";
 import { PasswordInput } from "./components/PasswordInput";
-import { PDFCanvasViewer } from "./components/PDFCanvasViewer";
-import { PipelinesView } from "./components/PipelinesView";
-import { SettingsView } from "./components/SettingsView";
 import { MESSAGES, readSavedLocale, saveLocale } from "./i18n";
+
+const PDFCanvasViewer = lazy(() =>
+  import("./components/PDFCanvasViewer").then((m) => ({ default: m.PDFCanvasViewer }))
+);
+const PipelinesView = lazy(() =>
+  import("./components/PipelinesView").then((m) => ({ default: m.PipelinesView }))
+);
+const EvalView = lazy(() =>
+  import("./components/EvalView").then((m) => ({ default: m.EvalView }))
+);
+const SettingsView = lazy(() =>
+  import("./components/SettingsView").then((m) => ({ default: m.SettingsView }))
+);
 import type { Locale, UIStrings } from "./i18n";
 import { apiDownload, apiFetch, registerUnauthorizedHandler } from "./lib/api";
 import type {
@@ -1540,29 +1549,31 @@ export default function App() {
                       }}
                     >
                       {detail.document.content_type.includes("pdf") ? (
-                        <PDFCanvasViewer
-                          url={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
-                          filename={detail.document.filename}
-                          zoom={zoom}
-                          rotation={rotation}
-                          boxes={boxesToRender}
-                          allBoxes={detail.extraction?.bounding_boxes}
-                          activeField={activeField}
-                          errorByField={errorByField}
-                          labelForField={humanizeField}
-                          labels={{
-                            prevPage: t.inspector.prevPage,
-                            nextPage: t.inspector.nextPage,
-                            pageLabel: t.inspector.pageLabel,
-                            fallbackPrefix: t.inspector.pdfFallbackPrefix,
-                          }}
-                          onSelectField={(field) => {
-                            setActiveField(field);
-                            const el = document.getElementById(`field-${field}`);
-                            el?.focus();
-                            el?.scrollIntoView({ behavior: "smooth", block: "center" });
-                          }}
-                        />
+                        <Suspense fallback={<LoadingIndicator message={t.inspector.pageLabel} t={t.loading} />}>
+                          <PDFCanvasViewer
+                            url={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
+                            filename={detail.document.filename}
+                            zoom={zoom}
+                            rotation={rotation}
+                            boxes={boxesToRender}
+                            allBoxes={detail.extraction?.bounding_boxes}
+                            activeField={activeField}
+                            errorByField={errorByField}
+                            labelForField={humanizeField}
+                            labels={{
+                              prevPage: t.inspector.prevPage,
+                              nextPage: t.inspector.nextPage,
+                              pageLabel: t.inspector.pageLabel,
+                              fallbackPrefix: t.inspector.pdfFallbackPrefix,
+                            }}
+                            onSelectField={(field) => {
+                              setActiveField(field);
+                              const el = document.getElementById(`field-${field}`);
+                              el?.focus();
+                              el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                            }}
+                          />
+                        </Suspense>
                       ) : (
                         <div
                           className="doc-frame"
@@ -2114,22 +2125,28 @@ export default function App() {
             </div>
           </main>
         ) : activeTab === "pipelines" ? (
-          <PipelinesView
-            pipelines={pipelines}
-            activePipeline={activePipeline}
-            canManage={!authRequired || authRole === "admin"}
-            t={t.pipelines}
-            onChanged={async (nextName) => {
-              const target = nextName || activePipeline;
-              if (nextName) setActivePipeline(nextName);
-              await fetchOverview(target, statusFilter, selectedId);
-            }}
-            onNotify={notify}
-          />
+          <Suspense fallback={<main className="page-main"><LoadingIndicator message={t.tabs.pipelines} t={t.loading} /></main>}>
+            <PipelinesView
+              pipelines={pipelines}
+              activePipeline={activePipeline}
+              canManage={!authRequired || authRole === "admin"}
+              t={t.pipelines}
+              onChanged={async (nextName) => {
+                const target = nextName || activePipeline;
+                if (nextName) setActivePipeline(nextName);
+                await fetchOverview(target, statusFilter, selectedId);
+              }}
+              onNotify={notify}
+            />
+          </Suspense>
         ) : activeTab === "evals" ? (
-          <EvalView activePipeline={activePipeline} t={t.evals} onNotify={notify} />
+          <Suspense fallback={<main className="page-main"><LoadingIndicator message={t.tabs.evals} t={t.loading} /></main>}>
+            <EvalView activePipeline={activePipeline} t={t.evals} onNotify={notify} />
+          </Suspense>
         ) : activeTab === "settings" ? (
-          <SettingsView activePipeline={activePipeline} t={t.settings} onNotify={notify} />
+          <Suspense fallback={<main className="page-main"><LoadingIndicator message={t.tabs.settings} t={t.loading} /></main>}>
+            <SettingsView activePipeline={activePipeline} t={t.settings} onNotify={notify} />
+          </Suspense>
         ) : (
           <main id="main-workspace" tabIndex={-1} className="page-main">
             <div className="panel-card">

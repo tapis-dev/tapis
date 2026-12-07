@@ -1087,6 +1087,20 @@ body {
   white-space: nowrap;
 }
 
+.eval-table th,
+.eval-table td {
+  padding: 0.42rem 0.48rem;
+  font-size: 0.78rem;
+}
+
+.eval-table .hash-chip {
+  max-width: 210px;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 .cell-input {
   width: 100%;
   min-width: 48px;

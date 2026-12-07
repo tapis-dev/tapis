@@ -20,8 +20,35 @@ jobs:
       - name: Test with race detector
         run: go test -race -count=1 ./...
 
+  sdk-checks:
+    name: TypeScript & Python SDK Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: web/pnpm-lock.yaml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Typecheck and test TypeScript SDK
+        run: |
+          cd web && pnpm install --frozen-lockfile && cd ..
+          ./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json --noEmit
+          ./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json
+          node --test sdk/typescript/index.test.mjs
+      - name: Syntax-check and test Python SDK
+        run: |
+          python3 -m py_compile sdk/python/tapis_sdk.py
+          python3 -m unittest discover -s sdk/python -p "test_*.py" -v
+
   web-and-binary:
-    name: Web Build & Static Binary
+    name: Web Build, Static Binary & 12/12 Fixtures
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,14 +66,15 @@ jobs:
       - name: Check UX copy & build frontend
         working-directory: web
         run: |
-          pnpm install
+          pnpm install --frozen-lockfile
           pnpm check:copy
           pnpm build
-      - name: Copy built assets and build zero-CGO binary
+      - name: Copy built assets, build zero-CGO binary & run fixtures
         run: |
           rm -rf internal/webui/dist/*
           cp -R web/dist/* internal/webui/dist/
-          CGO_ENABLED=0 go build -o bin/tapis ./cmd/tapis
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/tapis ./cmd/tapis
+          ./bin/tapis up --help >/dev/null
           ./bin/tapis validate examples/pipelines/*.yaml templates/*/*.yaml
           ./bin/tapis templates
           for f in templates/fixtures/*.json; do ./bin/tapis test --fixture "$f"; done

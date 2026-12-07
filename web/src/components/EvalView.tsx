@@ -120,7 +120,7 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
         </form>
 
         <div className="table-wrapper">
-          <table>
+          <table className="eval-table">
             <caption className="visually-hidden">{t.title}</caption>
             <thead>
               <tr>
@@ -141,9 +141,11 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
                 return (
                   <Fragment key={r.id}>
                     <tr>
-                      <td className="mono">{r.id}</td>
+                      <td className="mono" title={r.id}>
+                        {r.id.length > 14 ? `${r.id.slice(0, 14)}…` : r.id}
+                      </td>
                       <td>
-                        <span className="hash-chip">
+                        <span className="hash-chip" title={`${r.provider} / ${r.model}`}>
                           {r.provider} / {r.model}
                         </span>
                       </td>

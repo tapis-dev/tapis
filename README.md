@@ -42,14 +42,14 @@
 ## Why Tapis?
 
 - **3-layer deterministic compliance (L1 YAML + L2 Google CEL + L3 Compliance Webhooks)**: Catch a `$0.01` subtotal mismatch, invalid regional tax rate (`ratio_in`), mixed per-line tax totals (`sum_product`), bad SEPA IBAN check digits (`iban_valid`), Luhn digits (`luhn_valid`), external VIES/ERP API checks (`type: webhook`), or high-value sign-off triggers (`routing.require_review_if`) before dirty data ever touches your database.
-- **IDE Autocomplete + Template Verification Fixtures**: Ships with [`schemas/pipeline.schema.json`](schemas/pipeline.schema.json) for VS Code / Cursor YAML autocomplete, plus self-testing `templates/fixtures/*.json` suites runnable via `tapis test --fixture`.
-- **Universal schema-driven Review Workbench**: Define any workflow in plain YAML (`string`, `number`, `date`, `boolean`, `enum`, and arbitrary `array` tables such as `line_items`, `transactions`, or `containers`). Tapis dynamically renders dropdowns, toggles, editable tables, multi-page PDF.js bounding-box X-Ray overlays, and keyboard shortcuts (`Tab`, `J`/`K`, `X`, `Cmd/Ctrl + Enter`).
+- **IDE Autocomplete + 12/12 Template Verification Fixtures**: Ships with [`schemas/pipeline.schema.json`](schemas/pipeline.schema.json) for VS Code / Cursor YAML autocomplete, plus self-testing `templates/fixtures/*.json` suites covering 100% of embedded templates (runnable via `tapis test --fixture` and enforced in `go test`).
+- **Dual-Audience Visual HITL Review Studio (`EN / 中文 / BM`)**: Define any workflow in plain YAML (`string`, `number`, `date`, `boolean`, `enum`, and arbitrary `array` tables such as `line_items`, `transactions`, or `containers`). Finance/ops reviewers get plain-language controls, multi-page PDF.js auto-page jump, 90/180/270 rotation-aligned bounding boxes, drag-to-pan + Ctrl/Cmd-wheel zoom, per-field AI diff/reset pills, unsaved-change & destructive-action confirmation guards, and keyboard shortcuts (`Tab`, `J`/`K`, `X`, `Cmd/Ctrl + Enter`), while developers retain raw `snake_case` schema keys on hover and full YAML rule access.
 - **Global & regional workflow templates built in**: Scaffold production pipelines for any country or enterprise workflow in one command (`tapis templates`, `tapis init --template ...`) or 1-click from the **Workflow Template Gallery** inside the UI.
-- **Vendor Correction Flywheel + Golden Evals**: Every human fix is recorded per vendor fingerprint and injected as targeted few-shot hints on future extractions. Run `tapis eval` to benchmark candidate models against your approved golden documents before switching providers.
-- **Declarative Normalizers, QR Decoding & Multi-Page PDF Splitting**: Built-in post-extraction field normalizers (`date_dmy_to_iso`, `currency_code`, `number_clean`, `round2`, `round_5sen`, `trim`, `uppercase`), pure-Go QR code decoding (`_qr_codes` + CEL `qr_contains`), pipeline-level `extractor.instructions`, and pure-Go multi-page copier PDF splitting (`split_pdf_pages` / `?split=true`).
-- **Declarative Auto-Router & Messaging Webhooks**: Route mixed incoming documents automatically via YAML `routing.match_keywords` (`POST /api/v1/route/ingest`, `tapis ingest --auto`), plus ready-to-use Telegram Bot and WhatsApp Cloud API inbound webhooks alongside Email IMAP, S3, and folder watchers.
-- **Enterprise Governance, RBAC, Dry-Run & Alerts**: In-memory **Dry-Run Sandbox** inside YAML Studio (`POST /api/v1/pipelines/dry-run`), optional single-token (`TAPIS_AUTH_TOKEN`) or multi-user RBAC (`TAPIS_USERS` with `admin` / `manager` / `clerk` tiered approvals), GDPR/PDPA controls (`compliance.retention_days` auto-shredding, `pii_fields` masking, `local_only` cloud-blocker), Master+Detail `csv_flat` accounting export, and Slack / MS Teams / JSON alert webhooks.
-- **Native multimodal BYOK extractors**: Built-in adapters for **Google Gemini** (native PDF/image), **Anthropic Claude** (native PDF/image), **OpenAI-compatible** (OpenAI, OpenRouter, Ollama, vLLM, with automatic `pdftoppm` PDF rasterization + pure-Go PDF text-stream fallback), plus a zero-API-key Demo extractor and `fallback_model` auto-escalation.
+- **Vendor Learning Rules + Accuracy Benchmark**: Opt-in per-vendor human corrections (`vendor_key` isolated, PII-masked, multi-field diff expansion) auto-inject as targeted few-shot hints on future extractions. Run `tapis eval` or the Accuracy Benchmark UI (with expandable per-document mismatch diagnostics and monthly spend caps) before switching AI models.
+- **Declarative Normalizers, QR Decoding & Multi-Page PDF Splitting**: Built-in post-extraction field normalizers (`date_dmy_to_iso`, `currency_code`, `number_clean`, `round2`, `round_5sen`, `trim`, `uppercase`), pure-Go QR code decoding (`_qr_codes` + CEL `qr_contains` with 25 MP decompression guard), pipeline-level `extractor.instructions`, and pure-Go multi-page copier PDF splitting (`split_pdf_pages` / `?split=true`).
+- **Declarative Auto-Router & Messaging Webhooks**: Route mixed incoming documents automatically via YAML `routing.match_keywords` (`POST /api/v1/route/ingest`, `tapis ingest --auto`), plus verified Telegram Bot and WhatsApp Cloud API inbound webhooks alongside Email IMAP (`UID BODY.PEEK[]`), AWS SigV4 S3, and folder watchers.
+- **Enterprise Governance, RBAC, Dry-Run & Alerts**: In-memory **Test Preview Sandbox** inside Workflow Studio (`POST /api/v1/pipelines/dry-run`), optional single-token (`TAPIS_AUTH_TOKEN`) or multi-user RBAC (`TAPIS_USERS` with `admin` / `manager` / `clerk` tiered approvals & `422` Exception Override flow), GDPR/PDPA controls (`compliance.retention_days` auto-shredding, `pii_fields` masking, full-egress `local_only` blocker), AES-256-GCM at-rest key encryption (`TAPIS_MASTER_KEY`), Master+Detail `csv_flat` accounting export with CSV formula-injection protection, and Slack / MS Teams / JSON alert webhooks.
+- **Native multimodal BYOK extractors**: Built-in adapters for **Google Gemini** (`x-goog-api-key` header auth, Gemini 2.5 thinking-part filtering), **Anthropic Claude** (native PDF/image), **OpenAI-compatible** (OpenAI, OpenRouter, Ollama, vLLM, with automatic `pdftoppm` PDF rasterization + hardened pure-Go PDF text-stream fallback), exponential-backoff retries, zero-API-key Demo extractor, and `fallback_model` auto-escalation.
 
 ## Quickstart (30 Seconds)
 
@@ -139,10 +139,14 @@ tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-2.5-fl
 tapis version
 ```
 
-## SDKs & Integrations
+## SDKs, OpenAPI & Integrations
 
-- **TypeScript / JavaScript SDK** (zero dependencies): [`sdk/typescript/`](sdk/typescript/)
-- **Python SDK** (zero dependencies): [`sdk/python/`](sdk/python/)
+- **TypeScript / JavaScript SDK** (zero dependencies, `Bearer` + multi-user RBAC auth, typed `TapisError`): [`sdk/typescript/`](sdk/typescript/)
+- **Python SDK** (zero dependencies, `Bearer` + multi-user RBAC auth, typed `TapisAPIError`): [`sdk/python/`](sdk/python/)
+- **OpenAPI 3.1 Specification**: [`docs/openapi.yaml`](docs/openapi.yaml) and live `GET /api/v1/openapi.json`
+- **Ready-to-Run Integration Stacks**: [`examples/integrations/`](examples/integrations/) (PostgreSQL ACID stack, 100% air-gapped Ollama offline stack, and TS/Python batch SDK scripts)
+- **Self-Hosting & Security Guide**: [`docs/self-hosting.md`](docs/self-hosting.md)
+- **UX Copy Guidelines & Guardrail Linter**: [`docs/ux-copy-guidelines.md`](docs/ux-copy-guidelines.md) (`pnpm check:copy`)
 - **Inbound Email Webhook**: `POST /api/v1/pipelines/{name}/inbound-email` (Postmark / Resend / Mailgun / generic base64 JSON attachments)
 - **Homebrew Formula**: [`packaging/homebrew/tapis.rb`](packaging/homebrew/tapis.rb)
 
@@ -214,27 +218,28 @@ sink:
 
 ## Project Layout
 
-See [docs/architecture.md](docs/architecture.md) for the full state machine, storage schema, and plugin boundaries.
+See [docs/architecture.md](docs/architecture.md) for the full state machine, storage schema, and plugin boundaries, and [docs/self-hosting.md](docs/self-hosting.md) for production deployment and security hardening.
 
 ```text
 cmd/tapis/            Minimalist CLI entrypoint (up, templates, init, validate, test, ingest, eval, version)
 schemas/              JSON Schema (pipeline.schema.json) for VS Code / Cursor YAML autocomplete
-templates/            Embedded global, APAC, EU, and logistics YAML templates + verification fixtures
+templates/            12 embedded global, APAC, EU, and logistics YAML templates + 12/12 fixtures
 internal/expr/        Sandboxed Google CEL compiler & evaluator (CostLimit + financial/IBAN/Luhn helpers)
+internal/netguard/    SSRF-safe outbound HTTP client (blocks IMDS/private ranges, disables unsafe redirects)
 internal/plugin/      Public Go interfaces: Source, Extractor, Validator, Sink
 internal/pipeline/    YAML pipeline parser, schema verifier, and idempotency key renderer
 internal/store/       Pure-Go SQLite persistence (WAL mode, embedded SQL migrations)
 internal/validator/   Deterministic math, ratio_in, in_set, regex, date_range, lookup, and policy triggers
-internal/extractor/   Built-in demo, Gemini, Anthropic, OpenAI-compat + PDF rasterizer/text bridge
+internal/extractor/   Built-in demo, Gemini, Anthropic, OpenAI-compat + hardened PDF rasterizer/text bridge
 internal/source/      Folder watcher, TLS IMAP poller, and pure-Go AWS SigV4 S3 poller
-internal/sink/        Idempotent PostgreSQL (JSONB + Parent/Child ACID), Signed Webhook, CSV, JSONL
+internal/sink/        Process-locked CSV/Flat CSV/JSONL, PostgreSQL Parent/Child ACID, Signed Webhook
 internal/eval/        Golden dataset regression runner (accuracy, validator pass, cost, latency)
-internal/engine/      Document state machine + Vendor Correction Few-Shot Flywheel
-internal/api/         REST API server, optional TAPIS_AUTH_TOKEN lock, health & metrics
-internal/webui/       Go embed wrapper serving the Acid-Swiss React Review Workbench
-web/                  React + Vite + TypeScript Visual HITL Review UI
-sdk/                  Zero-dependency TypeScript and Python SDKs
-examples/pipelines/   Starter YAML pipeline examples
+internal/engine/      Document state machine + Vendor Learning Rules Flywheel + Compliance controls
+internal/api/         REST API server, RBAC/Auth, SSE live stream, OpenAPI 3.1 schema, health & metrics
+internal/webui/       Go embed wrapper serving the code-split Acid-Swiss React Review Studio
+web/                  React + Vite + TypeScript Visual HITL Review Studio (EN / 中文 / BM)
+sdk/                  Zero-dependency TypeScript and Python SDKs with auth & tests
+examples/             Starter YAML pipelines + ready-to-run integration stacks
 ```
 
 ## Contributing

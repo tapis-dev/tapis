@@ -1,0 +1,43 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      # Shared network namespace exposes Tapis Studio on loopback 127.0.0.1:8080
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+
+  tapis:
+    build: ../../..
+    restart: unless-stopped
+    depends_on:
+      - ollama
+    # Shares loopback with Ollama so http://127.0.0.1:11434/v1 satisfies compliance.local_only: true
+    network_mode: "service:ollama"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      - TAPIS_API_BASE=http://127.0.0.1:11434/v1
+      - TAPIS_API_KEY=ollama
+      - TAPIS_MODEL=qwen2.5vl:7b
+    volumes:
+      - tapis_offline_data:/data
+      - ./pipeline.yaml:/app/pipelines/private_invoices.yaml:ro
+    command:
+      - up
+      - --addr
+      - ":8080"
+      - --db
+      - /data/tapis.db
+      - --data-dir
+      - /data
+      - --pipeline
+      - /app/pipelines/private_invoices.yaml
+
+volumes:
+  ollama_models:
+  tapis_offline_data:

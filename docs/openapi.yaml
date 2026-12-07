@@ -1,0 +1,523 @@
+openapi: 3.1.0
+info:
+  title: Tapis REST API
+  version: 0.2.0
+  summary: Open-source document-to-database sync engine with deterministic validation and visual HITL review.
+  description: |
+    REST API for Tapis (https://tapis.dev).
+    On localhost, Tapis runs in zero-auth developer mode by default.
+    When `TAPIS_AUTH_TOKEN` or `TAPIS_USERS` is configured, pass either
+    `Authorization: Bearer <token>`, `X-Tapis-User` + `X-Tapis-Token`,
+    or a signed `tapis_session` cookie obtained via `POST /api/v1/auth/login`.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: http://localhost:8080
+    description: Local Tapis Studio & API server
+security:
+  - bearerAuth: []
+  - tapisTokenAuth: []
+    tapisUserAuth: []
+  - sessionCookieAuth: []
+tags:
+  - name: System
+    description: Health, metrics, live SSE stream, and OpenAPI schema
+  - name: Auth
+    description: Session login, logout, and RBAC status
+  - name: Pipelines
+    description: Declarative YAML workflow management, templates, and dry-run sandbox
+  - name: Ingestion
+    description: Document upload, auto-routing, multi-page splitting, and inbound webhooks
+  - name: Documents
+    description: Visual HITL review queue, approvals, overrides, rejections, and re-extraction
+  - name: Deliveries
+    description: Idempotent sink audit history, retries, and flat CSV/JSONL exports
+  - name: Memory
+    description: Per-vendor learning rules (corrections)
+  - name: Evals
+    description: Golden dataset accuracy benchmarking
+  - name: Settings
+    description: Runtime BYOK AI credentials, spend limits, alerts, and compliance purge
+paths:
+  /api/v1/health:
+    get:
+      tags: [System]
+      summary: Service health check
+      security: []
+      responses:
+        "200":
+          description: Healthy server response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: tapis }
+                  version: { type: string }
+  /api/v1/openapi.json:
+    get:
+      tags: [System]
+      summary: OpenAPI 3.1 schema (JSON)
+      security: []
+      responses:
+        "200":
+          description: OpenAPI 3.1 JSON document
+  /api/v1/openapi.yaml:
+    get:
+      tags: [System]
+      summary: OpenAPI 3.1 schema (YAML)
+      security: []
+      responses:
+        "200":
+          description: OpenAPI 3.1 YAML document
+  /api/v1/metrics:
+    get:
+      tags: [System]
+      summary: Workspace KPI metrics
+      parameters:
+        - name: pipeline
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Aggregated STP, review queue, delivery, and AI spend metrics
+  /api/v1/events:
+    get:
+      tags: [System]
+      summary: Real-time workspace updates (Server-Sent Events)
+      responses:
+        "200":
+          description: text/event-stream emitting connected heartbeats and update events
+  /api/v1/auth/status:
+    get:
+      tags: [Auth]
+      summary: Check authentication requirement and current session principal
+      security: []
+      responses:
+        "200":
+          description: Auth requirement and active role (`admin`, `manager`, `clerk`)
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Exchange credentials for an HttpOnly signed session cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                username: { type: string }
+                token: { type: string }
+      responses:
+        "200":
+          description: Authenticated session established
+        "401":
+          description: Invalid credentials
+        "429":
+          description: Rate limited
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Clear active session cookie
+      security: []
+      responses:
+        "200":
+          description: Session cleared
+  /api/v1/pipelines:
+    get:
+      tags: [Pipelines]
+      summary: List registered pipelines (redacted for non-admin callers)
+      responses:
+        "200":
+          description: Registered pipeline configurations
+    post:
+      tags: [Pipelines]
+      summary: Validate, persist, and hot-reload a declarative YAML pipeline (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [yaml]
+              properties:
+                yaml: { type: string }
+      responses:
+        "200":
+          description: Pipeline activated
+        "400":
+          description: Invalid YAML, schema, or CEL expression
+        "403":
+          description: Admin role required
+  /api/v1/pipelines/dry-run:
+    post:
+      tags: [Pipelines]
+      summary: Test a YAML pipeline in memory without writing to DB or sink (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [yaml]
+              properties:
+                yaml: { type: string }
+                use_sample: { type: boolean }
+          multipart/form-data:
+            schema:
+              type: object
+              required: [yaml, file]
+              properties:
+                yaml: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Extraction, normalization, validation, and policy trigger preview
+  /api/v1/pipelines/{name}:
+    delete:
+      tags: [Pipelines]
+      summary: Delete a persisted pipeline (admin)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Pipeline deleted
+  /api/v1/templates:
+    get:
+      tags: [Pipelines]
+      summary: List embedded global, APAC, EU, and logistics YAML workflow templates
+      responses:
+        "200":
+          description: List of embedded template summaries and raw YAML
+  /api/v1/pipelines/{name}/ingest:
+    post:
+      tags: [Ingestion]
+      summary: Upload and process a document through a specific pipeline
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+        - name: split
+          in: query
+          description: Set true to split multi-page PDF batches into standalone documents
+          schema: { type: boolean }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Document ingested (or split batch created)
+        "207":
+          description: Partial split batch success with per-page error details
+  /api/v1/route/ingest:
+    post:
+      tags: [Ingestion]
+      summary: Auto-classify and ingest a document across registered pipelines via match_keywords
+      parameters:
+        - name: split
+          in: query
+          schema: { type: boolean }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Routed pipeline metadata and resulting document(s)
+  /api/v1/pipelines/{name}/sample:
+    post:
+      tags: [Ingestion]
+      summary: Load a built-in synthetic sample document for instant testing
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Sample document created
+  /api/v1/pipelines/{name}/export:
+    get:
+      tags: [Deliveries]
+      summary: Export synced pipeline records as flat accounting CSV (`csv_flat`) or JSONL (`jsonl`)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [csv_flat, jsonl]
+            default: csv_flat
+        - name: status
+          in: query
+          schema: { type: string, default: DELIVERED }
+      responses:
+        "200":
+          description: Downloadable CSV or JSONL stream
+  /api/v1/documents:
+    get:
+      tags: [Documents]
+      summary: List documents filtered by pipeline and status
+      parameters:
+        - name: pipeline
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Array of document summaries
+  /api/v1/documents/{id}:
+    get:
+      tags: [Documents]
+      summary: Retrieve full document detail, latest extraction, bounding boxes, and pipeline schema
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Document detail payload
+        "404":
+          description: Document not found
+  /api/v1/documents/{id}/file:
+    get:
+      tags: [Documents]
+      summary: Stream original uploaded document blob (sandboxed MIME policy)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Binary document stream
+  /api/v1/documents/{id}/approve:
+    post:
+      tags: [Documents]
+      summary: Validate edited fields, optionally save vendor learning rules, and sync to sink
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data: { type: object, additionalProperties: true }
+                note: { type: string }
+                reviewer: { type: string }
+                force: { type: boolean, description: "Manager/admin exception override for failed checks" }
+                save_memory: { type: boolean, description: "Opt in to saving field edits into Vendor Learning Rules" }
+      responses:
+        "200":
+          description: Approved and synced
+        "403":
+          description: Role insufficient for policy-flagged approval or override
+        "409":
+          description: Document is already synced
+        "422":
+          description: Deterministic validation checks failed
+  /api/v1/documents/{id}/reject:
+    post:
+      tags: [Documents]
+      summary: Reject a document with a required audit reason
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+                reviewer: { type: string }
+      responses:
+        "200":
+          description: Document rejected
+        "409":
+          description: Already-delivered document cannot be rejected retroactively
+  /api/v1/documents/{id}/reextract:
+    post:
+      tags: [Documents]
+      summary: Re-run AI extraction, normalization, and validation on an existing document
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated extraction result
+  /api/v1/documents/{id}/retry-delivery:
+    post:
+      tags: [Deliveries]
+      summary: Retry or replay idempotent sink delivery for an approved document
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Delivery result
+  /api/v1/deliveries:
+    get:
+      tags: [Deliveries]
+      summary: List sink delivery audit logs
+      parameters:
+        - name: pipeline
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Delivery records
+  /api/v1/corrections:
+    get:
+      tags: [Memory]
+      summary: List saved Vendor Learning Rules
+      parameters:
+        - name: pipeline
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Vendor correction rules
+  /api/v1/corrections/{id}:
+    delete:
+      tags: [Memory]
+      summary: Delete a Vendor Learning Rule (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Rule deleted
+  /api/v1/eval/runs:
+    get:
+      tags: [Evals]
+      summary: List historical accuracy benchmark runs
+      parameters:
+        - name: pipeline
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Eval run history
+  /api/v1/eval/run:
+    post:
+      tags: [Evals]
+      summary: Benchmark a candidate AI provider/model against approved golden documents (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pipeline]
+              properties:
+                pipeline: { type: string }
+                provider: { type: string }
+                model: { type: string }
+                limit: { type: integer, default: 50 }
+      responses:
+        "200":
+          description: Eval run summary and per-document mismatch breakdown
+  /api/v1/settings:
+    get:
+      tags: [Settings]
+      summary: Read runtime AI provider settings and monthly spend (admin; keys masked)
+      responses:
+        "200":
+          description: Settings object
+    put:
+      tags: [Settings]
+      summary: Save runtime AI keys, spend cap, alert webhook, and public URL (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Settings saved
+  /api/v1/settings/test:
+    post:
+      tags: [Settings]
+      summary: Probe active AI provider connectivity (admin)
+      responses:
+        "200":
+          description: Connectivity test result
+  /api/v1/settings/test-alert:
+    post:
+      tags: [Settings]
+      summary: Send a test notification to the configured alert webhook (admin)
+      responses:
+        "200":
+          description: Alert delivery status
+  /api/v1/compliance/purge-expired:
+    post:
+      tags: [Settings]
+      summary: Immediately shred original blobs older than pipeline compliance.retention_days (admin)
+      responses:
+        "200":
+          description: Count of purged files
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    tapisTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Tapis-Token
+    tapisUserAuth:
+      type: apiKey
+      in: header
+      name: X-Tapis-User
+    sessionCookieAuth:
+      type: apiKey
+      in: cookie
+      name: tapis_session

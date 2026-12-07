@@ -22,12 +22,17 @@ Tapis is a single-binary, zero-CGO document-to-database sync engine designed aro
 ## Security, Multi-User RBAC, Compliance & Alerts
 
 - On `localhost`, Tapis defaults to zero-auth single-user developer mode (`tapis up`).
-- Set `TAPIS_AUTH_TOKEN` for single-admin token protection or `TAPIS_USERS` (`user:secret:role,...`) for multi-user RBAC (`admin`, `manager`, `clerk`) where only `manager`/`admin` can approve `require_review_if` policy-flagged documents and real reviewer usernames are recorded in `corrections`.
-- `/api/v1/auth/login` enforces sliding-window IP & account brute-force rate limiting, browser mutations check `Sec-Fetch-Site` / `Origin` CSRF invariants, and `TAPIS_MASTER_KEY` enables optional AES-256-GCM encryption at rest for stored BYOK API keys in SQLite.
-- `internal/webui/embed.go` serves hashed assets with `Cache-Control: public, max-age=31536000, immutable`, `index.html` with `no-cache`, and a strict zero-egress Content-Security-Policy.
-- `GET /api/v1/events` streams real-time Server-Sent Events (SSE) to open Review Workbench tabs whenever background sources ingest or update documents.
-- Declarative `compliance` block supports `retention_days` (hourly raw blob shredder + manual purge API), `pii_fields` masking, and `local_only` (strictly blocks external cloud VLMs, allowing only loopback Ollama/vLLM or demo).
-- Operational alerts (`internal/alerts`) dispatch to Slack, Microsoft Teams, or custom JSON webhooks on `DELIVERY_FAILED` and `require_review_if` events (with `/?doc=<id>` deep-links that auto-select the document in the Workbench).
+- Set `TAPIS_AUTH_TOKEN` for single-admin token protection or `TAPIS_USERS` (`user:secret:role,...`) for multi-user RBAC (`admin`, `manager`, `clerk`):
+  - Only `manager`/`admin` can approve `require_review_if` policy-flagged documents (triggers are re-evaluated on submitted edits during approval) or submit `422` exception overrides (`force: true`).
+  - Admin-only boundaries protect settings, dry-run, evals, workflow mutations, compliance purges, and unredacted `sink.dsn`/`sink.headers`/`raw_yaml`.
+- `/api/v1/auth/login` enforces sliding-window IP & account brute-force rate limiting (`X-Forwarded-For` trusted only when `TAPIS_TRUST_PROXY=true` or loopback), browser mutations check `Sec-Fetch-Site` / `Origin` CSRF invariants, `/documents/{id}/file` enforces a strict inline MIME allowlist with sandboxed attachment fallback to prevent stored XSS, and `TAPIS_MASTER_KEY` enables optional AES-256-GCM encryption at rest for stored BYOK API keys in SQLite.
+- Outbound HTTP requests (webhook validators, webhook sinks, operational alerts, WhatsApp media fetches) pass through `internal/netguard` to block cloud metadata/private IP SSRF and unsafe redirect chains.
+- `internal/webui/embed.go` serves code-split hashed assets with `Cache-Control: public, max-age=31536000, immutable`, `index.html` with `no-cache`, and a strict zero-egress Content-Security-Policy.
+- `GET /api/v1/events` streams real-time Server-Sent Events (SSE) to open Review Studio tabs and terminates cleanly on server `SIGTERM` via `http.Server.BaseContext`.
+- Declarative `compliance` block supports `retention_days` (paginated error-checked hourly raw blob shredder + manual purge API), UTF-8-safe `pii_fields` masking across dry-run previews, vendor learning rules, and non-admin API/exports, and full-egress `local_only` enforcement across extractors, webhooks, alerts, and evals.
+- Operational alerts (`internal/alerts`) dispatch to Slack, Microsoft Teams, or custom JSON webhooks on `DELIVERY_FAILED` and `require_review_if` events (with `/?doc=<id>` deep-links that auto-select the document in the Studio).
+
+See [docs/self-hosting.md](self-hosting.md) for reverse proxy configs, TLS, backup/restore, and hardened Docker deployment.
 
 ## Storage Schema (SQLite WAL Mode)
 
@@ -41,9 +46,9 @@ All state lives in SQLite (`WAL` mode, `busy_timeout=5000`, foreign keys enforce
 - `runtime_settings`: Runtime BYOK provider configuration and monthly USD spend guardrail.
 - `eval_runs`: Golden dataset regression run metrics and per-document accuracy diffs.
 
-## Embedded Template Registry (`templates/`), JSON Schema & Fixtures
+## Embedded Template Registry (`templates/`), JSON Schema & 12/12 Fixtures
 
-Workflow templates live under `templates/{global,apac,eu,logistics}/*.yaml` (linked to `schemas/pipeline.schema.json` for IDE intellisense) and are embedded directly into the Go binary via `//go:embed`. Pass/fail regression suites under `templates/fixtures/*.json` are executed automatically during `go test ./...`, `tapis test --fixture`, and GitHub Actions CI.
+Workflow templates live under `templates/{global,apac,eu,logistics}/*.yaml` (linked to `schemas/pipeline.schema.json` for IDE intellisense) and are embedded directly into the Go binary via `//go:embed`. Pass/fail regression suites under `templates/fixtures/*.json` cover 100% of embedded templates (enforced by `templates/registry_test.go`) and are executed automatically during `go test ./...`, `tapis test --fixture`, and GitHub Actions CI.
 
 ## Plugin Extension Boundaries
 

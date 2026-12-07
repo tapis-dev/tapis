@@ -1,0 +1,125 @@
+# Self-Hosting & Production Deployment Guide
+
+Tapis ships as a single zero-CGO static binary with an embedded SQLite WAL database and React Review Studio. On `localhost`, Tapis runs in zero-config single-user developer mode (`tapis up`). When deploying on a shared LAN, VPC, or public domain, follow this checklist.
+
+## 1. Enable Authentication & RBAC
+
+Choose either single-admin token protection or multi-user Role-Based Access Control (`admin`, `manager`, `clerk`):
+
+```bash
+# Option A: Single admin token (suitable for solo teams or internal automation)
+export TAPIS_AUTH_TOKEN="$(openssl rand -hex 32)"
+
+# Option B: Multi-user RBAC (admin | manager | clerk)
+# - admin   : full access (settings, workflows, dry-run, evals, compliance purge, overrides)
+# - manager : review, approve/override policy-flagged documents, retry syncs
+# - clerk   : review and approve clean documents; blocked from overriding require_review_if policies
+export TAPIS_USERS="alice:$(openssl rand -hex 24):admin,bob:$(openssl rand -hex 24):manager,claire:$(openssl rand -hex 24):clerk"
+```
+
+Authentication supports:
+- Signed `HttpOnly` session cookies (`SameSite=Lax`, auto-`Secure` over HTTPS) via the Studio Unlock screen (`POST /api/v1/auth/login`) with sliding-window brute-force rate limiting.
+- `Authorization: Bearer <token>` (single-token or unambiguous user token).
+- `X-Tapis-User: <username>` + `X-Tapis-Token: <token>` (explicit multi-user SDK/CLI auth).
+
+## 2. Encrypt Stored BYOK API Keys at Rest
+
+If operators configure Gemini, Anthropic, or OpenAI-compatible API keys via the **AI Models & Settings** screen, set a 32+ character master secret so keys are encrypted in SQLite with AES-256-GCM:
+
+```bash
+export TAPIS_MASTER_KEY="$(openssl rand -hex 32)"
+```
+
+Keep `TAPIS_MASTER_KEY` backed up safely in your secret manager. Rotating or losing it requires re-saving stored keys in Settings.
+
+## 3. Reverse Proxy, TLS & `TAPIS_TRUST_PROXY`
+
+Keep Tapis bound to loopback (`127.0.0.1:8080`) behind a TLS-terminating reverse proxy (Caddy or Nginx).
+
+### Caddy Example (Automatic HTTPS)
+
+```caddyfile
+tapis.example.com {
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}
+```
+
+### Nginx Example (SSE-Safe)
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name tapis.example.com;
+
+    client_max_body_size 30m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;       # Required for /api/v1/events SSE stream
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+Set these environment variables when running behind a reverse proxy:
+
+```bash
+export TAPIS_PUBLIC_URL="https://tapis.example.com"
+export TAPIS_TRUST_PROXY="true"   # Only trust X-Forwarded-For when Tapis is reachable exclusively via your proxy
+```
+
+## 4. Docker Hardened Deployment
+
+The official [`Dockerfile`](../Dockerfile) runs as non-root user `tapis` (UID `10001`), includes `poppler-utils` (`pdftoppm`) for PDF rasterization, exposes `VOLUME ["/data"]`, and defines a built-in `/api/v1/health` `HEALTHCHECK`.
+
+[`docker-compose.yml`](../docker-compose.yml) binds to `127.0.0.1:8080` by default with `no-new-privileges:true` and `cap_drop: [ALL]`:
+
+```bash
+cp .env.example .env 2>/dev/null || true
+# Configure TAPIS_AUTH_TOKEN or TAPIS_USERS, TAPIS_MASTER_KEY, and optional BYOK keys
+docker compose up -d --build
+docker compose ps   # Verify status transitions to (healthy)
+```
+
+## 5. Privacy & Air-Gapped Local Deployment (`compliance.local_only`)
+
+For sensitive financial, legal, or healthcare documents that must never leave your network:
+
+1. Point `TAPIS_API_BASE` to a loopback or private Ollama / vLLM vision server (for example `http://127.0.0.1:11434/v1` with `qwen2.5vl` or `llama3.2-vision`).
+2. Add a `compliance` block to your pipeline YAML:
+
+```yaml
+compliance:
+  local_only: true           # Blocks all cloud VLMs, remote webhook validators/sinks, and remote alerts
+  retention_days: 30         # Hourly background shredder deletes raw original files after 30 days
+  pii_fields:                # Redacted in previews, vendor learning rules, and non-admin API/exports
+    - bank_account
+    - tax_id
+    - phone_number
+```
+
+See [`examples/integrations/ollama-offline/`](../examples/integrations/ollama-offline/) for a complete ready-to-run Compose stack.
+
+## 6. SQLite WAL Backup & Recovery
+
+Tapis runs SQLite in `WAL` mode (`busy_timeout=5000`, foreign keys enforced). Never copy only `tapis.db` while ignoring `-wal`/`-shm`; use SQLite's online backup command or stop Tapis cleanly (`SIGTERM` drains HTTP + SSE streams cleanly):
+
+```bash
+# Hot online backup (zero downtime)
+sqlite3 /data/tapis.db ".backup '/backups/tapis-$(date +%F).db'"
+
+# Also back up uploaded original files if retention_days is disabled
+tar -czf "/backups/tapis-uploads-$(date +%F).tar.gz" -C /data uploads
+```
+
+## 7. Operational Alerts & Webhook Security
+
+- **Alerts**: Set `TAPIS_ALERT_WEBHOOK_URL` (Slack, MS Teams, or custom HTTPS endpoint) to receive instant notifications with `/?doc=<id>` deep-links on `DELIVERY_FAILED` and `require_review_if` triggers.
+- **Inbound Messaging Webhooks**: Always set provider-native verification secrets (`WHATSAPP_APP_SECRET`, `TELEGRAM_WEBHOOK_SECRET`, `INBOUND_EMAIL_SECRET`) when exposing `/inbound-*` endpoints.
+- **SSRF Protection**: Outbound webhooks, alerts, and media fetches enforce `internal/netguard` (blocks cloud metadata IPs `169.254.169.254`, disables automatic redirect following to internal hosts, and validates allowed CDN origins).

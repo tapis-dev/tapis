@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../schemas/pipeline.schema.json
+pipeline: private_invoices
+version: 1
+description: "Air-gapped invoice extraction with local Ollama, PII redaction, and 30-day retention"
+
+source:
+  type: upload
+  split_pdf_pages: true
+
+extractor:
+  provider: openai_compat
+  model: qwen2.5vl:7b
+  use_vendor_memory: true
+
+compliance:
+  local_only: true
+  retention_days: 30
+  pii_fields:
+    - bank_account
+    - tax_id
+
+schema:
+  vendor_name:  { type: string, required: true, normalize: [trim] }
+  tax_id:       { type: string, normalize: [trim, uppercase] }
+  bank_account: { type: string, normalize: [strip_spaces] }
+  invoice_no:   { type: string, required: true, normalize: [trim, uppercase] }
+  invoice_date: { type: date,   required: true, normalize: [date_dmy_to_iso] }
+  currency:     { type: string, default: "USD", normalize: [currency_code] }
+  subtotal:     { type: number, required: true, normalize: [number_clean, round2] }
+  tax:          { type: number, default: 0, normalize: [number_clean, round2] }
+  total:        { type: number, required: true, normalize: [number_clean, round2] }
+
+validators:
+  - name: grand_total_math
+    type: add_match
+    left_fields: [subtotal, tax]
+    target_field: total
+    tolerance: 0.01
+    message: "Subtotal + tax must equal total"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+
+sink:
+  type: csv_flat
+  path: ./data/private_invoices.csv
+  idempotency_key: "{{vendor_name}}:{{invoice_no}}"
