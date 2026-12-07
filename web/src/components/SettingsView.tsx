@@ -214,7 +214,7 @@ export function SettingsView({ activePipeline, t, onNotify }: SettingsViewProps)
   const displayBase = (settings?.public_base_url || publicBaseURL || origin).replace(/\/+$/, "");
 
   return (
-    <main id="main-workspace" tabIndex={-1} className="page-main">
+    <main id="main-workspace" tabIndex={-1} className="page-main view-enter">
       <div className="panel-card">
         <div className="panel-heading">
           <h2>

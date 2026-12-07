@@ -175,6 +175,10 @@ body {
   border-color: var(--ink-primary);
 }
 
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
 .btn:disabled {
   opacity: 0.48;
   cursor: not-allowed;
@@ -289,12 +293,16 @@ body {
   display: grid;
   place-items: center;
   text-decoration: none;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
 }
 
 .rail-btn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
+}
+
+.rail-btn:active {
+  transform: scale(0.94);
 }
 
 .rail-btn.active {
@@ -724,7 +732,7 @@ body {
   flex-direction: column;
   gap: 0.45rem;
   box-shadow: var(--shadow-xs);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease, background-color 140ms ease;
   overflow: hidden;
 }
 
@@ -753,6 +761,11 @@ body {
 .queue-card:hover {
   border-color: var(--border-strong);
   box-shadow: var(--shadow-sm);
+  transform: translateX(2px);
+}
+
+.queue-card.sse-fresh {
+  animation: tapis-sse-arrival 1.5s ease-out;
 }
 
 .queue-card.selected {
@@ -897,7 +910,9 @@ body {
   background: rgba(82, 255, 0, 0.12);
   border-radius: 4px;
   cursor: pointer;
-  transition: all 140ms ease;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 160ms ease-out, transform 160ms ease-out, border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
 
 .bbox-box.active {
@@ -905,6 +920,7 @@ body {
   background: rgba(82, 255, 0, 0.22);
   box-shadow: 0 0 0 4px rgba(82, 255, 0, 0.25);
   z-index: 5;
+  animation: tapis-bbox-focus 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .bbox-box.issue {
@@ -912,8 +928,13 @@ body {
   background: rgba(220, 38, 38, 0.12);
 }
 
+.bbox-box.issue:not(.active) {
+  animation: tapis-issue-pulse 2.2s ease-in-out infinite;
+}
+
 .bbox-box.issue.active {
   box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.22);
+  animation: tapis-bbox-focus 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .bbox-tag {
@@ -930,6 +951,11 @@ body {
   color: var(--neon);
   white-space: nowrap;
   pointer-events: none;
+  transition: transform 140ms ease;
+}
+
+.bbox-box.active .bbox-tag {
+  transform: translateY(-2px);
 }
 
 .bbox-box.issue .bbox-tag {
@@ -971,12 +997,14 @@ body {
   font-weight: 600;
   border: 1.5px solid var(--border-subtle);
   background: var(--bg-canvas);
+  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease;
 }
 
 .policy-strip.matched {
   background: var(--ok-bg);
   border-color: var(--ok-border);
   color: var(--ok-ink);
+  animation: tapis-strip-confirm 260ms ease-out;
 }
 
 .policy-strip.mismatch {
@@ -1204,6 +1232,8 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
+  opacity: 1;
+  transition: opacity 150ms ease-out;
 }
 
 .drop-overlay-card {
@@ -1213,6 +1243,10 @@ kbd {
   padding: 2.5rem 3.5rem;
   text-align: center;
   box-shadow: var(--shadow-neon);
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 180ms ease-out, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: tapis-drop-breathe 1.8s ease-in-out infinite;
 }
 
 /* Global Template Gallery */
@@ -1254,12 +1288,13 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 160ms ease;
 }
 
 .template-card:hover {
   border-color: var(--border-strong);
   box-shadow: var(--shadow-sm);
+  transform: translateY(-2px);
 }
 
 .template-card-title {
@@ -1377,6 +1412,8 @@ kbd {
 
 /* Structured Loading Banner */
 .loading-strip {
+  position: relative;
+  overflow: hidden;
   margin: 0.65rem clamp(0.75rem, 2.5vw, 1.75rem) 0;
   padding: 0.72rem 1rem;
   border-radius: var(--radius-md);
@@ -1387,6 +1424,18 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+}
+
+.loading-strip::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 38%;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--neon), #16a34a, transparent);
+  animation: tapis-scan-sweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
 }
 
 .loading-strip-main {
@@ -1612,6 +1661,8 @@ kbd {
   align-items: center;
   justify-content: center;
   padding: 1rem;
+  opacity: 1;
+  transition: opacity 150ms ease-out;
 }
 
 .modal-card {
@@ -1625,6 +1676,9 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 0.85rem;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition: opacity 180ms ease-out, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .modal-card h3 {
@@ -1657,9 +1711,152 @@ kbd {
   gap: 0.5rem;
 }
 
+/* ==========================================================================
+   MOTION & MICRO-INTERACTIONS (Pure CSS, GPU-Composited, Reduced-Motion Safe)
+   ========================================================================== */
+
+.banner {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 160ms ease-out, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.view-enter {
+  animation: tapis-view-enter 140ms ease-out;
+}
+
+.eval-detail-enter {
+  animation: tapis-view-enter 160ms ease-out;
+}
+
+.field-card.field-flash-ok {
+  border-radius: var(--radius-sm);
+  animation: tapis-field-flash 620ms ease-out;
+}
+
+@starting-style {
+  .modal-backdrop {
+    opacity: 0;
+  }
+
+  .modal-card {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+
+  .drop-overlay {
+    opacity: 0;
+  }
+
+  .drop-overlay-card {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+
+  .banner {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+
+  .bbox-box {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes tapis-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tapis-bbox-focus {
+  0% {
+    transform: scale(0.97);
+  }
+  55% {
+    transform: scale(1.015);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes tapis-issue-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.08);
+  }
+}
+
+@keyframes tapis-field-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(82, 255, 0, 0.6);
+    background-color: rgba(82, 255, 0, 0.2);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgba(82, 255, 0, 0);
+    background-color: transparent;
+  }
+}
+
+@keyframes tapis-strip-confirm {
+  0% {
+    transform: scale(0.99);
+  }
+  60% {
+    transform: scale(1.008);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes tapis-scan-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
+}
+
+@keyframes tapis-drop-breathe {
+  0%, 100% {
+    box-shadow: var(--shadow-neon);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(82, 255, 0, 0.28), var(--shadow-lg);
+  }
+}
+
+@keyframes tapis-sse-arrival {
+  0% {
+    border-color: var(--neon-border);
+    box-shadow: 0 0 0 4px rgba(82, 255, 0, 0.35);
+    background-color: rgba(82, 255, 0, 0.1);
+  }
+  100% {
+    border-color: var(--border-subtle);
+    box-shadow: none;
+    background-color: var(--surface);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
     animation: none !important;
+  }
+
+  .loading-strip::before {
+    display: none;
   }
 }

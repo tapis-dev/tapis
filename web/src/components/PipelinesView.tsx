@@ -292,7 +292,7 @@ export function PipelinesView({
   };
 
   return (
-    <main id="main-workspace" tabIndex={-1} className="split-workspace">
+    <main id="main-workspace" tabIndex={-1} className="split-workspace view-enter">
       <section className="queue-column" aria-label={t.listTitle}>
         <div className="queue-controls">
           <div className="queue-controls-title">

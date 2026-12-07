@@ -69,7 +69,7 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
   };
 
   return (
-    <main id="main-workspace" tabIndex={-1} className="page-main">
+    <main id="main-workspace" tabIndex={-1} className="page-main view-enter">
       <div className="panel-card">
         <div className="panel-heading">
           <h2>
@@ -180,7 +180,7 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
                     {expanded && (
                       <tr>
                         <td colSpan={8} style={{ background: "var(--surface-subtle)", padding: "0.75rem 0.9rem" }}>
-                          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                          <div className="eval-detail-enter" style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
                             {docResults.map((dr, idx) => (
                               <div key={`${dr.document_id}-${idx}`} className="field-card" style={{ padding: "0.55rem 0.7rem" }}>
                                 <div className="field-head">

@@ -267,12 +267,15 @@ export default function App() {
   const [xrayBoxes, setXrayBoxes] = useState<boolean>(false);
   const [dragging, setDragging] = useState<boolean>(false);
   const [isPanning, setIsPanning] = useState<boolean>(false);
+  const [flashedField, setFlashedField] = useState<string | null>(null);
+  const [freshDocIds, setFreshDocIds] = useState<Record<string, true>>({});
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
   const canvasStageRef = useRef<HTMLDivElement | null>(null);
   const panOriginRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null);
   const deepLinkHandledRef = useRef<boolean>(false);
+  const flashTimerRef = useRef<number | null>(null);
   const sseStateRef = useRef({ activePipeline, statusFilter, selectedId });
   const noteId = useId();
   const rejectReasonId = useId();
@@ -293,6 +296,25 @@ export default function App() {
     setStatusTone(tone);
     setStatusMsg(msg);
   };
+
+  const triggerFieldFlash = useCallback((field: string) => {
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    setFlashedField(field);
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashedField(null);
+      flashTimerRef.current = null;
+    }, 650);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
 
   const fetchOverview = useCallback(
     async (pipe: string, filter: string, preferredId?: string | null) => {
@@ -393,7 +415,24 @@ export default function App() {
     if (typeof EventSource === "undefined") return;
     const es = new EventSource("/api/v1/events");
     es.addEventListener("connected", () => setSseConnected(true));
-    es.addEventListener("update", () => {
+    es.addEventListener("update", (ev: MessageEvent) => {
+      try {
+        const payload = JSON.parse(ev.data) as { document_id?: string };
+        const docId = payload.document_id;
+        if (docId) {
+          setFreshDocIds((prev) => ({ ...prev, [docId]: true }));
+          window.setTimeout(() => {
+            setFreshDocIds((prev) => {
+              if (!prev[docId]) return prev;
+              const next = { ...prev };
+              delete next[docId];
+              return next;
+            });
+          }, 1800);
+        }
+      } catch {
+        // Ignore malformed SSE payload
+      }
       const { activePipeline: p, statusFilter: f, selectedId: s } = sseStateRef.current;
       void fetchOverview(p, f, s);
     });
@@ -1361,7 +1400,7 @@ export default function App() {
 
         {/* Active View Surface */}
         {activeTab === "workbench" ? (
-          <main id="main-workspace" tabIndex={-1} className="split-workspace">
+          <main key="workbench" id="main-workspace" tabIndex={-1} className="split-workspace view-enter">
             {/* Queue Column */}
             <section className="queue-column" aria-label="Document queue">
               <div className="queue-controls">
@@ -1417,7 +1456,7 @@ export default function App() {
                       type="button"
                       className={`queue-card ${queueTone(doc.status)} ${
                         selectedId === doc.id ? "selected" : ""
-                      }`}
+                      } ${freshDocIds[doc.id] ? "sse-fresh" : ""}`}
                       onClick={() => requestSelectDoc(doc.id)}
                     >
                       <span className="queue-card-title">{doc.filename}</span>
@@ -1731,6 +1770,8 @@ export default function App() {
                                 setValidationErrors((prev) =>
                                   prev.filter((e) => e.rule !== "grand_total_math")
                                 );
+                                setActiveField(mathProof.taxKey);
+                                triggerFieldFlash(mathProof.taxKey);
                               }}
                             >
                               {t.inspector.setFieldPrefix} {humanizeField(mathProof.taxKey)} = {mathProof.suggestedTax.toFixed(2)}
@@ -1748,6 +1789,8 @@ export default function App() {
                                 setValidationErrors((prev) =>
                                   prev.filter((e) => e.rule !== "qty_sum_match")
                                 );
+                                setActiveField("total_qty");
+                                triggerFieldFlash("total_qty");
                               }}
                             >
                               {t.inspector.setFieldPrefix} {t.inspector.totalQtyLabel} = {mathProof.suggestedQty}
@@ -1773,7 +1816,9 @@ export default function App() {
 
                           return (
                             <div
-                              className={`field-card ${activeField === field ? "field-active" : ""}`}
+                              className={`field-card ${activeField === field ? "field-active" : ""} ${
+                                flashedField === field ? "field-flash-ok" : ""
+                              }`}
                               key={field}
                             >
                               <div className="field-head">
@@ -1883,9 +1928,10 @@ export default function App() {
                                   <button
                                     type="button"
                                     className="btn-link-reset"
-                                    onClick={() =>
-                                      setFormData((prev) => ({ ...prev, [field]: origVal }))
-                                    }
+                                    onClick={() => {
+                                      setFormData((prev) => ({ ...prev, [field]: origVal }));
+                                      triggerFieldFlash(field);
+                                    }}
                                   >
                                     {t.inspector.resetField}
                                   </button>
@@ -2075,7 +2121,7 @@ export default function App() {
             </section>
           </main>
         ) : activeTab === "memory" ? (
-          <main id="main-workspace" tabIndex={-1} className="page-main">
+          <main key="memory" id="main-workspace" tabIndex={-1} className="page-main view-enter">
             <div className="panel-card">
               <div className="panel-heading">
                 <h2>
@@ -2148,7 +2194,7 @@ export default function App() {
             <SettingsView activePipeline={activePipeline} t={t.settings} onNotify={notify} />
           </Suspense>
         ) : (
-          <main id="main-workspace" tabIndex={-1} className="page-main">
+          <main key="deliveries" id="main-workspace" tabIndex={-1} className="page-main view-enter">
             <div className="panel-card">
               <div className="panel-heading">
                 <h2>
