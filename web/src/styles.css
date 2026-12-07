@@ -341,7 +341,17 @@ body {
   .rail-nav,
   .rail-bottom {
     flex-direction: row;
-    gap: 0.35rem;
+    gap: 0.25rem;
+  }
+  .rail-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+  }
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
   }
 }
 

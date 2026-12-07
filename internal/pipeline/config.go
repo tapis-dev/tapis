@@ -24,7 +24,7 @@ type Config struct {
 }
 
 type SourceConfig struct {
-	Type                string   `yaml:"type,omitempty" json:"type,omitempty"` // upload | folder | email_imap
+	Type                string   `yaml:"type,omitempty" json:"type,omitempty"` // upload | folder | email_imap | s3
 	Path                string   `yaml:"path,omitempty" json:"path,omitempty"`
 	PollIntervalSeconds int      `yaml:"poll_interval_seconds,omitempty" json:"poll_interval_seconds,omitempty"`
 	Accept              []string `yaml:"accept,omitempty" json:"accept,omitempty"`
@@ -34,6 +34,12 @@ type SourceConfig struct {
 	IMAPPasswordEnv     string   `yaml:"imap_password_env,omitempty" json:"imap_password_env,omitempty"`
 	IMAPMailbox         string   `yaml:"imap_mailbox,omitempty" json:"imap_mailbox,omitempty"`
 	IMAPTLS             *bool    `yaml:"imap_tls,omitempty" json:"imap_tls,omitempty"`
+	S3Endpoint          string   `yaml:"s3_endpoint,omitempty" json:"s3_endpoint,omitempty"`
+	S3Bucket            string   `yaml:"s3_bucket,omitempty" json:"s3_bucket,omitempty"`
+	S3Prefix            string   `yaml:"s3_prefix,omitempty" json:"s3_prefix,omitempty"`
+	S3Region            string   `yaml:"s3_region,omitempty" json:"s3_region,omitempty"`
+	S3AccessKeyEnv      string   `yaml:"s3_access_key_env,omitempty" json:"s3_access_key_env,omitempty"`
+	S3SecretKeyEnv      string   `yaml:"s3_secret_key_env,omitempty" json:"s3_secret_key_env,omitempty"`
 }
 
 type ExtractorConfig struct {
@@ -62,9 +68,14 @@ type ValidatorRule struct {
 	Tolerance     float64  `yaml:"tolerance,omitempty" json:"tolerance,omitempty"`
 	Value         float64  `yaml:"value,omitempty" json:"value,omitempty"`
 	Pattern       string   `yaml:"pattern,omitempty" json:"pattern,omitempty"`
-	MaxPastDays   int      `yaml:"max_past_days,omitempty" json:"max_past_days,omitempty"`
-	MaxFutureDays int      `yaml:"max_future_days,omitempty" json:"max_future_days,omitempty"`
-	Message       string   `yaml:"message,omitempty" json:"message,omitempty"`
+	MaxPastDays    int      `yaml:"max_past_days,omitempty" json:"max_past_days,omitempty"`
+	MaxFutureDays  int      `yaml:"max_future_days,omitempty" json:"max_future_days,omitempty"`
+	TargetPipeline string   `yaml:"target_pipeline,omitempty" json:"target_pipeline,omitempty"`
+	MatchField     string   `yaml:"match_field,omitempty" json:"match_field,omitempty"`
+	CompareField   string   `yaml:"compare_field,omitempty" json:"compare_field,omitempty"`
+	CompareTarget  string   `yaml:"compare_target,omitempty" json:"compare_target,omitempty"`
+	TolerancePct   float64  `yaml:"tolerance_pct,omitempty" json:"tolerance_pct,omitempty"`
+	Message        string   `yaml:"message,omitempty" json:"message,omitempty"`
 }
 
 type RoutingConfig struct {
@@ -73,15 +84,21 @@ type RoutingConfig struct {
 }
 
 type SinkConfig struct {
-	Type           string            `yaml:"type" json:"type"` // jsonl | csv | webhook | postgres
-	Path           string            `yaml:"path,omitempty" json:"path,omitempty"`
-	Columns        []string          `yaml:"columns,omitempty" json:"columns,omitempty"`
-	URL            string            `yaml:"url,omitempty" json:"url,omitempty"`
-	Headers        map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
-	DSN            string            `yaml:"dsn,omitempty" json:"dsn,omitempty"`
-	DSNEnv         string            `yaml:"dsn_env,omitempty" json:"dsn_env,omitempty"`
-	Table          string            `yaml:"table,omitempty" json:"table,omitempty"`
-	IdempotencyKey string            `yaml:"idempotency_key,omitempty" json:"idempotency_key,omitempty"`
+	Type            string            `yaml:"type" json:"type"` // jsonl | csv | webhook | postgres
+	Path            string            `yaml:"path,omitempty" json:"path,omitempty"`
+	Columns         []string          `yaml:"columns,omitempty" json:"columns,omitempty"`
+	URL             string            `yaml:"url,omitempty" json:"url,omitempty"`
+	Headers         map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
+	SecretEnv       string            `yaml:"secret_env,omitempty" json:"secret_env,omitempty"`
+	DSN             string            `yaml:"dsn,omitempty" json:"dsn,omitempty"`
+	DSNEnv          string            `yaml:"dsn_env,omitempty" json:"dsn_env,omitempty"`
+	Table           string            `yaml:"table,omitempty" json:"table,omitempty"`
+	ColumnMap       map[string]string `yaml:"column_map,omitempty" json:"column_map,omitempty"`
+	ChildTable      string            `yaml:"child_table,omitempty" json:"child_table,omitempty"`
+	ChildArrayField string            `yaml:"child_array_field,omitempty" json:"child_array_field,omitempty"`
+	ChildForeignKey string            `yaml:"child_foreign_key,omitempty" json:"child_foreign_key,omitempty"`
+	ChildColumns    map[string]string `yaml:"child_columns,omitempty" json:"child_columns,omitempty"`
+	IdempotencyKey  string            `yaml:"idempotency_key,omitempty" json:"idempotency_key,omitempty"`
 }
 
 var (
@@ -172,6 +189,10 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(c.Source.IMAPHost) == "" || strings.TrimSpace(c.Source.IMAPUsername) == "" {
 			return fmt.Errorf("email_imap source requires imap_host and imap_username")
 		}
+	case "s3":
+		if strings.TrimSpace(c.Source.S3Bucket) == "" {
+			return fmt.Errorf("s3 source requires s3_bucket")
+		}
 	default:
 		return fmt.Errorf("unsupported source type %q", c.Source.Type)
 	}
@@ -221,6 +242,10 @@ func (c *Config) Validate() error {
 			if rule.Field == "" {
 				return fmt.Errorf("validator %q (date_range) requires field", rule.Name)
 			}
+		case "lookup":
+			if rule.Field == "" || rule.TargetPipeline == "" || rule.MatchField == "" {
+				return fmt.Errorf("validator %q (lookup) requires field, target_pipeline, and match_field", rule.Name)
+			}
 		default:
 			return fmt.Errorf("validator %q has unsupported type %q", rule.Name, rule.Type)
 		}
@@ -240,6 +265,19 @@ func (c *Config) Validate() error {
 		}
 		if !validSQLIdentRe.MatchString(c.Sink.Table) {
 			return fmt.Errorf("postgres sink table %q must match %s", c.Sink.Table, validSQLIdentRe.String())
+		}
+		if c.Sink.ChildTable != "" && !validSQLIdentRe.MatchString(c.Sink.ChildTable) {
+			return fmt.Errorf("postgres sink child_table %q must match %s", c.Sink.ChildTable, validSQLIdentRe.String())
+		}
+		for col := range c.Sink.ColumnMap {
+			if !validSQLIdentRe.MatchString(col) {
+				return fmt.Errorf("postgres column_map key %q is not a valid SQL identifier", col)
+			}
+		}
+		for col := range c.Sink.ChildColumns {
+			if !validSQLIdentRe.MatchString(col) {
+				return fmt.Errorf("postgres child_columns key %q is not a valid SQL identifier", col)
+			}
 		}
 	default:
 		return fmt.Errorf("unsupported sink type %q", c.Sink.Type)

@@ -1,0 +1,12 @@
+{
+  "name": "@tapis-dev/sdk",
+  "version": "0.1.0",
+  "description": "Zero-dependency TypeScript/JavaScript SDK for Tapis (tapis.dev)",
+  "type": "module",
+  "main": "./index.ts",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tapis-dev/tapis"
+  }
+}

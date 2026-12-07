@@ -102,6 +102,30 @@ type DeliveryRecord struct {
 	UpdatedAt      string `json:"updated_at"`
 }
 
+type EvalRunRecord struct {
+	ID            string           `json:"id"`
+	PipelineName  string           `json:"pipeline_name"`
+	Provider      string           `json:"provider"`
+	Model         string           `json:"model"`
+	SampleCount   int              `json:"sample_count"`
+	FieldAccuracy float64          `json:"field_accuracy"`
+	ValidatorPass float64          `json:"validator_pass"`
+	TotalCostUSD  float64          `json:"total_cost_usd"`
+	AvgLatencyMS  int64            `json:"avg_latency_ms"`
+	Results       []map[string]any `json:"results"`
+	CreatedAt     string           `json:"created_at"`
+}
+
+type RuntimeSettings struct {
+	DefaultProvider string  `json:"default_provider"`
+	APIBase         string  `json:"api_base"`
+	APIKey          string  `json:"api_key"`
+	APIModel        string  `json:"api_model"`
+	GeminiKey       string  `json:"gemini_key"`
+	AnthropicKey    string  `json:"anthropic_key"`
+	MonthlyCapUSD   float64 `json:"monthly_cap_usd"`
+}
+
 type Metrics struct {
 	TotalDocuments   int     `json:"total_documents"`
 	NeedsReview      int     `json:"needs_review"`
@@ -224,6 +248,185 @@ func (s *Store) ListPipelines(ctx context.Context) ([]PipelineRecord, error) {
 		}
 		r.Enabled = enabled == 1
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeletePipeline(ctx context.Context, name string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM pipelines WHERE name = ?`, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) GetSettings(ctx context.Context) (RuntimeSettings, error) {
+	var cfg RuntimeSettings
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings`)
+	if err != nil {
+		return cfg, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return cfg, err
+		}
+		switch k {
+		case "default_provider":
+			cfg.DefaultProvider = v
+		case "api_base":
+			cfg.APIBase = v
+		case "api_key":
+			cfg.APIKey = v
+		case "api_model":
+			cfg.APIModel = v
+		case "gemini_key":
+			cfg.GeminiKey = v
+		case "anthropic_key":
+			cfg.AnthropicKey = v
+		case "monthly_cap_usd":
+			_, _ = fmt.Sscanf(v, "%f", &cfg.MonthlyCapUSD)
+		}
+	}
+	return cfg, rows.Err()
+}
+
+func (s *Store) SaveSettings(ctx context.Context, cfg RuntimeSettings) error {
+	now := nowUTC()
+	pairs := map[string]string{
+		"default_provider": strings.TrimSpace(cfg.DefaultProvider),
+		"api_base":         strings.TrimSpace(cfg.APIBase),
+		"api_key":          strings.TrimSpace(cfg.APIKey),
+		"api_model":        strings.TrimSpace(cfg.APIModel),
+		"gemini_key":       strings.TrimSpace(cfg.GeminiKey),
+		"anthropic_key":    strings.TrimSpace(cfg.AnthropicKey),
+		"monthly_cap_usd":  fmt.Sprintf("%.4f", cfg.MonthlyCapUSD),
+	}
+	for k, v := range pairs {
+		if _, err := s.db.ExecContext(ctx, `
+			INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+		`, k, v, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) MonthlySpendUSD(ctx context.Context) (float64, error) {
+	monthPrefix := time.Now().UTC().Format("2006-01") + "%"
+	var sum float64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(token_cost_usd), 0) FROM extractions WHERE created_at LIKE ?
+	`, monthPrefix).Scan(&sum)
+	return sum, err
+}
+
+func (s *Store) LookupApprovedField(ctx context.Context, targetPipeline, matchField, matchValue string) (map[string]any, bool, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT final_json FROM documents
+		WHERE pipeline_name = ? AND status IN (?, ?, ?)
+		ORDER BY updated_at DESC LIMIT 500
+	`, targetPipeline, StatusDelivered, StatusApprovedAuto, StatusApprovedHuman)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	want := strings.ToLower(strings.TrimSpace(matchValue))
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, false, err
+		}
+		var m map[string]any
+		if json.Unmarshal([]byte(raw), &m) == nil {
+			if val, ok := m[matchField]; ok && strings.ToLower(strings.TrimSpace(fmt.Sprint(val))) == want {
+				return m, true, nil
+			}
+		}
+	}
+	return nil, false, rows.Err()
+}
+
+func (s *Store) SaveEvalRun(ctx context.Context, rec EvalRunRecord) error {
+	resBytes, _ := json.Marshal(rec.Results)
+	if string(resBytes) == "null" {
+		resBytes = []byte("[]")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO eval_runs (
+			id, pipeline_name, provider, model, sample_count, field_accuracy,
+			validator_pass, total_cost_usd, avg_latency_ms, results_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, rec.ID, rec.PipelineName, rec.Provider, rec.Model, rec.SampleCount, rec.FieldAccuracy,
+		rec.ValidatorPass, rec.TotalCostUSD, rec.AvgLatencyMS, string(resBytes), nowUTC())
+	return err
+}
+
+func (s *Store) ListEvalRuns(ctx context.Context, pipelineName string, limit int) ([]EvalRunRecord, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	query := `
+		SELECT id, pipeline_name, provider, model, sample_count, field_accuracy,
+		       validator_pass, total_cost_usd, avg_latency_ms, results_json, created_at
+		FROM eval_runs
+	`
+	args := []any{}
+	if pipelineName != "" {
+		query += " WHERE pipeline_name = ?"
+		args = append(args, pipelineName)
+	}
+	query += " ORDER BY created_at DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]EvalRunRecord, 0)
+	for rows.Next() {
+		var r EvalRunRecord
+		var resRaw string
+		if err := rows.Scan(&r.ID, &r.PipelineName, &r.Provider, &r.Model, &r.SampleCount,
+			&r.FieldAccuracy, &r.ValidatorPass, &r.TotalCostUSD, &r.AvgLatencyMS, &resRaw, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(resRaw), &r.Results)
+		if r.Results == nil {
+			r.Results = []map[string]any{}
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListGoldenDocuments(ctx context.Context, pipelineName string, limit int) ([]DocumentRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
+		       status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
+		FROM documents
+		WHERE pipeline_name = ? AND status IN (?, ?, ?)
+		ORDER BY updated_at DESC LIMIT ?
+	`, pipelineName, StatusDelivered, StatusApprovedAuto, StatusApprovedHuman, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]DocumentRecord, 0)
+	for rows.Next() {
+		doc, err := scanDocument(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *doc)
 	}
 	return out, rows.Err()
 }

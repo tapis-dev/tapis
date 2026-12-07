@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,5 +124,40 @@ func TestIMAPSourcePollOnce(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Filename != "inv_001.pdf" || string(got[0].Bytes) != "PDF-SAMPLE-BYTES" {
 		t.Fatalf("unexpected IMAP attachments: %+v", got)
+	}
+}
+
+func TestS3SourcePollOnce(t *testing.T) {
+	var sawSig bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ") {
+			sawSig = true
+		}
+		if r.URL.Path == "/invoices/" {
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult>
+  <Contents><Key>2026/inv_77.pdf</Key><ETag>"abc"</ETag><Size>12</Size></Contents>
+</ListBucketResult>`))
+			return
+		}
+		if r.URL.Path == "/invoices/2026/inv_77.pdf" {
+			_, _ = w.Write([]byte("S3-PDF-BYTES"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	s3 := NewS3("supplier_invoices", srv.URL, "invoices", "2026/", "ap-southeast-1", "AKIA_TEST", "SECRET_TEST", time.Minute, []string{".pdf"})
+	var got []plugin.RawDocument
+	if err := s3.PollOnce(context.Background(), func(doc plugin.RawDocument) error {
+		got = append(got, doc)
+		return nil
+	}); err != nil {
+		t.Fatalf("S3 PollOnce: %v", err)
+	}
+	if !sawSig || len(got) != 1 || got[0].Filename != "inv_77.pdf" || string(got[0].Bytes) != "S3-PDF-BYTES" {
+		t.Fatalf("unexpected S3 result: sawSig=%v got=%+v", sawSig, got)
 	}
 }

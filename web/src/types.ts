@@ -49,9 +49,44 @@ export interface PipelineConfig {
   pipeline: string;
   version: number;
   description?: string;
+  raw_yaml?: string;
   source?: { type?: string; path?: string };
   sink?: { type?: string; path?: string; table?: string; url?: string };
   schema: Record<string, FieldSpec>;
+}
+
+export interface RuntimeSettingsView {
+  default_provider: string;
+  api_base: string;
+  api_model: string;
+  monthly_cap_usd: number;
+  monthly_spend_usd: number;
+  has_api_key: boolean;
+  has_gemini_key: boolean;
+  has_anthropic_key: boolean;
+}
+
+export interface EvalRunRecord {
+  id: string;
+  pipeline_name: string;
+  provider: string;
+  model: string;
+  sample_count: number;
+  field_accuracy: number;
+  validator_pass: number;
+  total_cost_usd: number;
+  avg_latency_ms: number;
+  results: Array<{
+    document_id: string;
+    filename: string;
+    field_accuracy?: number;
+    validator_pass?: boolean;
+    cost_usd?: number;
+    latency_ms?: number;
+    error?: string;
+    mismatches?: Array<{ field: string; expected: unknown; got: unknown }>;
+  }>;
+  created_at: string;
 }
 
 export interface DocumentDetail {

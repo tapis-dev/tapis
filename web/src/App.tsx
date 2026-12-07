@@ -9,6 +9,8 @@ import {
   Coins,
   Database,
   FileCheck2,
+  FileCode2,
+  FlaskConical,
   Inbox,
   Plus,
   RefreshCw,
@@ -16,6 +18,7 @@ import {
   ScanEye,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -24,6 +27,10 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { EvalView } from "./components/EvalView";
+import { PDFCanvasViewer } from "./components/PDFCanvasViewer";
+import { PipelinesView } from "./components/PipelinesView";
+import { SettingsView } from "./components/SettingsView";
 import type {
   BoundingBox,
   CorrectionRecord,
@@ -36,7 +43,7 @@ import type {
   ValidationError,
 } from "./types";
 
-type ActiveTab = "workbench" | "memory" | "deliveries";
+type ActiveTab = "workbench" | "memory" | "deliveries" | "pipelines" | "evals" | "settings";
 
 const ORDERED_FIELDS = [
   "vendor_name",
@@ -558,7 +565,13 @@ export default function App() {
       ? "Tapis Review Inbox"
       : activeTab === "memory"
       ? "Vendor Correction Flywheel"
-      : "Idempotent Sink Deliveries";
+      : activeTab === "deliveries"
+      ? "Idempotent Sink Deliveries"
+      : activeTab === "pipelines"
+      ? "YAML Pipeline Studio"
+      : activeTab === "evals"
+      ? "Golden Dataset Evals"
+      : "BYOK Providers & Settings";
 
   return (
     <div
@@ -630,6 +643,39 @@ export default function App() {
             onClick={() => setActiveTab("deliveries")}
           >
             <Database size={20} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`rail-btn ${activeTab === "pipelines" ? "active" : ""}`}
+            aria-label="YAML Pipeline Studio"
+            aria-current={activeTab === "pipelines" ? "page" : undefined}
+            title="Pipelines YAML Studio"
+            onClick={() => setActiveTab("pipelines")}
+          >
+            <FileCode2 size={20} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`rail-btn ${activeTab === "evals" ? "active" : ""}`}
+            aria-label="Golden Dataset Evals"
+            aria-current={activeTab === "evals" ? "page" : undefined}
+            title="Golden Evals"
+            onClick={() => setActiveTab("evals")}
+          >
+            <FlaskConical size={20} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`rail-btn ${activeTab === "settings" ? "active" : ""}`}
+            aria-label="BYOK Providers & Settings"
+            aria-current={activeTab === "settings" ? "page" : undefined}
+            title="Settings & BYOK"
+            onClick={() => setActiveTab("settings")}
+          >
+            <SlidersHorizontal size={20} aria-hidden="true" />
           </button>
         </div>
 
@@ -916,10 +962,18 @@ export default function App() {
 
                     <div className="canvas-stage">
                       {detail.document.content_type.includes("pdf") ? (
-                        <iframe
-                          title={`Preview of ${detail.document.filename}`}
-                          src={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
-                          style={{ width: "100%", height: "660px", border: 0, borderRadius: "6px" }}
+                        <PDFCanvasViewer
+                          url={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
+                          filename={detail.document.filename}
+                          zoom={zoom}
+                          rotation={rotation}
+                          boxes={boxesToRender}
+                          activeField={activeField}
+                          errorByField={errorByField}
+                          onSelectField={(field) => {
+                            setActiveField(field);
+                            document.getElementById(`field-${field}`)?.focus();
+                          }}
                         />
                       ) : (
                         <div
@@ -1293,6 +1347,21 @@ export default function App() {
               )}
             </div>
           </main>
+        ) : activeTab === "pipelines" ? (
+          <PipelinesView
+            pipelines={pipelines}
+            activePipeline={activePipeline}
+            onChanged={async (nextName) => {
+              const target = nextName || activePipeline;
+              if (nextName) setActivePipeline(nextName);
+              await fetchOverview(target, statusFilter, selectedId);
+            }}
+            onNotify={notify}
+          />
+        ) : activeTab === "evals" ? (
+          <EvalView activePipeline={activePipeline} onNotify={notify} />
+        ) : activeTab === "settings" ? (
+          <SettingsView activePipeline={activePipeline} onNotify={notify} />
         ) : (
           <main id="main-workspace" tabIndex={-1} className="page-main">
             <div className="panel-card">

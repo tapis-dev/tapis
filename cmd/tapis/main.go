@@ -13,16 +13,18 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/api"
 	"github.com/tapis-dev/tapis/internal/engine"
+	"github.com/tapis-dev/tapis/internal/eval"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/store"
 )
 
-var version = "0.1.0-dev"
+var version = "0.2.0-dev"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -46,6 +48,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "tapis ingest: %v\n", err)
 			os.Exit(1)
 		}
+	case "eval":
+		if err := runEval(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "tapis eval: %v\n", err)
+			os.Exit(1)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("tapis %s (tapis.dev)\n", version)
 	case "help", "-h", "--help":
@@ -63,13 +70,15 @@ func printUsage() {
 Usage:
   tapis up [flags]          Start Tapis server and embedded Visual HITL Review Workbench
   tapis validate <file...>  Validate one or more declarative pipeline YAML files
-  tapis ingest [flags]      Send a local file into a running Tapis pipeline
+  tapis ingest [flags]      Send a single file or whole directory (--dir) to a running Tapis server
+  tapis eval [flags]        Run golden-dataset regression eval against approved documents
   tapis version             Print version information
 
 Examples:
   tapis up --pipeline examples/pipelines/supplier_invoices.yaml
-  tapis validate examples/pipelines/supplier_invoices.yaml
-  tapis ingest --pipeline supplier_invoices --file ./invoice.pdf`)
+  tapis validate examples/pipelines/*.yaml
+  tapis ingest --pipeline supplier_invoices --dir ./invoices --concurrency 4
+  tapis eval --pipeline supplier_invoices --provider demo`)
 }
 
 type stringSliceFlag []string
@@ -124,6 +133,9 @@ func runUp(args []string) error {
 		fmt.Printf("  + pipeline loaded: %s (v%d, source=%s, %d validators, sink=%s)\n",
 			cfg.Pipeline, cfg.Version, cfg.Source.Type, len(cfg.Validators), cfg.Sink.Type)
 	}
+	if err := eng.LoadPersistedPipelines(ctx); err != nil {
+		return fmt.Errorf("load persisted pipelines: %w", err)
+	}
 	watchers := eng.StartSources(ctx)
 	if watchers > 0 {
 		fmt.Printf("  + background source watchers active: %d\n", watchers)
@@ -136,8 +148,12 @@ func runUp(args []string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	mode := "demo (set TAPIS_API_KEY for BYOK VLM)"
-	if strings.TrimSpace(os.Getenv("TAPIS_API_KEY")) != "" {
+	mode := "demo (configure BYOK in Settings UI or set GEMINI_API_KEY / ANTHROPIC_API_KEY / TAPIS_API_KEY)"
+	if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
+		mode = "BYOK Google Gemini"
+	} else if strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
+		mode = "BYOK Anthropic Claude"
+	} else if strings.TrimSpace(os.Getenv("TAPIS_API_KEY")) != "" {
 		mode = "BYOK OpenAI-compatible VLM"
 	}
 
@@ -168,6 +184,7 @@ func runUp(args []string) error {
 		return err
 	case <-sigCh:
 		fmt.Println("\nshutting down tapis...")
+		cancelSources()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return httpSrv.Shutdown(shutCtx)
@@ -192,56 +209,185 @@ func runValidate(args []string) error {
 func runIngest(args []string) error {
 	fs := flag.NewFlagSet("ingest", flag.ContinueOnError)
 	pipe := fs.String("pipeline", "supplier_invoices", "Target pipeline name")
-	filePath := fs.String("file", "", "Path to document file to ingest")
+	filePath := fs.String("file", "", "Path to a single document file to ingest")
+	dirPath := fs.String("dir", "", "Path to a directory of files for batch ingestion")
+	concurrency := fs.Int("concurrency", 4, "Parallel upload workers when using --dir")
 	serverURL := fs.String("server", "http://localhost:8080", "Running Tapis server URL")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*filePath) == "" {
-		return fmt.Errorf("--file is required")
+	if strings.TrimSpace(*filePath) == "" && strings.TrimSpace(*dirPath) == "" {
+		return fmt.Errorf("either --file or --dir is required")
 	}
 
-	raw, err := os.ReadFile(*filePath)
+	if *filePath != "" {
+		out, err := uploadSingleFile(*serverURL, *pipe, *filePath)
+		if err != nil {
+			return err
+		}
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, out, "", "  ") == nil {
+			fmt.Println(pretty.String())
+		} else {
+			fmt.Println(string(out))
+		}
+		return nil
+	}
+
+	// Parallel batch directory ingestion
+	entries, err := os.ReadDir(*dirPath)
 	if err != nil {
 		return err
 	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			files = append(files, filepath.Join(*dirPath, e.Name()))
+		}
+	}
+	if len(files) == 0 {
+		fmt.Printf("no files found in %s\n", *dirPath)
+		return nil
+	}
+	workers := *concurrency
+	if workers <= 0 {
+		workers = 1
+	}
 
+	jobs := make(chan string, len(files))
+	for _, f := range files {
+		jobs <- f
+	}
+	close(jobs)
+
+	var (
+		wg          sync.WaitGroup
+		mu          sync.Mutex
+		okCount     int
+		failedCount int
+	)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range jobs {
+				out, err := uploadSingleFile(*serverURL, *pipe, f)
+				mu.Lock()
+				if err != nil {
+					failedCount++
+					fmt.Printf("ERR  %s -> %v\n", filepath.Base(f), err)
+				} else {
+					okCount++
+					var res struct {
+						Document struct {
+							ID     string `json:"id"`
+							Status string `json:"status"`
+						} `json:"document"`
+						Deduplicated bool `json:"deduplicated"`
+					}
+					_ = json.Unmarshal(out, &res)
+					note := res.Document.Status
+					if res.Deduplicated {
+						note += " (dedup)"
+					}
+					fmt.Printf("OK   %s -> %s [%s]\n", filepath.Base(f), res.Document.ID, note)
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	fmt.Printf("\nBatch complete: %d ingested, %d failed (total %d)\n", okCount, failedCount, len(files))
+	if failedCount > 0 {
+		return fmt.Errorf("%d file(s) failed", failedCount)
+	}
+	return nil
+}
+
+func uploadSingleFile(serverURL, pipe, filePath string) ([]byte, error) {
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, err
+	}
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	part, err := mw.CreateFormFile("file", filepath.Base(*filePath))
+	part, err := mw.CreateFormFile("file", filepath.Base(filePath))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := part.Write(raw); err != nil {
-		return err
+		return nil, err
 	}
 	if err := mw.Close(); err != nil {
-		return err
+		return nil, err
 	}
 
-	endpoint := strings.TrimRight(*serverURL, "/") + "/api/v1/pipelines/" + *pipe + "/ingest"
+	endpoint := strings.TrimRight(serverURL, "/") + "/api/v1/pipelines/" + pipe + "/ingest"
 	req, err := http.NewRequest(http.MethodPost, endpoint, &buf)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	out, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(out)))
+	}
+	return out, nil
+}
+
+func runEval(args []string) error {
+	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
+	pipe := fs.String("pipeline", "supplier_invoices", "Pipeline name to evaluate")
+	dbPath := fs.String("db", "./data/tapis.db", "SQLite database path")
+	provider := fs.String("provider", "", "Override provider (demo | gemini | anthropic | openai_compat)")
+	model := fs.String("model", "", "Override model identifier")
+	limit := fs.Int("limit", 50, "Max golden documents to evaluate")
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
 
-	var pretty bytes.Buffer
-	if json.Indent(&pretty, out, "", "  ") == nil {
-		fmt.Println(pretty.String())
-	} else {
-		fmt.Println(string(out))
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		return err
 	}
+	defer st.Close()
+
+	eng := engine.New(st, engine.Options{
+		APIBase:      os.Getenv("TAPIS_API_BASE"),
+		APIKey:       os.Getenv("TAPIS_API_KEY"),
+		APIModel:     os.Getenv("TAPIS_MODEL"),
+		GeminiKey:    os.Getenv("GEMINI_API_KEY"),
+		AnthropicKey: os.Getenv("ANTHROPIC_API_KEY"),
+	})
+	ctx := context.Background()
+	if err := eng.LoadPersistedPipelines(ctx); err != nil {
+		return err
+	}
+	cfg, ok := eng.GetPipeline(*pipe)
+	if !ok {
+		return fmt.Errorf("pipeline %q not found in %s", *pipe, *dbPath)
+	}
+
+	ext, resolvedModel := eng.SelectExtractor(ctx, cfg, *provider, *model)
+	run, err := eval.RunGolden(ctx, st, cfg, ext, resolvedModel, *limit)
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("Tapis Golden Eval Run: %s\n", run.ID)
+	fmt.Printf("  pipeline        : %s\n", run.PipelineName)
+	fmt.Printf("  provider/model  : %s / %s\n", run.Provider, run.Model)
+	fmt.Printf("  golden samples  : %d\n", run.SampleCount)
+	fmt.Printf("  field accuracy  : %.1f%%\n", run.FieldAccuracy*100)
+	fmt.Printf("  validator pass  : %.1f%%\n", run.ValidatorPass*100)
+	fmt.Printf("  total cost      : $%.4f\n", run.TotalCostUSD)
+	fmt.Printf("  avg latency     : %dms\n", run.AvgLatencyMS)
 	return nil
 }

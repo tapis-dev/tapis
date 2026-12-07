@@ -12,8 +12,16 @@ import (
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
 
+// LookupFunc looks up an approved document in targetPipeline where matchField == matchValue.
+type LookupFunc func(targetPipeline, matchField, matchValue string) (map[string]any, bool, error)
+
 // Evaluate runs schema required/type checks and all deterministic validator rules.
 func Evaluate(cfg *pipeline.Config, data map[string]any) []plugin.ValidationError {
+	return EvaluateWithLookup(cfg, data, nil)
+}
+
+// EvaluateWithLookup runs all deterministic validators including cross-document 2-way/3-way lookups.
+func EvaluateWithLookup(cfg *pipeline.Config, data map[string]any, lookup LookupFunc) []plugin.ValidationError {
 	errs := make([]plugin.ValidationError, 0)
 
 	// 1. Schema required checks.
@@ -43,6 +51,8 @@ func Evaluate(cfg *pipeline.Config, data map[string]any) []plugin.ValidationErro
 			errs = append(errs, evalRegex(rule, data)...)
 		case "date_range":
 			errs = append(errs, evalDateRange(rule, data)...)
+		case "lookup":
+			errs = append(errs, evalLookup(rule, data, lookup)...)
 		}
 	}
 
@@ -199,6 +209,53 @@ func evalDateRange(rule pipeline.ValidatorRule, data map[string]any) []plugin.Va
 				Field:   rule.Field,
 				Message: fallbackMsg(rule.Message, fmt.Sprintf("Date %s is too far in the future", s)),
 			}}
+		}
+	}
+	return nil
+}
+
+func evalLookup(rule pipeline.ValidatorRule, data map[string]any, lookup LookupFunc) []plugin.ValidationError {
+	if lookup == nil {
+		return nil
+	}
+	raw, ok := data[rule.Field]
+	if !ok || isEmptyValue(raw) {
+		return nil
+	}
+	valStr := strings.TrimSpace(fmt.Sprint(raw))
+	matchedDoc, found, err := lookup(rule.TargetPipeline, rule.MatchField, valStr)
+	if err != nil {
+		return []plugin.ValidationError{{
+			Rule:    rule.Name,
+			Field:   rule.Field,
+			Message: fmt.Sprintf("Cross-doc lookup failed: %v", err),
+		}}
+	}
+	if !found {
+		return []plugin.ValidationError{{
+			Rule:    rule.Name,
+			Field:   rule.Field,
+			Message: fallbackMsg(rule.Message, fmt.Sprintf("No approved record in %q matching %s=%q", rule.TargetPipeline, rule.MatchField, valStr)),
+		}}
+	}
+	if rule.CompareField != "" && rule.CompareTarget != "" {
+		lhs, ok1 := toFloat(data[rule.CompareField])
+		rhs, ok2 := toFloat(matchedDoc[rule.CompareTarget])
+		if ok1 && ok2 && rhs != 0 {
+			pctDiff := math.Abs(lhs-rhs) / math.Abs(rhs) * 100.0
+			tol := rule.TolerancePct
+			if tol <= 0 {
+				tol = 0.01
+			}
+			if pctDiff > tol {
+				return []plugin.ValidationError{{
+					Rule:    rule.Name,
+					Field:   rule.CompareField,
+					Message: fmt.Sprintf("%s (%s=%.2f vs %s.%s=%.2f, variance %.2f%% > %.2f%%)",
+						fallbackMsg(rule.Message, "Cross-document value mismatch"),
+						rule.CompareField, lhs, rule.TargetPipeline, rule.CompareTarget, rhs, pctDiff, tol),
+				}}
+			}
 		}
 	}
 	return nil

@@ -82,11 +82,20 @@ export TAPIS_MODEL="gpt-4o-mini"
 ## CLI Commands
 
 ```bash
-tapis up [--addr :8080] [--db ./tapis.db] [--pipeline examples/pipelines/supplier_invoices.yaml]
-tapis validate examples/pipelines/supplier_invoices.yaml
+tapis up [--addr :8080] [--db ./data/tapis.db] [--pipeline examples/pipelines/supplier_invoices.yaml]
+tapis validate examples/pipelines/*.yaml
 tapis ingest --pipeline supplier_invoices --file ./invoice.pdf [--server http://localhost:8080]
+tapis ingest --pipeline supplier_invoices --dir ./invoices --concurrency 4 [--server http://localhost:8080]
+tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-2.5-flash]
 tapis version
 ```
+
+## SDKs & Integrations
+
+- **TypeScript / JavaScript SDK** (zero dependencies): [`sdk/typescript/`](sdk/typescript/)
+- **Python SDK** (zero dependencies): [`sdk/python/`](sdk/python/)
+- **Inbound Email Webhook**: `POST /api/v1/pipelines/{name}/inbound-email` (Postmark / Resend / Mailgun / generic base64 JSON attachments)
+- **Homebrew Formula**: [`packaging/homebrew/tapis.rb`](packaging/homebrew/tapis.rb)
 
 ## Declarative Pipeline YAML
 

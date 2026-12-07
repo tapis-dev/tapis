@@ -1,0 +1,6 @@
+[project]
+name = "tapis-sdk"
+version = "0.1.0"
+description = "Zero-dependency Python SDK for Tapis (tapis.dev)"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }

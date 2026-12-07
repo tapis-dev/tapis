@@ -78,6 +78,34 @@ func (e *Engine) RegisterPipeline(ctx context.Context, cfg *pipeline.Config) err
 	return nil
 }
 
+func (e *Engine) DeletePipeline(ctx context.Context, name string) error {
+	if err := e.store.DeletePipeline(ctx, name); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	delete(e.pipelines, name)
+	e.mu.Unlock()
+	return nil
+}
+
+func (e *Engine) LoadPersistedPipelines(ctx context.Context) error {
+	recs, err := e.store.ListPipelines(ctx)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, r := range recs {
+		if _, already := e.pipelines[r.Name]; already {
+			continue
+		}
+		if cfg, err := pipeline.Parse([]byte(r.ConfigYAML)); err == nil {
+			e.pipelines[cfg.Pipeline] = cfg
+		}
+	}
+	return nil
+}
+
 func (e *Engine) GetPipeline(name string) (*pipeline.Config, bool) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -96,38 +124,60 @@ func (e *Engine) ListPipelines() []*pipeline.Config {
 	return out
 }
 
-func (e *Engine) selectExtractor(cfg *pipeline.Config, overrideModel string) plugin.ExtractorPlugin {
-	model := cfg.Extractor.Model
-	if strings.TrimSpace(overrideModel) != "" {
-		model = overrideModel
-	} else if strings.TrimSpace(e.opts.APIModel) != "" {
-		model = e.opts.APIModel
+// SelectExtractor resolves the active ExtractorPlugin honoring persisted runtime BYOK settings.
+func (e *Engine) SelectExtractor(ctx context.Context, cfg *pipeline.Config, overrideProvider, overrideModel string) (plugin.ExtractorPlugin, string) {
+	rt, _ := e.store.GetSettings(ctx)
+
+	provider := firstNonEmpty(overrideProvider, cfg.Extractor.Provider)
+	if provider == "auto" && strings.TrimSpace(rt.DefaultProvider) != "" {
+		provider = rt.DefaultProvider
 	}
+	model := firstNonEmpty(overrideModel, rt.APIModel, e.opts.APIModel, cfg.Extractor.Model)
+	apiBase := firstNonEmpty(rt.APIBase, e.opts.APIBase)
+	apiKey := firstNonEmpty(rt.APIKey, e.opts.APIKey)
+	geminiKey := firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), apiKey)
+	anthropicKey := firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY"), apiKey)
 
-	geminiKey := firstNonEmpty(e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), e.opts.APIKey)
-	anthropicKey := firstNonEmpty(e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY"), e.opts.APIKey)
-
-	switch cfg.Extractor.Provider {
+	switch provider {
 	case "demo":
-		return extractor.NewDemo()
+		return extractor.NewDemo(), "tapis-demo-v1"
 	case "gemini":
-		return extractor.NewGemini(e.opts.APIBase, geminiKey, model)
+		if model == "" || strings.HasPrefix(model, "gpt-") {
+			model = "gemini-2.5-flash"
+		}
+		return extractor.NewGemini(apiBase, geminiKey, model), model
 	case "anthropic":
-		return extractor.NewAnthropic(e.opts.APIBase, anthropicKey, model)
+		if model == "" || strings.HasPrefix(model, "gpt-") {
+			model = "claude-sonnet-4-5"
+		}
+		return extractor.NewAnthropic(apiBase, anthropicKey, model), model
 	case "openai_compat":
-		return extractor.NewOpenAICompat(e.opts.APIBase, e.opts.APIKey, model)
+		return extractor.NewOpenAICompat(apiBase, apiKey, model), model
 	default: // "auto"
-		if strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
-			return extractor.NewGemini("", firstNonEmpty(e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), model)
+		if strings.TrimSpace(rt.GeminiKey) != "" || strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
+			gmModel := model
+			if gmModel == "" || strings.HasPrefix(gmModel, "gpt-") {
+				gmModel = "gemini-2.5-flash"
+			}
+			return extractor.NewGemini("", firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), gmModel), gmModel
 		}
-		if strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
-			return extractor.NewAnthropic("", firstNonEmpty(e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), model)
+		if strings.TrimSpace(rt.AnthropicKey) != "" || strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
+			antModel := model
+			if antModel == "" || strings.HasPrefix(antModel, "gpt-") {
+				antModel = "claude-sonnet-4-5"
+			}
+			return extractor.NewAnthropic("", firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), antModel), antModel
 		}
-		if strings.TrimSpace(e.opts.APIKey) != "" {
-			return extractor.NewOpenAICompat(e.opts.APIBase, e.opts.APIKey, model)
+		if strings.TrimSpace(apiKey) != "" {
+			return extractor.NewOpenAICompat(apiBase, apiKey, model), model
 		}
-		return extractor.NewDemo()
+		return extractor.NewDemo(), "tapis-demo-v1"
 	}
+}
+
+func (e *Engine) selectExtractor(cfg *pipeline.Config, overrideModel string) plugin.ExtractorPlugin {
+	ext, _ := e.SelectExtractor(context.Background(), cfg, "", overrideModel)
+	return ext
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -209,7 +259,17 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		hints, _ = e.store.ListVendorHints(ctx, cfg.Pipeline, doc.VendorKey, 3)
 	}
 
-	extPlugin := e.selectExtractor(cfg, overrideModel)
+	extPlugin, _ := e.SelectExtractor(ctx, cfg, "", overrideModel)
+
+	// Enforce monthly extraction spend guardrail before calling paid VLM providers.
+	if extPlugin.Name() != "demo" {
+		if rt, err := e.store.GetSettings(ctx); err == nil && rt.MonthlyCapUSD > 0 {
+			if spent, err := e.store.MonthlySpendUSD(ctx); err == nil && spent >= rt.MonthlyCapUSD {
+				return nil, fmt.Errorf("monthly extraction spend cap reached ($%.4f / $%.4f)", spent, rt.MonthlyCapUSD)
+			}
+		}
+	}
+
 	res, err := extPlugin.Extract(ctx, plugin.RawDocument{
 		ID:          doc.ID,
 		Pipeline:    cfg.Pipeline,
@@ -227,8 +287,11 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	vendorKey := deriveVendorKey(res.Data)
 	idemKey := cfg.RenderIdempotencyKey(res.Data, doc.ID)
 
-	// Run deterministic validators.
-	valErrs := validator.Evaluate(cfg, res.Data)
+	// Run deterministic validators (including cross-document 2-way/3-way lookups).
+	lookup := func(targetPipe, matchField, matchVal string) (map[string]any, bool, error) {
+		return e.store.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
+	}
+	valErrs := validator.EvaluateWithLookup(cfg, res.Data, lookup)
 
 	// Check business-key duplicate across non-rejected documents.
 	if dup, err := e.store.HasOtherDocumentWithIdempotencyKey(ctx, cfg.Pipeline, idemKey, doc.ID); err == nil && dup {
@@ -297,7 +360,10 @@ func (e *Engine) ApproveHuman(ctx context.Context, docID string, editedData map[
 	if editedData == nil {
 		editedData = doc.FinalData
 	}
-	valErrs := validator.Evaluate(cfg, editedData)
+	lookup := func(targetPipe, matchField, matchVal string) (map[string]any, bool, error) {
+		return e.store.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
+	}
+	valErrs := validator.EvaluateWithLookup(cfg, editedData, lookup)
 	if len(valErrs) > 0 && !force {
 		return nil, &ValidationFailedError{Errors: valErrs}
 	}
@@ -501,6 +567,17 @@ func (e *Engine) StartSources(ctx context.Context) int {
 			}
 			src = source.NewIMAP(cfg.Pipeline, cfg.Source.IMAPHost, cfg.Source.IMAPPort,
 				cfg.Source.IMAPUsername, pass, cfg.Source.IMAPMailbox, useTLS, interval, cfg.Source.Accept)
+		case "s3":
+			ak := ""
+			sk := ""
+			if cfg.Source.S3AccessKeyEnv != "" {
+				ak = os.Getenv(cfg.Source.S3AccessKeyEnv)
+			}
+			if cfg.Source.S3SecretKeyEnv != "" {
+				sk = os.Getenv(cfg.Source.S3SecretKeyEnv)
+			}
+			src = source.NewS3(cfg.Pipeline, cfg.Source.S3Endpoint, cfg.Source.S3Bucket, cfg.Source.S3Prefix,
+				cfg.Source.S3Region, ak, sk, interval, cfg.Source.Accept)
 		default:
 			continue
 		}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,9 @@ import (
 	"strings"
 
 	"github.com/tapis-dev/tapis/internal/engine"
+	"github.com/tapis-dev/tapis/internal/eval"
+	"github.com/tapis-dev/tapis/internal/pipeline"
+	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/store"
 	"github.com/tapis-dev/tapis/internal/webui"
 )
@@ -47,8 +51,11 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/pipelines", s.handleListPipelines)
+	s.mux.HandleFunc("POST /api/v1/pipelines", s.handleUpsertPipeline)
+	s.mux.HandleFunc("DELETE /api/v1/pipelines/{name}", s.handleDeletePipeline)
 	s.mux.HandleFunc("GET /api/v1/metrics", s.handleMetrics)
 	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/ingest", s.handleIngest)
+	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/inbound-email", s.handleInboundEmail)
 	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/sample", s.handleLoadSample)
 	s.mux.HandleFunc("GET /api/v1/documents", s.handleListDocuments)
 	s.mux.HandleFunc("GET /api/v1/documents/{id}", s.handleGetDocument)
@@ -60,6 +67,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/deliveries", s.handleListDeliveries)
 	s.mux.HandleFunc("GET /api/v1/corrections", s.handleListCorrections)
 	s.mux.HandleFunc("DELETE /api/v1/corrections/{id}", s.handleDeleteCorrection)
+	s.mux.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
+	s.mux.HandleFunc("PUT /api/v1/settings", s.handleSaveSettings)
+	s.mux.HandleFunc("POST /api/v1/settings/test", s.handleTestProvider)
+	s.mux.HandleFunc("GET /api/v1/eval/runs", s.handleListEvalRuns)
+	s.mux.HandleFunc("POST /api/v1/eval/run", s.handleRunEval)
 
 	// Embedded Visual HITL Review Workbench
 	s.mux.Handle("/", webui.Handler())
@@ -331,6 +343,253 @@ func (s *Server) handleDeleteCorrection(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+func (s *Server) handleUpsertPipeline(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		YAML string `json:"yaml"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 512<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	cfg, err := pipeline.Parse([]byte(req.YAML))
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.engine.RegisterPipeline(r.Context(), cfg); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pipeline": cfg})
+}
+
+func (s *Server) handleDeletePipeline(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	err := s.engine.DeletePipeline(r.Context(), name)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "pipeline not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
+}
+
+// handleInboundEmail accepts Postmark / Resend / Mailgun / generic JSON webhooks containing base64 attachments.
+func (s *Server) handleInboundEmail(w http.ResponseWriter, r *http.Request) {
+	pipelineName := r.PathValue("name")
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+
+	var req struct {
+		From        string `json:"from"`
+		FromCap     string `json:"From"`
+		Subject     string `json:"subject"`
+		SubjectCap  string `json:"Subject"`
+		Attachments []struct {
+			Name        string `json:"name"`
+			NameCap     string `json:"Name"`
+			Filename    string `json:"filename"`
+			ContentType string `json:"content_type"`
+			ContentCap  string `json:"ContentType"`
+			Content     string `json:"content"`
+			ContentCapB string `json:"Content"`
+		} `json:"attachments"`
+		AttachmentsCap []struct {
+			Name        string `json:"Name"`
+			ContentType string `json:"ContentType"`
+			Content     string `json:"Content"`
+		} `json:"Attachments"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid inbound email json: "+err.Error())
+		return
+	}
+
+	from := req.From
+	if from == "" {
+		from = req.FromCap
+	}
+	subject := req.Subject
+	if subject == "" {
+		subject = req.SubjectCap
+	}
+
+	type att struct{ name, ct, b64 string }
+	var all []att
+	for _, a := range req.Attachments {
+		name := a.Filename
+		if name == "" {
+			name = a.Name
+		}
+		if name == "" {
+			name = a.NameCap
+		}
+		ct := a.ContentType
+		if ct == "" {
+			ct = a.ContentCap
+		}
+		b64 := a.Content
+		if b64 == "" {
+			b64 = a.ContentCapB
+		}
+		if name != "" && b64 != "" {
+			all = append(all, att{name, ct, b64})
+		}
+	}
+	for _, a := range req.AttachmentsCap {
+		if a.Name != "" && a.Content != "" {
+			all = append(all, att{a.Name, a.ContentType, a.Content})
+		}
+	}
+	if len(all) == 0 {
+		writeError(w, http.StatusBadRequest, "no base64 attachments found in inbound email payload")
+		return
+	}
+
+	ingested := make([]*engine.DocumentDetail, 0, len(all))
+	for _, a := range all {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a.b64))
+		if err != nil {
+			continue
+		}
+		ct := a.ct
+		if ct == "" {
+			ct = detectContentType(a.name, raw)
+		}
+		detail, err := s.engine.Ingest(r.Context(), pipelineName, a.name, ct, raw, map[string]string{
+			"origin":  "inbound_email_webhook",
+			"from":    from,
+			"subject": subject,
+		})
+		if err == nil {
+			ingested = append(ingested, detail)
+		}
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ingested_count": len(ingested),
+		"documents":      ingested,
+	})
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.store.GetSettings(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	spend, _ := s.store.MonthlySpendUSD(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"default_provider":   cfg.DefaultProvider,
+		"api_base":           cfg.APIBase,
+		"api_model":          cfg.APIModel,
+		"monthly_cap_usd":    cfg.MonthlyCapUSD,
+		"monthly_spend_usd":  spend,
+		"has_api_key":        cfg.APIKey != "" || os.Getenv("TAPIS_API_KEY") != "",
+		"has_gemini_key":     cfg.GeminiKey != "" || os.Getenv("GEMINI_API_KEY") != "",
+		"has_anthropic_key":  cfg.AnthropicKey != "" || os.Getenv("ANTHROPIC_API_KEY") != "",
+	})
+}
+
+func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
+	existing, _ := s.store.GetSettings(r.Context())
+	var req store.RuntimeSettings
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	// Preserve existing secrets when omitted in UI updates.
+	if req.APIKey == "" {
+		req.APIKey = existing.APIKey
+	}
+	if req.GeminiKey == "" {
+		req.GeminiKey = existing.GeminiKey
+	}
+	if req.AnthropicKey == "" {
+		req.AnthropicKey = existing.AnthropicKey
+	}
+	if err := s.store.SaveSettings(r.Context(), req); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.handleGetSettings(w, r)
+}
+
+func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Provider string `json:"provider"`
+		Model    string `json:"model"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req)
+	pipes := s.engine.ListPipelines()
+	var cfg *pipeline.Config
+	if len(pipes) > 0 {
+		cfg = pipes[0]
+	} else {
+		cfg = &pipeline.Config{Pipeline: "test", Extractor: pipeline.ExtractorConfig{Provider: "demo"}}
+	}
+	ext, model := s.engine.SelectExtractor(r.Context(), cfg, req.Provider, req.Model)
+	res, err := ext.Extract(r.Context(), plugin.RawDocument{
+		ID:          "probe_1",
+		Pipeline:    cfg.Pipeline,
+		Filename:    "probe.txt",
+		ContentType: "text/plain",
+		Bytes:       []byte("Vendor: Acme Corp\nInvoice: INV-001\nDate: 2026-12-01\nSubtotal: 100.00\nTax: 0.00\nTotal: 100.00"),
+	}, cfg.SchemaAsMap(), nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"ok":       false,
+			"provider": ext.Name(),
+			"model":    model,
+			"error":    err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"provider":   ext.Name(),
+		"model":      res.Model,
+		"latency_ms": res.LatencyMS,
+	})
+}
+
+func (s *Server) handleListEvalRuns(w http.ResponseWriter, r *http.Request) {
+	pipe := strings.TrimSpace(r.URL.Query().Get("pipeline"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	runs, err := s.store.ListEvalRuns(r.Context(), pipe, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+}
+
+func (s *Server) handleRunEval(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Pipeline string `json:"pipeline"`
+		Provider string `json:"provider"`
+		Model    string `json:"model"`
+		Limit    int    `json:"limit"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	cfg, ok := s.engine.GetPipeline(req.Pipeline)
+	if !ok {
+		writeError(w, http.StatusNotFound, "pipeline not found")
+		return
+	}
+	ext, model := s.engine.SelectExtractor(r.Context(), cfg, req.Provider, req.Model)
+	run, err := eval.RunGolden(r.Context(), s.store, cfg, ext, model, req.Limit)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, run)
 }
 
 func detectContentType(filename string, raw []byte) string {

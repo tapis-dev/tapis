@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,9 +28,13 @@ func NewFromConfig(pipelineName string, cfg pipeline.SinkConfig) (plugin.SinkPlu
 	case "csv":
 		return NewCSV(cfg.Path, cfg.Columns), nil
 	case "webhook":
-		return NewWebhook(cfg.URL, cfg.Headers), nil
+		secret := ""
+		if cfg.SecretEnv != "" {
+			secret = os.Getenv(cfg.SecretEnv)
+		}
+		return NewWebhook(cfg.URL, cfg.Headers, secret), nil
 	case "postgres":
-		return NewPostgres(cfg.DSN, cfg.DSNEnv, cfg.Table, pipelineName)
+		return NewPostgresFromConfig(pipelineName, cfg)
 	default:
 		return nil, fmt.Errorf("unsupported sink type %q", cfg.Type)
 	}
@@ -108,17 +115,24 @@ func (s *JSONLSink) hasKey(key string) (bool, error) {
 	return false, sc.Err()
 }
 
-// WebhookSink delivers validated records via HTTP POST with an Idempotency-Key header.
+// WebhookSink delivers validated records via HTTP POST with Idempotency-Key
+// and optional HMAC-SHA256 signing (X-Tapis-Signature).
 type WebhookSink struct {
 	URL     string
 	Headers map[string]string
+	Secret  string
 	Client  *http.Client
 }
 
-func NewWebhook(url string, headers map[string]string) *WebhookSink {
+func NewWebhook(url string, headers map[string]string, secret ...string) *WebhookSink {
+	sec := ""
+	if len(secret) > 0 {
+		sec = secret[0]
+	}
 	return &WebhookSink{
 		URL:     url,
 		Headers: headers,
+		Secret:  sec,
 		Client:  &http.Client{Timeout: 20 * time.Second},
 	}
 }
@@ -140,6 +154,11 @@ func (w *WebhookSink) Deliver(ctx context.Context, idempotencyKey string, data m
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", idempotencyKey)
+	if w.Secret != "" {
+		mac := hmac.New(sha256.New, []byte(w.Secret))
+		_, _ = mac.Write(body)
+		req.Header.Set("X-Tapis-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
 	for k, v := range w.Headers {
 		req.Header.Set(k, v)
 	}
