@@ -36,7 +36,8 @@
 - **Keyboard-first Visual Review Workbench**: Inspect the source document side-by-side with flagged fields pinned at the top. Navigate with `Tab`, approve with `Cmd/Ctrl + Enter`, and reject with `Cmd/Ctrl + Backspace`.
 - **Vendor Correction Flywheel**: Every human fix is recorded per vendor fingerprint and injected as targeted few-shot hints on future documents from the same vendor, driving up Straight-Through Processing (STP) rate automatically.
 - **Single-binary, zero-CGO self-hosting**: Pure Go + embedded SQLite (WAL mode) + embedded React UI. Run `tapis up` and open `http://localhost:8080` in seconds.
-- **Pluggable core interfaces**: Clean Go interfaces (`SourcePlugin`, `ExtractorPlugin`, `ValidatorPlugin`, `SinkPlugin`) make it easy to add custom sources, local models, or ERP sinks.
+- **Native multimodal BYOK extractors**: Built-in adapters for **Gemini** (native PDF/image), **Anthropic** (native PDF/image), **OpenAI-compatible** (OpenAI, OpenRouter, Ollama, vLLM), plus a zero-API-key Demo extractor and automatic `fallback_model` escalation.
+- **Production sources & idempotent sinks**: Ingest via Web drag-and-drop, REST API, `tapis ingest`, local `folder` watch, or `email_imap` attachment polling; deliver idempotently to `postgres`, `webhook`, `csv`, or `jsonl` with 1-click dead-letter replay.
 
 ## Quickstart (30 Seconds)
 
@@ -64,11 +65,18 @@ docker compose up --build
 Tapis works with any OpenAI-compatible vision endpoint (OpenAI, Gemini OpenAI-compat, OpenRouter, or local Ollama):
 
 ```bash
+# Option A: Google Gemini (native PDF & image vision)
+export GEMINI_API_KEY="AIza..."
+
+# Option B: Anthropic Claude (native PDF & image vision)
+export ANTHROPIC_API_KEY="sk-ant-..."
+
+# Option C: OpenAI / OpenRouter / local Ollama (OpenAI-compatible)
 export TAPIS_API_BASE="https://api.openai.com/v1"
 export TAPIS_API_KEY="sk-..."
 export TAPIS_MODEL="gpt-4o-mini"
 
-./bin/tapis up --pipeline examples/pipelines/supplier_invoices.yaml
+./bin/tapis up
 ```
 
 ## CLI Commands

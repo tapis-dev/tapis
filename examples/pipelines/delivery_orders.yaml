@@ -1,0 +1,64 @@
+pipeline: delivery_orders
+version: 1
+description: "Extract multilingual delivery orders (DO), verify carton quantity totals, and sync idempotently."
+
+source:
+  type: upload
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  use_vendor_memory: true
+
+schema:
+  vendor_name:
+    type: string
+    required: true
+    description: "Supplier or logistics sender name"
+  do_number:
+    type: string
+    required: true
+    description: "Delivery Order reference number"
+  po_number:
+    type: string
+    required: true
+    description: "Matching Purchase Order reference"
+  delivery_date:
+    type: date
+    required: true
+    description: "Delivery date in YYYY-MM-DD"
+  line_items:
+    type: array
+    description: "Delivered SKU lines"
+    items:
+      description: { type: string }
+      qty: { type: number }
+      unit_price: { type: number }
+      amount: { type: number }
+  total_qty:
+    type: number
+    required: true
+    description: "Total delivered carton or unit quantity"
+
+validators:
+  - name: qty_sum_match
+    type: sum_match
+    array_field: line_items
+    item_field: qty
+    target_field: total_qty
+    tolerance: 0.001
+    message: "Line item quantities do not sum to total_qty"
+  - name: positive_qty
+    type: gt
+    field: total_qty
+    value: 0
+    message: "Total delivered quantity must be greater than zero"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+
+sink:
+  type: jsonl
+  path: ./data/delivered_dos.jsonl
+  idempotency_key: "{{vendor_name}}:{{do_number}}"

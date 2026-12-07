@@ -43,28 +43,7 @@ func (e *OpenAICompatExtractor) Name() string { return "openai_compat" }
 
 func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocument, schema map[string]any, hints []plugin.CorrectionHint) (plugin.ExtractionResult, error) {
 	start := time.Now()
-	schemaJSON, _ := json.MarshalIndent(schema, "", "  ")
-
-	var hintBuilder strings.Builder
-	if len(hints) > 0 {
-		hintBuilder.WriteString("\nHistorical human corrections for this vendor (follow these rules strictly):\n")
-		for i, h := range hints {
-			fmt.Fprintf(&hintBuilder, "%d. Vendor=%q Field=%q: previously extracted %v, corrected to %v.", i+1, h.VendorKey, h.Field, h.BeforeValue, h.AfterValue)
-			if strings.TrimSpace(h.Note) != "" {
-				fmt.Fprintf(&hintBuilder, " Reviewer note: %s", h.Note)
-			}
-			hintBuilder.WriteString("\n")
-		}
-	}
-
-	systemPrompt := fmt.Sprintf(`You are Tapis, a strict structured document extractor.
-Extract fields matching the exact schema below. Return ONLY valid JSON with two top-level keys:
-- "data": object matching the schema
-- "confidences": object mapping each top-level schema field name to a float between 0.0 and 1.0
-
-Schema:
-%s
-%s`, string(schemaJSON), hintBuilder.String())
+	systemPrompt := buildSystemPrompt(schema, hints)
 
 	userContent := buildUserContent(doc)
 	payload := map[string]any{
@@ -122,38 +101,18 @@ Schema:
 		return plugin.ExtractionResult{}, fmt.Errorf("empty completion choices")
 	}
 
-	var parsed struct {
-		Data        map[string]any     `json:"data"`
-		Confidences map[string]float64 `json:"confidences"`
-	}
-	content := strings.TrimSpace(completion.Choices[0].Message.Content)
-	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
-		return plugin.ExtractionResult{}, fmt.Errorf("decode extractor json: %w", err)
-	}
-	if parsed.Data == nil {
-		parsed.Data = map[string]any{}
-	}
-	if parsed.Confidences == nil {
-		parsed.Confidences = map[string]float64{}
-	}
-	minConf := 1.0
-	if len(parsed.Confidences) == 0 {
-		minConf = 0.85
-	} else {
-		for _, c := range parsed.Confidences {
-			if c < minConf {
-				minConf = c
-			}
-		}
+	data, confs, bboxes, minConf, err := parseStructuredJSON(completion.Choices[0].Message.Content)
+	if err != nil {
+		return plugin.ExtractionResult{}, err
 	}
 
-	// Conservative rough token cost estimate for visibility (per 1M tokens).
 	estCost := float64(completion.Usage.PromptTokens)*0.0000003 + float64(completion.Usage.CompletionTokens)*0.0000012
 
 	return plugin.ExtractionResult{
 		Model:         e.Model,
-		Data:          parsed.Data,
-		Confidences:   parsed.Confidences,
+		Data:          data,
+		Confidences:   confs,
+		BoundingBoxes: bboxes,
 		MinConfidence: minConf,
 		TokenCostUSD:  estCost,
 		LatencyMS:     time.Since(start).Milliseconds(),

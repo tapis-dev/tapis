@@ -19,16 +19,19 @@ import (
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/sink"
+	"github.com/tapis-dev/tapis/internal/source"
 	"github.com/tapis-dev/tapis/internal/store"
 	"github.com/tapis-dev/tapis/internal/validator"
 )
 
 // Options configures the Tapis orchestrator runtime.
 type Options struct {
-	DataDir  string
-	APIBase  string
-	APIKey   string
-	APIModel string
+	DataDir      string
+	APIBase      string
+	APIKey       string
+	APIModel     string
+	GeminiKey    string
+	AnthropicKey string
 }
 
 // DocumentDetail bundles a document with its latest extraction and pipeline schema.
@@ -101,17 +104,39 @@ func (e *Engine) selectExtractor(cfg *pipeline.Config, overrideModel string) plu
 		model = e.opts.APIModel
 	}
 
+	geminiKey := firstNonEmpty(e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), e.opts.APIKey)
+	anthropicKey := firstNonEmpty(e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY"), e.opts.APIKey)
+
 	switch cfg.Extractor.Provider {
 	case "demo":
 		return extractor.NewDemo()
+	case "gemini":
+		return extractor.NewGemini(e.opts.APIBase, geminiKey, model)
+	case "anthropic":
+		return extractor.NewAnthropic(e.opts.APIBase, anthropicKey, model)
 	case "openai_compat":
 		return extractor.NewOpenAICompat(e.opts.APIBase, e.opts.APIKey, model)
 	default: // "auto"
+		if strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
+			return extractor.NewGemini("", firstNonEmpty(e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), model)
+		}
+		if strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
+			return extractor.NewAnthropic("", firstNonEmpty(e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), model)
+		}
 		if strings.TrimSpace(e.opts.APIKey) != "" {
 			return extractor.NewOpenAICompat(e.opts.APIBase, e.opts.APIKey, model)
 		}
 		return extractor.NewDemo()
 	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // Ingest stores a raw document, deduplicates by SHA-256, runs extraction + deterministic
@@ -232,6 +257,16 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	}
 
 	autoApprove := len(valErrs) == 0 && res.MinConfidence >= cfg.Routing.MinConfidence
+
+	// Automatic fallback escalation: if primary real VLM struggled and fallback_model is configured,
+	// try once with the stronger fallback model before routing to human review.
+	if !autoApprove && attempt == 1 && strings.TrimSpace(overrideModel) == "" &&
+		strings.TrimSpace(cfg.Extractor.FallbackModel) != "" && extPlugin.Name() != "demo" {
+		if fbDetail, fbErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, cfg.Extractor.FallbackModel); fbErr == nil {
+			return fbDetail, nil
+		}
+	}
+
 	if !autoApprove {
 		if err := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusNeedsReview, vendorKey, idemKey, res.Data, ""); err != nil {
 			return nil, err
@@ -343,30 +378,51 @@ func (e *Engine) Reextract(ctx context.Context, docID, overrideModel string) (*D
 	return e.processExtraction(ctx, cfg, doc, raw, attempt, overrideModel)
 }
 
-// LoadSampleInvoice generates and ingests a realistic sample invoice SVG so first-time
-// users can experience the full HITL review + Vendor Correction Flywheel in 1 click.
+// LoadSampleInvoice generates and ingests a realistic sample document SVG tailored to the
+// requested pipeline so first-time users can experience HITL review + Vendor Correction Flywheel.
 func (e *Engine) LoadSampleInvoice(ctx context.Context, pipelineName string) (*DocumentDetail, error) {
 	dateStr := time.Now().UTC().Format("2006-01-02")
-	// Check if vendor memory already exists; if so, generate invoice #0892 to demonstrate auto-STP!
-	hints, _ := e.store.ListVendorHints(ctx, pipelineName, "abc_trading_sdn_bhd", 1)
-	if len(hints) > 0 {
-		suffix := newID("s")[2:6]
-		invNo := "INV-2026-0892-" + strings.ToUpper(suffix)
-		svg := extractor.RenderSampleInvoiceSVG(invNo, dateStr, false)
-		return e.Ingest(ctx, pipelineName, fmt.Sprintf("sample_0892_%s.svg", suffix), "image/svg+xml", svg, map[string]string{
-			"origin": "sample_flywheel_demo",
+	suffix := newID("s")[2:6]
+	switch pipelineName {
+	case "delivery_orders":
+		hints, _ := e.store.ListVendorHints(ctx, pipelineName, "penang_fast_logistics_sdn_bhd", 1)
+		doNo := "DO-2026-4410"
+		if len(hints) > 0 {
+			doNo = "DO-2026-4411-" + strings.ToUpper(suffix)
+		}
+		svg := extractor.RenderSampleDocumentSVG(pipelineName, doNo, dateStr, len(hints) == 0)
+		return e.Ingest(ctx, pipelineName, fmt.Sprintf("sample_do_%s.svg", suffix), "image/svg+xml", svg, map[string]string{
+			"origin": "sample_demo",
+		})
+	case "expense_receipts":
+		hints, _ := e.store.ListVendorHints(ctx, pipelineName, "kopi_sentral_kl", 1)
+		recNo := "RCP-9012"
+		if len(hints) > 0 {
+			recNo = "RCP-9013-" + strings.ToUpper(suffix)
+		}
+		svg := extractor.RenderSampleDocumentSVG(pipelineName, recNo, dateStr, len(hints) == 0)
+		return e.Ingest(ctx, pipelineName, fmt.Sprintf("sample_receipt_%s.svg", suffix), "image/svg+xml", svg, map[string]string{
+			"origin": "sample_demo",
+		})
+	default:
+		hints, _ := e.store.ListVendorHints(ctx, pipelineName, "abc_trading_sdn_bhd", 1)
+		if len(hints) > 0 {
+			invNo := "INV-2026-0892-" + strings.ToUpper(suffix)
+			svg := extractor.RenderSampleInvoiceSVG(invNo, dateStr, false)
+			return e.Ingest(ctx, pipelineName, fmt.Sprintf("sample_0892_%s.svg", suffix), "image/svg+xml", svg, map[string]string{
+				"origin": "sample_flywheel_demo",
+			})
+		}
+		svg := extractor.RenderSampleInvoiceSVG("INV-2026-0891", dateStr, true)
+		return e.Ingest(ctx, pipelineName, fmt.Sprintf("sample_messy_0891_%s.svg", suffix), "image/svg+xml", svg, map[string]string{
+			"origin": "sample_messy_demo",
 		})
 	}
-	suffix := newID("s")[2:6]
-	svg := extractor.RenderSampleInvoiceSVG("INV-2026-0891", dateStr, true)
-	return e.Ingest(ctx, pipelineName, fmt.Sprintf("sample_messy_0891_%s.svg", suffix), "image/svg+xml", svg, map[string]string{
-		"origin": "sample_messy_demo",
-	})
 }
 
 func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendorKey, idemKey string, data map[string]any, extRec *store.ExtractionRecord) (*DocumentDetail, error) {
 	_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDelivering, vendorKey, idemKey, data, "")
-	sinkPlugin, err := sink.NewFromConfig(cfg.Sink)
+	sinkPlugin, err := sink.NewFromConfig(cfg.Pipeline, cfg.Sink)
 	if err != nil {
 		return nil, err
 	}
@@ -400,6 +456,65 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 	_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDelivered, vendorKey, idemKey, data, "")
 	updated, _ := e.store.GetDocument(ctx, docID)
 	return &DocumentDetail{Document: updated, Extraction: extRec, Pipeline: cfg}, nil
+}
+
+// RetryDelivery replays delivery for an approved or failed document.
+func (e *Engine) RetryDelivery(ctx context.Context, docID string) (*DocumentDetail, error) {
+	doc, err := e.store.GetDocument(ctx, docID)
+	if err != nil {
+		return nil, err
+	}
+	cfg, ok := e.GetPipeline(doc.PipelineName)
+	if !ok {
+		return nil, fmt.Errorf("pipeline %q not registered", doc.PipelineName)
+	}
+	if doc.Status != store.StatusDeliveryFailed && doc.Status != store.StatusDelivered &&
+		doc.Status != store.StatusApprovedAuto && doc.Status != store.StatusApprovedHuman {
+		return nil, fmt.Errorf("document %s in status %s cannot be redelivered", doc.ID, doc.Status)
+	}
+	ext, _ := e.store.GetLatestExtraction(ctx, docID)
+	idemKey := doc.IdempotencyKey
+	if idemKey == "" {
+		idemKey = cfg.RenderIdempotencyKey(doc.FinalData, doc.ID)
+	}
+	return e.deliver(ctx, cfg, doc.ID, doc.VendorKey, idemKey, doc.FinalData, ext)
+}
+
+// StartSources launches background SourcePlugin watchers for all registered pipelines
+// configured with folder or email_imap sources.
+func (e *Engine) StartSources(ctx context.Context) int {
+	started := 0
+	for _, cfg := range e.ListPipelines() {
+		var src plugin.SourcePlugin
+		interval := time.Duration(cfg.Source.PollIntervalSeconds) * time.Second
+		switch cfg.Source.Type {
+		case "folder":
+			src = source.NewFolder(cfg.Pipeline, cfg.Source.Path, interval, cfg.Source.Accept)
+		case "email_imap":
+			pass := ""
+			if cfg.Source.IMAPPasswordEnv != "" {
+				pass = os.Getenv(cfg.Source.IMAPPasswordEnv)
+			}
+			useTLS := true
+			if cfg.Source.IMAPTLS != nil {
+				useTLS = *cfg.Source.IMAPTLS
+			}
+			src = source.NewIMAP(cfg.Pipeline, cfg.Source.IMAPHost, cfg.Source.IMAPPort,
+				cfg.Source.IMAPUsername, pass, cfg.Source.IMAPMailbox, useTLS, interval, cfg.Source.Accept)
+		default:
+			continue
+		}
+
+		pipelineName := cfg.Pipeline
+		started++
+		go func(pName string, sp plugin.SourcePlugin) {
+			_ = sp.Watch(ctx, func(raw plugin.RawDocument) error {
+				_, err := e.Ingest(ctx, pName, raw.Filename, raw.ContentType, raw.Bytes, raw.SourceMeta)
+				return err
+			})
+		}(pipelineName, src)
+	}
+	return started
 }
 
 // ValidationFailedError is returned when human edits still fail deterministic validators.

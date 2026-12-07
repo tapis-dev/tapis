@@ -1,0 +1,60 @@
+pipeline: expense_receipts
+version: 1
+description: "Sift messy mobile receipt photos into clean idempotent CSV expense ledgers."
+
+source:
+  type: upload
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  use_vendor_memory: true
+
+schema:
+  vendor_name:
+    type: string
+    required: true
+    description: "Merchant name on receipt"
+  receipt_no:
+    type: string
+    required: true
+    description: "Receipt or bill reference number"
+  receipt_date:
+    type: date
+    required: true
+    description: "Transaction date (YYYY-MM-DD)"
+  currency:
+    type: string
+    default: "MYR"
+  subtotal:
+    type: number
+    required: true
+  tax:
+    type: number
+    default: 0
+  total:
+    type: number
+    required: true
+
+validators:
+  - name: receipt_math
+    type: add_match
+    left_fields: [subtotal, tax]
+    target_field: total
+    tolerance: 0.02
+    message: "Subtotal + tax does not equal receipt total"
+  - name: positive_receipt
+    type: gt
+    field: total
+    value: 0
+    message: "Receipt total must be positive"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+
+sink:
+  type: csv
+  path: ./data/expense_receipts.csv
+  columns: [vendor_name, receipt_no, receipt_date, currency, subtotal, tax, total]
+  idempotency_key: "{{vendor_name}}:{{receipt_no}}"

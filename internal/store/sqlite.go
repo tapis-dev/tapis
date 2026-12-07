@@ -485,6 +485,89 @@ func (s *Store) ListVendorHints(ctx context.Context, pipelineName, vendorKey str
 	return hints, rows.Err()
 }
 
+func (s *Store) ListCorrections(ctx context.Context, pipelineName string, limit int) ([]CorrectionRecord, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query := `
+		SELECT id, pipeline_name, vendor_key, document_id, before_json, after_json,
+		       diff_fields, note, reviewer, created_at
+		FROM corrections
+	`
+	args := []any{}
+	if pipelineName != "" {
+		query += " WHERE pipeline_name = ?"
+		args = append(args, pipelineName)
+	}
+	query += " ORDER BY created_at DESC LIMIT ?"
+	args = append(args, limit)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]CorrectionRecord, 0)
+	for rows.Next() {
+		var r CorrectionRecord
+		var beforeRaw, afterRaw, diffRaw string
+		if err := rows.Scan(&r.ID, &r.PipelineName, &r.VendorKey, &r.DocumentID, &beforeRaw, &afterRaw, &diffRaw, &r.Note, &r.Reviewer, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(beforeRaw), &r.BeforeData)
+		_ = json.Unmarshal([]byte(afterRaw), &r.AfterData)
+		_ = json.Unmarshal([]byte(diffRaw), &r.DiffFields)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteCorrection(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM corrections WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListDeliveries(ctx context.Context, pipelineName string, limit int) ([]DeliveryRecord, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query := `
+		SELECT d.id, d.document_id, d.idempotency_key, d.sink_type, d.status,
+		       d.attempts, d.status_code, d.detail, d.last_error, d.created_at, d.updated_at
+		FROM deliveries d
+		JOIN documents doc ON doc.id = d.document_id
+	`
+	args := []any{}
+	if pipelineName != "" {
+		query += " WHERE doc.pipeline_name = ?"
+		args = append(args, pipelineName)
+	}
+	query += " ORDER BY d.updated_at DESC LIMIT ?"
+	args = append(args, limit)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]DeliveryRecord, 0)
+	for rows.Next() {
+		var r DeliveryRecord
+		if err := rows.Scan(&r.ID, &r.DocumentID, &r.IdempotencyKey, &r.SinkType, &r.Status,
+			&r.Attempts, &r.StatusCode, &r.Detail, &r.LastError, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) UpsertDelivery(ctx context.Context, rec DeliveryRecord) error {
 	now := nowUTC()
 	_, err := s.db.ExecContext(ctx, `

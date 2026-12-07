@@ -18,12 +18,16 @@ import (
 )
 
 // NewFromConfig builds a SinkPlugin from a pipeline SinkConfig.
-func NewFromConfig(cfg pipeline.SinkConfig) (plugin.SinkPlugin, error) {
+func NewFromConfig(pipelineName string, cfg pipeline.SinkConfig) (plugin.SinkPlugin, error) {
 	switch cfg.Type {
 	case "jsonl":
 		return NewJSONL(cfg.Path), nil
+	case "csv":
+		return NewCSV(cfg.Path, cfg.Columns), nil
 	case "webhook":
 		return NewWebhook(cfg.URL, cfg.Headers), nil
+	case "postgres":
+		return NewPostgres(cfg.DSN, cfg.DSNEnv, cfg.Table, pipelineName)
 	default:
 		return nil, fmt.Errorf("unsupported sink type %q", cfg.Type)
 	}

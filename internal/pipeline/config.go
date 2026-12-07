@@ -11,19 +11,33 @@ import (
 
 // Config defines a declarative Tapis document-to-database pipeline.
 type Config struct {
-	Pipeline    string                 `yaml:"pipeline" json:"pipeline"`
-	Version     int                    `yaml:"version" json:"version"`
-	Description string                 `yaml:"description,omitempty" json:"description,omitempty"`
-	Extractor   ExtractorConfig        `yaml:"extractor" json:"extractor"`
-	Schema      map[string]FieldSpec   `yaml:"schema" json:"schema"`
-	Validators  []ValidatorRule        `yaml:"validators" json:"validators"`
-	Routing     RoutingConfig          `yaml:"routing" json:"routing"`
-	Sink        SinkConfig             `yaml:"sink" json:"sink"`
-	RawYAML     string                 `yaml:"-" json:"raw_yaml,omitempty"`
+	Pipeline    string               `yaml:"pipeline" json:"pipeline"`
+	Version     int                  `yaml:"version" json:"version"`
+	Description string               `yaml:"description,omitempty" json:"description,omitempty"`
+	Source      SourceConfig         `yaml:"source,omitempty" json:"source,omitempty"`
+	Extractor   ExtractorConfig      `yaml:"extractor" json:"extractor"`
+	Schema      map[string]FieldSpec `yaml:"schema" json:"schema"`
+	Validators  []ValidatorRule      `yaml:"validators" json:"validators"`
+	Routing     RoutingConfig        `yaml:"routing" json:"routing"`
+	Sink        SinkConfig           `yaml:"sink" json:"sink"`
+	RawYAML     string               `yaml:"-" json:"raw_yaml,omitempty"`
+}
+
+type SourceConfig struct {
+	Type                string   `yaml:"type,omitempty" json:"type,omitempty"` // upload | folder | email_imap
+	Path                string   `yaml:"path,omitempty" json:"path,omitempty"`
+	PollIntervalSeconds int      `yaml:"poll_interval_seconds,omitempty" json:"poll_interval_seconds,omitempty"`
+	Accept              []string `yaml:"accept,omitempty" json:"accept,omitempty"`
+	IMAPHost            string   `yaml:"imap_host,omitempty" json:"imap_host,omitempty"`
+	IMAPPort            int      `yaml:"imap_port,omitempty" json:"imap_port,omitempty"`
+	IMAPUsername        string   `yaml:"imap_username,omitempty" json:"imap_username,omitempty"`
+	IMAPPasswordEnv     string   `yaml:"imap_password_env,omitempty" json:"imap_password_env,omitempty"`
+	IMAPMailbox         string   `yaml:"imap_mailbox,omitempty" json:"imap_mailbox,omitempty"`
+	IMAPTLS             *bool    `yaml:"imap_tls,omitempty" json:"imap_tls,omitempty"`
 }
 
 type ExtractorConfig struct {
-	Provider        string `yaml:"provider" json:"provider"`
+	Provider        string `yaml:"provider" json:"provider"` // auto | demo | openai_compat | gemini | anthropic
 	Model           string `yaml:"model" json:"model"`
 	FallbackModel   string `yaml:"fallback_model,omitempty" json:"fallback_model,omitempty"`
 	UseVendorMemory bool   `yaml:"use_vendor_memory" json:"use_vendor_memory"`
@@ -59,16 +73,21 @@ type RoutingConfig struct {
 }
 
 type SinkConfig struct {
-	Type           string            `yaml:"type" json:"type"` // jsonl | webhook
+	Type           string            `yaml:"type" json:"type"` // jsonl | csv | webhook | postgres
 	Path           string            `yaml:"path,omitempty" json:"path,omitempty"`
+	Columns        []string          `yaml:"columns,omitempty" json:"columns,omitempty"`
 	URL            string            `yaml:"url,omitempty" json:"url,omitempty"`
 	Headers        map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
+	DSN            string            `yaml:"dsn,omitempty" json:"dsn,omitempty"`
+	DSNEnv         string            `yaml:"dsn_env,omitempty" json:"dsn_env,omitempty"`
+	Table          string            `yaml:"table,omitempty" json:"table,omitempty"`
 	IdempotencyKey string            `yaml:"idempotency_key,omitempty" json:"idempotency_key,omitempty"`
 }
 
 var (
-	validNameRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,63}$`)
-	templateTokenRe = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_]+)\s*\}\}`)
+	validNameRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,63}$`)
+	validSQLIdentRe  = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+	templateTokenRe  = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_]+)\s*\}\}`)
 )
 
 // LoadFile reads, parses, and validates a YAML pipeline configuration from disk.
@@ -98,6 +117,20 @@ func (c *Config) applyDefaults() {
 	if c.Version <= 0 {
 		c.Version = 1
 	}
+	if strings.TrimSpace(c.Source.Type) == "" {
+		c.Source.Type = "upload"
+	}
+	if c.Source.PollIntervalSeconds <= 0 {
+		c.Source.PollIntervalSeconds = 5
+	}
+	if c.Source.Type == "email_imap" {
+		if c.Source.IMAPPort <= 0 {
+			c.Source.IMAPPort = 993
+		}
+		if strings.TrimSpace(c.Source.IMAPMailbox) == "" {
+			c.Source.IMAPMailbox = "INBOX"
+		}
+	}
 	if strings.TrimSpace(c.Extractor.Provider) == "" {
 		c.Extractor.Provider = "auto"
 	}
@@ -116,12 +149,31 @@ func (c *Config) applyDefaults() {
 	if c.Sink.Type == "jsonl" && strings.TrimSpace(c.Sink.Path) == "" {
 		c.Sink.Path = fmt.Sprintf("./data/%s.jsonl", c.Pipeline)
 	}
+	if c.Sink.Type == "csv" && strings.TrimSpace(c.Sink.Path) == "" {
+		c.Sink.Path = fmt.Sprintf("./data/%s.csv", c.Pipeline)
+	}
+	if c.Sink.Type == "postgres" && strings.TrimSpace(c.Sink.Table) == "" {
+		c.Sink.Table = strings.ReplaceAll(c.Pipeline, "-", "_")
+	}
 }
 
 // Validate checks structural invariants of a pipeline definition.
 func (c *Config) Validate() error {
 	if !validNameRe.MatchString(c.Pipeline) {
 		return fmt.Errorf("invalid pipeline name %q: must match %s", c.Pipeline, validNameRe.String())
+	}
+	switch c.Source.Type {
+	case "upload":
+	case "folder":
+		if strings.TrimSpace(c.Source.Path) == "" {
+			return fmt.Errorf("folder source requires path")
+		}
+	case "email_imap":
+		if strings.TrimSpace(c.Source.IMAPHost) == "" || strings.TrimSpace(c.Source.IMAPUsername) == "" {
+			return fmt.Errorf("email_imap source requires imap_host and imap_username")
+		}
+	default:
+		return fmt.Errorf("unsupported source type %q", c.Source.Type)
 	}
 	if len(c.Schema) == 0 {
 		return fmt.Errorf("pipeline %q must declare at least one schema field", c.Pipeline)
@@ -137,7 +189,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	switch c.Extractor.Provider {
-	case "auto", "demo", "openai_compat":
+	case "auto", "demo", "openai_compat", "gemini", "anthropic":
 	default:
 		return fmt.Errorf("unsupported extractor provider %q", c.Extractor.Provider)
 	}
@@ -174,13 +226,20 @@ func (c *Config) Validate() error {
 		}
 	}
 	switch c.Sink.Type {
-	case "jsonl":
+	case "jsonl", "csv":
 		if strings.TrimSpace(c.Sink.Path) == "" {
-			return fmt.Errorf("jsonl sink requires path")
+			return fmt.Errorf("%s sink requires path", c.Sink.Type)
 		}
 	case "webhook":
 		if strings.TrimSpace(c.Sink.URL) == "" {
 			return fmt.Errorf("webhook sink requires url")
+		}
+	case "postgres":
+		if strings.TrimSpace(c.Sink.DSN) == "" && strings.TrimSpace(c.Sink.DSNEnv) == "" {
+			return fmt.Errorf("postgres sink requires dsn or dsn_env")
+		}
+		if !validSQLIdentRe.MatchString(c.Sink.Table) {
+			return fmt.Errorf("postgres sink table %q must match %s", c.Sink.Table, validSQLIdentRe.String())
 		}
 	default:
 		return fmt.Errorf("unsupported sink type %q", c.Sink.Type)

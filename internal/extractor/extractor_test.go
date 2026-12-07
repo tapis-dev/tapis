@@ -67,3 +67,64 @@ func TestOpenAICompatExtractor(t *testing.T) {
 		t.Fatalf("unexpected extraction: %+v", res)
 	}
 }
+
+func TestGeminiExtractorWithPDFAndBBoxArray(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"candidates": []map[string]any{{
+				"content": map[string]any{
+					"parts": []map[string]any{{
+						"text": `{"data":{"vendor_name":"Mega Supply","total":500},"confidences":{"vendor_name":0.97,"total":0.96},"bounding_boxes":{"total":[800,600,870,920]}}`,
+					}},
+				},
+			}},
+			"usageMetadata": map[string]int{"promptTokenCount": 500, "candidatesTokenCount": 80},
+		})
+	}))
+	defer srv.Close()
+
+	g := NewGemini(srv.URL, "gm-key", "gemini-2.5-flash")
+	res, err := g.Extract(context.Background(), plugin.RawDocument{
+		Filename:    "invoice.pdf",
+		ContentType: "application/pdf",
+		Bytes:       []byte("%PDF-1.4 sample"),
+	}, map[string]any{"total": map[string]any{"type": "number"}}, nil)
+	if err != nil {
+		t.Fatalf("Gemini Extract: %v", err)
+	}
+	box, ok := res.BoundingBoxes["total"]
+	if !ok || box.X != 0.6 || box.Y != 0.8 {
+		t.Fatalf("expected normalized gemini bbox (0.6,0.8), got %+v", res.BoundingBoxes)
+	}
+}
+
+func TestAnthropicExtractorWithCodeFences(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != "ant-key" {
+			t.Errorf("missing x-api-key header")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"content": []map[string]any{{
+				"type": "text",
+				"text": "```json\n{\"data\":{\"vendor_name\":\"KL Hardware\",\"total\":212},\"confidences\":{\"vendor_name\":0.99,\"total\":0.94}}\n```",
+			}},
+			"usage": map[string]int{"input_tokens": 300, "output_tokens": 60},
+		})
+	}))
+	defer srv.Close()
+
+	a := NewAnthropic(srv.URL, "ant-key", "claude-sonnet-4-5")
+	res, err := a.Extract(context.Background(), plugin.RawDocument{
+		Filename:    "receipt.png",
+		ContentType: "image/png",
+		Bytes:       []byte{0x89, 0x50, 0x4E, 0x47},
+	}, map[string]any{"total": map[string]any{"type": "number"}}, nil)
+	if err != nil {
+		t.Fatalf("Anthropic Extract: %v", err)
+	}
+	if res.Data["vendor_name"] != "KL Hardware" || res.MinConfidence != 0.94 {
+		t.Fatalf("unexpected anthropic result: %+v", res)
+	}
+}

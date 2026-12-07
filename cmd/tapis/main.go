@@ -92,10 +92,8 @@ func runUp(args []string) error {
 	}
 
 	if len(pipelines) == 0 {
-		defaultPipe := "examples/pipelines/supplier_invoices.yaml"
-		if _, err := os.Stat(defaultPipe); err == nil {
-			pipelines = append(pipelines, defaultPipe)
-		}
+		matches, _ := filepath.Glob("examples/pipelines/*.yaml")
+		pipelines = append(pipelines, matches...)
 	}
 
 	st, err := store.Open(*dbPath)
@@ -105,13 +103,16 @@ func runUp(args []string) error {
 	defer st.Close()
 
 	eng := engine.New(st, engine.Options{
-		DataDir:  *dataDir,
-		APIBase:  os.Getenv("TAPIS_API_BASE"),
-		APIKey:   os.Getenv("TAPIS_API_KEY"),
-		APIModel: os.Getenv("TAPIS_MODEL"),
+		DataDir:      *dataDir,
+		APIBase:      os.Getenv("TAPIS_API_BASE"),
+		APIKey:       os.Getenv("TAPIS_API_KEY"),
+		APIModel:     os.Getenv("TAPIS_MODEL"),
+		GeminiKey:    os.Getenv("GEMINI_API_KEY"),
+		AnthropicKey: os.Getenv("ANTHROPIC_API_KEY"),
 	})
 
-	ctx := context.Background()
+	ctx, cancelSources := context.WithCancel(context.Background())
+	defer cancelSources()
 	for _, p := range pipelines {
 		cfg, err := pipeline.LoadFile(p)
 		if err != nil {
@@ -120,8 +121,12 @@ func runUp(args []string) error {
 		if err := eng.RegisterPipeline(ctx, cfg); err != nil {
 			return fmt.Errorf("register pipeline %s: %w", cfg.Pipeline, err)
 		}
-		fmt.Printf("  + pipeline loaded: %s (v%d, %d validators, sink=%s)\n",
-			cfg.Pipeline, cfg.Version, len(cfg.Validators), cfg.Sink.Type)
+		fmt.Printf("  + pipeline loaded: %s (v%d, source=%s, %d validators, sink=%s)\n",
+			cfg.Pipeline, cfg.Version, cfg.Source.Type, len(cfg.Validators), cfg.Sink.Type)
+	}
+	watchers := eng.StartSources(ctx)
+	if watchers > 0 {
+		fmt.Printf("  + background source watchers active: %d\n", watchers)
 	}
 
 	srv := api.NewServer(st, eng, version)

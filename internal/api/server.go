@@ -56,6 +56,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/documents/{id}/approve", s.handleApprove)
 	s.mux.HandleFunc("POST /api/v1/documents/{id}/reject", s.handleReject)
 	s.mux.HandleFunc("POST /api/v1/documents/{id}/reextract", s.handleReextract)
+	s.mux.HandleFunc("POST /api/v1/documents/{id}/retry-delivery", s.handleRetryDelivery)
+	s.mux.HandleFunc("GET /api/v1/deliveries", s.handleListDeliveries)
+	s.mux.HandleFunc("GET /api/v1/corrections", s.handleListCorrections)
+	s.mux.HandleFunc("DELETE /api/v1/corrections/{id}", s.handleDeleteCorrection)
 
 	// Embedded Visual HITL Review Workbench
 	s.mux.Handle("/", webui.Handler())
@@ -274,6 +278,59 @@ func (s *Server) handleReextract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleRetryDelivery(w http.ResponseWriter, r *http.Request) {
+	docID := r.PathValue("id")
+	detail, err := s.engine.RetryDelivery(r.Context(), docID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "document not found")
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error":    err.Error(),
+			"document": detail,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleListDeliveries(w http.ResponseWriter, r *http.Request) {
+	pipe := strings.TrimSpace(r.URL.Query().Get("pipeline"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.store.ListDeliveries(r.Context(), pipe, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deliveries": list})
+}
+
+func (s *Server) handleListCorrections(w http.ResponseWriter, r *http.Request) {
+	pipe := strings.TrimSpace(r.URL.Query().Get("pipeline"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.store.ListCorrections(r.Context(), pipe, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"corrections": list})
+}
+
+func (s *Server) handleDeleteCorrection(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	err := s.store.DeleteCorrection(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "correction not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 
 func detectContentType(filename string, raw []byte) string {

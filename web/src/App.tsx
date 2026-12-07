@@ -1,87 +1,121 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Brain,
+  CheckCircle2,
+  Clock,
+  Coins,
+  Database,
+  FileCheck2,
+  Inbox,
+  Plus,
+  RefreshCw,
+  RotateCw,
+  ScanEye,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  XCircle,
+  Zap,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import type {
+  BoundingBox,
+  CorrectionRecord,
+  DeliveryRecord,
+  DocumentDetail,
+  DocumentRecord,
+  LineItem,
+  Metrics,
+  PipelineConfig,
+  ValidationError,
+} from "./types";
 
-interface BoundingBox {
-  page: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-interface ValidationError {
-  rule: string;
-  field: string;
-  message: string;
-}
-
-interface DocumentRecord {
-  id: string;
-  pipeline_name: string;
-  filename: string;
-  content_type: string;
-  status: string;
-  vendor_key: string;
-  idempotency_key: string;
-  final_data: Record<string, unknown>;
-  reject_reason?: string;
-  created_at: string;
-}
-
-interface ExtractionRecord {
-  id: string;
-  attempt: number;
-  model: string;
-  data: Record<string, unknown>;
-  confidences: Record<string, number>;
-  bounding_boxes?: Record<string, BoundingBox>;
-  validation_errors: ValidationError[];
-  min_confidence: number;
-  token_cost_usd: number;
-  latency_ms: number;
-}
-
-interface FieldSpec {
-  type: string;
-  required?: boolean;
-  description?: string;
-}
-
-interface PipelineConfig {
-  pipeline: string;
-  version: number;
-  description?: string;
-  schema: Record<string, FieldSpec>;
-}
-
-interface DocumentDetail {
-  document: DocumentRecord;
-  extraction?: ExtractionRecord;
-  pipeline?: PipelineConfig;
-}
-
-interface Metrics {
-  total_documents: number;
-  needs_review: number;
-  auto_approved: number;
-  human_approved: number;
-  delivered: number;
-  rejected: number;
-  stp_rate: number;
-  total_corrections: number;
-  total_cost_usd: number;
-}
+type ActiveTab = "workbench" | "memory" | "deliveries";
 
 const ORDERED_FIELDS = [
   "vendor_name",
   "invoice_no",
+  "do_number",
+  "po_number",
+  "receipt_no",
   "invoice_date",
+  "delivery_date",
+  "receipt_date",
   "currency",
   "subtotal",
   "tax",
   "total",
+  "total_qty",
 ];
 
+function toNum(v: unknown): number {
+  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+  if (typeof v === "string") {
+    const n = Number(v.replace(/,/g, "").trim());
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+function TapisMark() {
+  return (
+    <div className="brand-mark" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+        <path d="M4 6H20M6.5 12H17.5M10 18H14" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+      </svg>
+    </div>
+  );
+}
+
+function DocStatusBadge({ status }: { status: string }) {
+  switch (status) {
+    case "DELIVERED":
+    case "APPROVED_AUTO":
+    case "APPROVED_HUMAN":
+      return (
+        <span className="badge badge-neon">
+          <CheckCircle2 size={11} aria-hidden="true" />
+          {status}
+        </span>
+      );
+    case "NEEDS_REVIEW":
+      return (
+        <span className="badge badge-warn">
+          <Clock size={11} aria-hidden="true" />
+          NEEDS_REVIEW
+        </span>
+      );
+    case "REJECTED":
+    case "DELIVERY_FAILED":
+      return (
+        <span className="badge badge-danger">
+          <XCircle size={11} aria-hidden="true" />
+          {status}
+        </span>
+      );
+    default:
+      return <span className="badge badge-neutral">{status}</span>;
+  }
+}
+
+function queueTone(status: string): string {
+  if (status === "DELIVERED" || status === "APPROVED_AUTO" || status === "APPROVED_HUMAN") {
+    return "tone-approved";
+  }
+  if (status === "REJECTED" || status === "DELIVERY_FAILED") {
+    return "tone-blocked";
+  }
+  return "tone-pending";
+}
+
 export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>("workbench");
   const [pipelines, setPipelines] = useState<PipelineConfig[]>([]);
   const [activePipeline, setActivePipeline] = useState<string>("supplier_invoices");
   const [statusFilter, setStatusFilter] = useState<string>("NEEDS_REVIEW");
@@ -89,22 +123,33 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<DocumentDetail | null>(null);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [corrections, setCorrections] = useState<CorrectionRecord[]>([]);
+  const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([]);
+
   const [formData, setFormData] = useState<Record<string, unknown>>({});
   const [reviewNote, setReviewNote] = useState<string>("");
   const [activeField, setActiveField] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>("");
+  const [statusTone, setStatusTone] = useState<"success" | "error">("success");
   const [busy, setBusy] = useState<boolean>(false);
   const [zoom, setZoom] = useState<number>(1);
   const [rotation, setRotation] = useState<number>(0);
+  const [xrayBoxes, setXrayBoxes] = useState<boolean>(false);
+  const [dragging, setDragging] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const noteId = useId();
   const pipelineSelectId = useId();
 
+  const notify = (msg: string, tone: "success" | "error" = "success") => {
+    setStatusTone(tone);
+    setStatusMsg(msg);
+  };
+
   const fetchOverview = useCallback(
     async (pipe: string, filter: string, preferredId?: string | null) => {
-      const [pipeRes, metRes, docRes] = await Promise.all([
+      const [pipeRes, metRes, docRes, corRes, delRes] = await Promise.all([
         fetch("/api/v1/pipelines"),
         fetch(`/api/v1/metrics?pipeline=${encodeURIComponent(pipe)}`),
         fetch(
@@ -112,6 +157,8 @@ export default function App() {
             filter ? `&status=${encodeURIComponent(filter)}` : ""
           }`
         ),
+        fetch(`/api/v1/corrections?pipeline=${encodeURIComponent(pipe)}`),
+        fetch(`/api/v1/deliveries?pipeline=${encodeURIComponent(pipe)}`),
       ]);
       if (pipeRes.ok) {
         const pj = await pipeRes.json();
@@ -121,8 +168,14 @@ export default function App() {
           setActivePipeline(list[0].pipeline);
         }
       }
-      if (metRes.ok) {
-        setMetrics(await metRes.json());
+      if (metRes.ok) setMetrics(await metRes.json());
+      if (corRes.ok) {
+        const cj = await corRes.json();
+        setCorrections(cj.corrections || []);
+      }
+      if (delRes.ok) {
+        const dj = await delRes.json();
+        setDeliveries(dj.deliveries || []);
       }
       if (docRes.ok) {
         const dj = await docRes.json();
@@ -164,9 +217,7 @@ export default function App() {
       setReviewNote("");
       setZoom(1);
       setRotation(0);
-
-      const firstErrField = d.extraction?.validation_errors?.[0]?.field ?? null;
-      setActiveField(firstErrField);
+      setActiveField(d.extraction?.validation_errors?.[0]?.field ?? null);
     })();
     return () => {
       cancelled = true;
@@ -189,13 +240,54 @@ export default function App() {
       ...ORDERED_FIELDS.filter((k) => keys.includes(k)),
       ...keys.filter((k) => !ORDERED_FIELDS.includes(k)).sort(),
     ];
-    // Sort flagged fields to the top so reviewers see issues immediately.
     return ordered.sort((a, b) => {
       const aErr = (errorByField[a]?.length ?? 0) > 0 ? 0 : 1;
       const bErr = (errorByField[b]?.length ?? 0) > 0 ? 0 : 1;
       return aErr - bErr;
     });
   }, [detail, errorByField]);
+
+  const lineItems: LineItem[] = useMemo(() => {
+    if (!Array.isArray(formData.line_items)) return [];
+    return (formData.line_items as Array<Record<string, unknown>>).map((row) => ({
+      description: String(row.description ?? ""),
+      qty: toNum(row.qty),
+      unit_price: toNum(row.unit_price),
+      amount: toNum(row.amount),
+    }));
+  }, [formData.line_items]);
+
+  const mathProof = useMemo(() => {
+    const schema = detail?.pipeline?.schema ?? {};
+    if ("subtotal" in schema && "total" in schema) {
+      const sub = toNum(formData.subtotal);
+      const tax = toNum(formData.tax);
+      const tot = toNum(formData.total);
+      const lineSum = lineItems.reduce((acc, r) => acc + r.amount, 0);
+      const expected = +(sub + tax).toFixed(2);
+      const diff = +(tot - expected).toFixed(2);
+      const lineDiff = lineItems.length > 0 ? +(sub - lineSum).toFixed(2) : 0;
+      const matched = Math.abs(diff) <= 0.01 && Math.abs(lineDiff) <= 0.01;
+      return {
+        kind: "money" as const,
+        matched,
+        summary: `Subtotal ${sub.toFixed(2)} + Tax ${tax.toFixed(2)} = ${expected.toFixed(2)} vs Total ${tot.toFixed(2)}`,
+        suggestedTax: +(tot - sub).toFixed(2),
+      };
+    }
+    if ("total_qty" in schema && lineItems.length > 0) {
+      const qtySum = lineItems.reduce((acc, r) => acc + r.qty, 0);
+      const totQty = toNum(formData.total_qty);
+      const diff = +(qtySum - totQty).toFixed(2);
+      return {
+        kind: "qty" as const,
+        matched: Math.abs(diff) <= 0.001,
+        summary: `Line Qty Sum ${qtySum} vs Total Qty ${totQty}`,
+        suggestedQty: qtySum,
+      };
+    }
+    return null;
+  }, [detail, formData, lineItems]);
 
   const handleLoadSample = async () => {
     setBusy(true);
@@ -207,19 +299,20 @@ export default function App() {
       );
       if (!res.ok) {
         const err = await res.json();
-        setStatusMsg(`Sample failed: ${err.error ?? res.statusText}`);
+        notify(`Sample failed: ${err.error ?? res.statusText}`, "error");
         return;
       }
       const created: DocumentDetail = await res.json();
+      setActiveTab("workbench");
       if (created.document.status === "DELIVERED") {
-        setStatusMsg(
-          `Vendor Correction Flywheel applied: ${created.document.filename} auto-approved & delivered!`
+        notify(
+          `Vendor Correction Flywheel applied: ${created.document.filename} passed all rules and auto-delivered.`
         );
         setStatusFilter("");
         await fetchOverview(activePipeline, "", created.document.id);
       } else {
-        setStatusMsg(
-          `Sample ingested and intercepted by deterministic validator (${created.extraction?.validation_errors.length ?? 0} issue).`
+        notify(
+          `Intercepted ${created.document.filename} (${created.extraction?.validation_errors.length ?? 0} deterministic guardrail). Fix & approve to train Vendor Memory.`
         );
         setStatusFilter("NEEDS_REVIEW");
         await fetchOverview(activePipeline, "NEEDS_REVIEW", created.document.id);
@@ -229,29 +322,36 @@ export default function App() {
     }
   };
 
-  const handleFileUpload = async (file: File) => {
+  const handleFilesUpload = async (files: FileList | File[]) => {
     setBusy(true);
     setStatusMsg("");
     try {
-      const body = new FormData();
-      body.append("file", file);
-      const res = await fetch(
-        `/api/v1/pipelines/${encodeURIComponent(activePipeline)}/ingest`,
-        { method: "POST", body }
-      );
-      const json = await res.json();
-      if (!res.ok) {
-        setStatusMsg(`Upload failed: ${json.error ?? res.statusText}`);
-        return;
+      let lastDetail: DocumentDetail | null = null;
+      let count = 0;
+      for (const file of Array.from(files)) {
+        const body = new FormData();
+        body.append("file", file);
+        const res = await fetch(
+          `/api/v1/pipelines/${encodeURIComponent(activePipeline)}/ingest`,
+          { method: "POST", body }
+        );
+        if (res.ok) {
+          lastDetail = await res.json();
+          count++;
+        }
       }
-      setStatusMsg(
-        json.deduplicated
-          ? `Exact duplicate skipped (SHA-256 matched existing document ${json.document.id}).`
-          : `Ingested ${file.name} -> status ${json.document.status}.`
-      );
-      const nextFilter = json.document.status === "NEEDS_REVIEW" ? "NEEDS_REVIEW" : "";
-      setStatusFilter(nextFilter);
-      await fetchOverview(activePipeline, nextFilter, json.document.id);
+      if (lastDetail) {
+        setActiveTab("workbench");
+        notify(
+          count === 1 && lastDetail.deduplicated
+            ? `Exact SHA-256 duplicate skipped (matched ${lastDetail.document.id}).`
+            : `Ingested ${count} file(s). Latest status: ${lastDetail.document.status}.`
+        );
+        const nextFilter =
+          lastDetail.document.status === "NEEDS_REVIEW" ? "NEEDS_REVIEW" : "";
+        setStatusFilter(nextFilter);
+        await fetchOverview(activePipeline, nextFilter, lastDetail.document.id);
+      }
     } finally {
       setBusy(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -279,24 +379,22 @@ export default function App() {
           body: JSON.stringify({
             data: payload,
             note: reviewNote,
-            reviewer: "local-reviewer",
+            reviewer: "studio-reviewer",
           }),
         }
       );
       const json = await res.json();
       if (res.status === 422) {
         setValidationErrors(json.validation_errors ?? []);
-        setStatusMsg("Deterministic validation still failing. Fix highlighted fields first.");
+        notify("Deterministic validation still failing. Resolve flagged fields first.", "error");
         return;
       }
       if (!res.ok) {
-        setStatusMsg(`Approve failed: ${json.error ?? res.statusText}`);
+        notify(`Approve failed: ${json.error ?? res.statusText}`, "error");
         return;
       }
       setValidationErrors([]);
-      setStatusMsg(
-        `Approved & delivered ${detail.document.filename}. Vendor correction memory updated!`
-      );
+      notify(`Verified & synced ${detail.document.filename}. Vendor Correction Memory updated.`);
       await fetchOverview(activePipeline, statusFilter);
     } finally {
       setBusy(false);
@@ -314,23 +412,20 @@ export default function App() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            reason: reviewNote || "Rejected in visual review workbench",
+            reason: reviewNote || "Rejected in Tapis workbench",
           }),
         }
       );
-      if (!res.ok) {
-        const j = await res.json();
-        setStatusMsg(`Reject failed: ${j.error ?? res.statusText}`);
-        return;
+      if (res.ok) {
+        notify(`Rejected ${detail.document.filename}.`);
+        await fetchOverview(activePipeline, statusFilter);
       }
-      setStatusMsg(`Rejected ${detail.document.filename}.`);
-      await fetchOverview(activePipeline, statusFilter);
     } finally {
       setBusy(false);
     }
   }, [detail, busy, reviewNote, fetchOverview, activePipeline, statusFilter]);
 
-  const handleReextract = async () => {
+  const handleReextract = useCallback(async () => {
     if (!detail || busy) return;
     setBusy(true);
     setStatusMsg("");
@@ -344,433 +439,924 @@ export default function App() {
         setDetail(updated);
         setFormData({ ...(updated.extraction?.data ?? {}) });
         setValidationErrors(updated.extraction?.validation_errors ?? []);
-        setStatusMsg(`Re-extracted with ${updated.extraction?.model}.`);
+        notify(`Re-extracted attempt #${updated.extraction?.attempt} (${updated.extraction?.model}).`);
         await fetchOverview(activePipeline, statusFilter, updated.document.id);
       }
     } finally {
       setBusy(false);
     }
+  }, [detail, busy, fetchOverview, activePipeline, statusFilter]);
+
+  const handleRetryDelivery = async (docId: string) => {
+    setBusy(true);
+    setStatusMsg("");
+    try {
+      const res = await fetch(
+        `/api/v1/documents/${encodeURIComponent(docId)}/retry-delivery`,
+        { method: "POST" }
+      );
+      if (res.ok) {
+        notify(`Delivery replayed cleanly for ${docId}.`);
+      } else {
+        const j = await res.json();
+        notify(`Retry failed: ${j.error ?? res.statusText}`, "error");
+      }
+      await fetchOverview(activePipeline, statusFilter, selectedId);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  // Keyboard-first review shortcuts (IME-safe via isComposing check).
+  const handleDeleteCorrection = async (id: string) => {
+    const res = await fetch(`/api/v1/corrections/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      notify("Deleted vendor correction rule.");
+      await fetchOverview(activePipeline, statusFilter, selectedId);
+    }
+  };
+
+  const updateLineItem = (idx: number, key: keyof LineItem, rawVal: string) => {
+    const next = lineItems.map((row, i) => {
+      if (i !== idx) return row;
+      if (key === "description") return { ...row, description: rawVal };
+      const num = toNum(rawVal);
+      const updated = { ...row, [key]: num };
+      if (key === "qty" || key === "unit_price") {
+        updated.amount = +(updated.qty * updated.unit_price).toFixed(2);
+      }
+      return updated;
+    });
+    setFormData((prev) => ({ ...prev, line_items: next }));
+  };
+
+  const addLineItem = () => {
+    setFormData((prev) => ({
+      ...prev,
+      line_items: [...lineItems, { description: "", qty: 1, unit_price: 0, amount: 0 }],
+    }));
+  };
+
+  const removeLineItem = (idx: number) => {
+    setFormData((prev) => ({
+      ...prev,
+      line_items: lineItems.filter((_, i) => i !== idx),
+    }));
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || !detail) return;
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      if (e.isComposing) return;
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && detail && activeTab === "workbench") {
         e.preventDefault();
         void handleApprove();
-      } else if ((e.metaKey || e.ctrlKey) && e.key === "Backspace") {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "Backspace" && detail && activeTab === "workbench") {
         e.preventDefault();
         void handleReject();
+        return;
+      }
+      if (!inInput && activeTab === "workbench") {
+        if (e.key === "x" || e.key === "X") {
+          setXrayBoxes((v) => !v);
+        } else if (e.key === "r" || e.key === "R") {
+          void handleReextract();
+        } else if (e.key === "j" && docs.length > 1 && selectedId) {
+          const idx = docs.findIndex((d) => d.id === selectedId);
+          if (idx >= 0 && idx < docs.length - 1) setSelectedId(docs[idx + 1].id);
+        } else if (e.key === "k" && docs.length > 1 && selectedId) {
+          const idx = docs.findIndex((d) => d.id === selectedId);
+          if (idx > 0) setSelectedId(docs[idx - 1].id);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [detail, handleApprove, handleReject]);
+  }, [detail, activeTab, docs, selectedId, handleApprove, handleReject, handleReextract]);
 
-  const activeBox: BoundingBox | null =
-    activeField && detail?.extraction?.bounding_boxes
-      ? detail.extraction.bounding_boxes[activeField] ?? null
-      : null;
+  const boxesToRender: Array<{ field: string; box: BoundingBox }> = useMemo(() => {
+    const all = detail?.extraction?.bounding_boxes ?? {};
+    if (xrayBoxes) {
+      return Object.entries(all).map(([field, box]) => ({ field, box }));
+    }
+    if (activeField && all[activeField]) {
+      return [{ field: activeField, box: all[activeField] }];
+    }
+    return [];
+  }, [detail, xrayBoxes, activeField]);
 
-  const lineItems = Array.isArray(formData.line_items)
-    ? (formData.line_items as Array<Record<string, unknown>>)
-    : [];
+  const activePipelineObj = pipelines.find((p) => p.pipeline === activePipeline);
+
+  const pageTitle =
+    activeTab === "workbench"
+      ? "Tapis Review Inbox"
+      : activeTab === "memory"
+      ? "Vendor Correction Flywheel"
+      : "Idempotent Sink Deliveries";
 
   return (
-    <div className="app-shell">
-      <a href="#workbench-main" className="skip-link visually-hidden">
-        Skip to review workbench
+    <div
+      className="app-frame dot-canvas"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        if (e.dataTransfer.files?.length) void handleFilesUpload(e.dataTransfer.files);
+      }}
+    >
+      <a href="#main-workspace" className="skip-link visually-hidden">
+        Skip to main workspace
       </a>
 
-      <header className="topbar">
-        <div className="brand">
-          <h1>Tapis</h1>
-          <span className="badge">tapis.dev</span>
-          {pipelines.length > 0 && (
-            <>
-              <label htmlFor={pipelineSelectId} className="visually-hidden">
-                Active pipeline
-              </label>
-              <select
-                id={pipelineSelectId}
-                value={activePipeline}
-                onChange={(e) => setActivePipeline(e.target.value)}
-                className="tab-btn"
-              >
-                {pipelines.map((p) => (
-                  <option key={p.pipeline} value={p.pipeline}>
-                    {p.pipeline} (v{p.version})
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
+      {dragging && (
+        <div className="drop-overlay" aria-live="polite">
+          <div className="drop-overlay-card">
+            <h2>Drop documents into {activePipeline}</h2>
+            <p>PDF, PNG, JPG, WebP, SVG, or text files supported. Exact SHA-256 duplicates are skipped automatically.</p>
+          </div>
         </div>
-
-        <div className="topbar-actions">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,.txt"
-            className="visually-hidden"
-            aria-label="Upload document file"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void handleFileUpload(f);
-            }}
-          />
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            Upload Document
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={busy}
-            onClick={() => void handleLoadSample()}
-          >
-            Load Sample Invoice
-          </button>
-        </div>
-      </header>
-
-      {metrics && (
-        <section className="metrics-bar" aria-label="Pipeline metrics">
-          <div className="metric-card">
-            <span className="metric-label">Needs Review</span>
-            <span className="metric-value">{metrics.needs_review}</span>
-          </div>
-          <div className="metric-card">
-            <span className="metric-label">Delivered</span>
-            <span className="metric-value">{metrics.delivered}</span>
-          </div>
-          <div className="metric-card">
-            <span className="metric-label">Straight-Through (STP)</span>
-            <span className="metric-value">{(metrics.stp_rate * 100).toFixed(0)}%</span>
-          </div>
-          <div className="metric-card">
-            <span className="metric-label">Vendor Corrections Learned</span>
-            <span className="metric-value">{metrics.total_corrections}</span>
-          </div>
-          <div className="metric-card">
-            <span className="metric-label">Extraction Cost</span>
-            <span className="metric-value">${metrics.total_cost_usd.toFixed(4)}</span>
-          </div>
-        </section>
       )}
 
-      <div className="workspace">
-        <aside className="queue-sidebar">
-          <div className="queue-header">
-            <h2>Document Queue ({docs.length})</h2>
-            <nav aria-label="Document status filters" className="filter-tabs">
-              {[
-                { key: "NEEDS_REVIEW", label: "Review" },
-                { key: "DELIVERED", label: "Delivered" },
-                { key: "REJECTED", label: "Rejected" },
-                { key: "", label: "All" },
-              ].map((t) => (
-                <button
-                  key={t.label}
-                  type="button"
-                  className="tab-btn"
-                  aria-pressed={statusFilter === t.key}
-                  onClick={() => setStatusFilter(t.key)}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </nav>
+      {/* Left Obsidian Vertical Icon Rail */}
+      <aside className="rail" aria-label="Primary navigation">
+        <div className="rail-nav">
+          <TapisMark />
+          <button
+            type="button"
+            className={`rail-btn ${activeTab === "workbench" ? "active" : ""}`}
+            aria-label="Review Inbox"
+            aria-current={activeTab === "workbench" ? "page" : undefined}
+            title="Review Inbox"
+            onClick={() => setActiveTab("workbench")}
+          >
+            <Inbox size={20} aria-hidden="true" />
+            {(metrics?.needs_review ?? 0) > 0 && (
+              <span className="rail-badge">{metrics?.needs_review}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`rail-btn ${activeTab === "memory" ? "active" : ""}`}
+            aria-label="Vendor Correction Flywheel"
+            aria-current={activeTab === "memory" ? "page" : undefined}
+            title="Vendor Correction Flywheel"
+            onClick={() => setActiveTab("memory")}
+          >
+            <Brain size={20} aria-hidden="true" />
+            {corrections.length > 0 && (
+              <span className="rail-badge">{corrections.length}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`rail-btn ${activeTab === "deliveries" ? "active" : ""}`}
+            aria-label="Idempotent Sink Deliveries"
+            aria-current={activeTab === "deliveries" ? "page" : undefined}
+            title="Sink Deliveries"
+            onClick={() => setActiveTab("deliveries")}
+          >
+            <Database size={20} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="rail-bottom">
+          <button
+            type="button"
+            className="rail-btn"
+            aria-label="Refresh workspace"
+            title="Refresh"
+            onClick={() => void fetchOverview(activePipeline, statusFilter, selectedId)}
+          >
+            <RefreshCw size={18} aria-hidden="true" />
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Column */}
+      <div className="main-column">
+        <header className="topbar">
+          <div className="topbar-title-group">
+            <h1 className="topbar-title">{pageTitle}</h1>
+            <span className="live-indicator">
+              <span className="live-dot" aria-hidden="true" />
+              tapis.dev
+            </span>
           </div>
 
-          <ul className="doc-list" role="list">
-            {docs.map((doc) => (
-              <li key={doc.id}>
-                <button
-                  type="button"
-                  className={`doc-item-btn ${selectedId === doc.id ? "selected" : ""}`}
-                  onClick={() => setSelectedId(doc.id)}
+          <div className="topbar-actions">
+            {pipelines.length > 0 && (
+              <>
+                <label htmlFor={pipelineSelectId} className="visually-hidden">
+                  Active pipeline
+                </label>
+                <select
+                  id={pipelineSelectId}
+                  className="pipeline-select"
+                  value={activePipeline}
+                  onChange={(e) => setActivePipeline(e.target.value)}
                 >
-                  <span className="doc-title">{doc.filename}</span>
-                  <span className="doc-meta">
-                    <span>{doc.vendor_key || "unclassified"}</span>
-                    <span className={`badge status-${doc.status.toLowerCase()}`}>
-                      {doc.status}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            ))}
-            {docs.length === 0 && (
-              <li className="doc-meta" style={{ padding: "0.75rem" }}>
-                Queue is empty. Click "Load Sample Invoice" above to run a live HITL demo.
-              </li>
+                  {pipelines.map((p) => (
+                    <option key={p.pipeline} value={p.pipeline}>
+                      {p.pipeline} ({p.sink?.type ?? "jsonl"})
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
-          </ul>
-        </aside>
 
-        <main id="workbench-main" tabIndex={-1} className="main-workbench">
-          {statusMsg && (
-            <div role="status" aria-live="polite" className="status-toast">
-              {statusMsg}
-            </div>
-          )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,.txt"
+              className="visually-hidden"
+              aria-label="Upload document files"
+              onChange={(e) => {
+                if (e.target.files?.length) void handleFilesUpload(e.target.files);
+              }}
+            />
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={15} aria-hidden="true" />
+              Upload Files
+            </button>
+            <button
+              type="button"
+              className="btn btn-neon"
+              disabled={busy}
+              onClick={() => void handleLoadSample()}
+            >
+              <Sparkles size={15} aria-hidden="true" />
+              Load Sample
+            </button>
+          </div>
+        </header>
 
-          {!detail ? (
-            <div className="empty-state">
-              <h2>Deterministic Document-to-Database Review</h2>
-              <p>
-                Drop a messy invoice or click <strong>Load Sample Invoice</strong> to test
-                deterministic math validation, side-by-side visual review, and the Vendor
-                Correction Flywheel.
-              </p>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={busy}
-                onClick={() => void handleLoadSample()}
-              >
-                Load Sample Messy Invoice
-              </button>
+        {/* 4-Card Bento KPI Strip */}
+        {metrics && (
+          <section className="kpi-grid" aria-label="Pipeline telemetry">
+            <div className="kpi-card accent-neon">
+              <div className="kpi-head">
+                <span>Straight-Through (STP)</span>
+                <span className="kpi-icon-well">
+                  <Zap size={15} aria-hidden="true" />
+                </span>
+              </div>
+              <div className="kpi-value">{Math.round(metrics.stp_rate * 100)}%</div>
+              <div className="kpi-sub">
+                {metrics.auto_approved} auto / {metrics.total_documents} total docs
+              </div>
             </div>
-          ) : (
-            <div className="split-pane">
-              <div className="panel">
-                <div className="panel-header">
-                  <h2>Source Document: {detail.document.filename}</h2>
-                  <div className="preview-toolbar">
+
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Needs Review</span>
+                <span className="kpi-icon-well">
+                  <AlertTriangle size={15} aria-hidden="true" />
+                </span>
+              </div>
+              <div className="kpi-value">{metrics.needs_review}</div>
+              <div className="kpi-sub">Intercepted by deterministic rules</div>
+            </div>
+
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Delivered to Sink</span>
+                <span className="kpi-icon-well">
+                  <FileCheck2 size={15} aria-hidden="true" />
+                </span>
+              </div>
+              <div className="kpi-value">{metrics.delivered}</div>
+              <div className="kpi-sub">
+                <Coins size={12} style={{ verticalAlign: "-2px", marginRight: "4px" }} aria-hidden="true" />
+                Spend ${metrics.total_cost_usd.toFixed(4)}
+              </div>
+            </div>
+
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Vendor Flywheel Rules</span>
+                <span className="kpi-icon-well">
+                  <Activity size={15} aria-hidden="true" />
+                </span>
+              </div>
+              <div className="kpi-value">{metrics.total_corrections}</div>
+              <div className="kpi-sub">Injected as future few-shot hints</div>
+            </div>
+          </section>
+        )}
+
+        {statusMsg && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`banner ${statusTone === "error" ? "banner-error" : "banner-success"}`}
+          >
+            <span>{statusMsg}</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setStatusMsg("")}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Active View Surface */}
+        {activeTab === "workbench" ? (
+          <main id="main-workspace" tabIndex={-1} className="split-workspace">
+            {/* Queue Column */}
+            <section className="queue-column" aria-label="Document queue">
+              <div className="queue-controls">
+                <h2 className="queue-controls-title">
+                  <span>Document Queue</span>
+                  <span className="badge badge-neutral mono">{docs.length}</span>
+                </h2>
+                <div className="segmented-bar" role="group" aria-label="Filter queue by status">
+                  {[
+                    { key: "NEEDS_REVIEW", label: "Review" },
+                    { key: "DELIVERED", label: "Synced" },
+                    { key: "REJECTED", label: "Rejected" },
+                    { key: "", label: "All" },
+                  ].map((tab) => (
                     <button
+                      key={tab.label}
                       type="button"
-                      className="tab-btn"
-                      onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
+                      className={`seg-btn ${statusFilter === tab.key ? "active" : ""}`}
+                      aria-pressed={statusFilter === tab.key}
+                      onClick={() => setStatusFilter(tab.key)}
                     >
-                      -
+                      {tab.label}
                     </button>
-                    <span className="conf-tag">{Math.round(zoom * 100)}%</span>
+                  ))}
+                </div>
+              </div>
+
+              <ul className="queue-list" role="list">
+                {docs.map((doc) => (
+                  <li key={doc.id}>
                     <button
                       type="button"
-                      className="tab-btn"
-                      onClick={() => setZoom((z) => Math.min(2.0, +(z + 0.15).toFixed(2)))}
+                      className={`queue-card ${queueTone(doc.status)} ${
+                        selectedId === doc.id ? "selected" : ""
+                      }`}
+                      onClick={() => setSelectedId(doc.id)}
                     >
-                      +
+                      <span className="queue-card-title">{doc.filename}</span>
+                      <span className="meta-row">
+                        <span>{doc.vendor_key || "unclassified"}</span>
+                        <DocStatusBadge status={doc.status} />
+                      </span>
+                    </button>
+                  </li>
+                ))}
+                {docs.length === 0 && (
+                  <li className="panel-card" style={{ padding: "1rem", fontSize: "0.84rem", color: "var(--ink-muted)" }}>
+                    Queue is empty. Click <strong>Load Sample</strong> or drag-and-drop files anywhere.
+                  </li>
+                )}
+              </ul>
+            </section>
+
+            {/* Detail Inspector Column */}
+            <section aria-label="Document inspector" style={{ minWidth: 0 }}>
+              {!detail ? (
+                <div className="panel-card hero-card">
+                  <TapisMark />
+                  <h2>Sift Messy Documents Into Deterministic Database Rows</h2>
+                  <p>
+                    {activePipelineObj?.description ||
+                      "Drop PDFs, invoices, or delivery orders anywhere on this window. Tapis runs deterministic math and schema checks before syncing to your database."}
+                  </p>
+                  <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", justifyContent: "center" }}>
+                    <button
+                      type="button"
+                      className="btn btn-neon"
+                      disabled={busy}
+                      onClick={() => void handleLoadSample()}
+                    >
+                      <Sparkles size={15} aria-hidden="true" />
+                      Run Live Sample ({activePipeline})
                     </button>
                     <button
                       type="button"
-                      className="tab-btn"
-                      onClick={() => setRotation((r) => (r + 90) % 360)}
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => fileInputRef.current?.click()}
                     >
-                      Rotate 90
+                      <Upload size={15} aria-hidden="true" />
+                      Upload Local File
                     </button>
                   </div>
                 </div>
+              ) : (
+                <div className="inspector-split">
+                  {/* Left: Spatial Document Preview */}
+                  <div className="panel-card">
+                    <div className="panel-heading">
+                      <h2>
+                        <ScanEye size={16} aria-hidden="true" />
+                        {detail.document.filename}
+                      </h2>
+                      <div className="toolbar-group">
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${xrayBoxes ? "btn-ink" : ""}`}
+                          aria-pressed={xrayBoxes}
+                          onClick={() => setXrayBoxes((v) => !v)}
+                        >
+                          X-Ray (X)
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-label="Zoom out"
+                          onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
+                        >
+                          <ZoomOut size={14} aria-hidden="true" />
+                        </button>
+                        <span className="conf-pill">{Math.round(zoom * 100)}%</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-label="Zoom in"
+                          onClick={() => setZoom((z) => Math.min(2.0, +(z + 0.15).toFixed(2)))}
+                        >
+                          <ZoomIn size={14} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-label="Rotate 90 degrees"
+                          onClick={() => setRotation((r) => (r + 90) % 360)}
+                        >
+                          <RotateCw size={14} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
 
-                <div className="preview-stage">
-                  {detail.document.content_type.includes("pdf") ? (
-                    <iframe
-                      title={`Preview of ${detail.document.filename}`}
-                      src={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
-                      style={{ width: "100%", height: "680px", border: 0 }}
-                    />
-                  ) : (
-                    <div
-                      className="preview-canvas"
-                      style={{
-                        transform: `scale(${zoom}) rotate(${rotation}deg)`,
-                      }}
-                    >
-                      <img
-                        src={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
-                        alt={`Source document ${detail.document.filename}`}
-                      />
-                      {activeBox && (
-                        <div
-                          className={`bbox-overlay ${
-                            activeField && (errorByField[activeField]?.length ?? 0) > 0
-                              ? "error"
-                              : ""
-                          }`}
-                          style={{
-                            left: `${activeBox.x * 100}%`,
-                            top: `${activeBox.y * 100}%`,
-                            width: `${activeBox.width * 100}%`,
-                            height: `${activeBox.height * 100}%`,
-                          }}
+                    <div className="canvas-stage">
+                      {detail.document.content_type.includes("pdf") ? (
+                        <iframe
+                          title={`Preview of ${detail.document.filename}`}
+                          src={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
+                          style={{ width: "100%", height: "660px", border: 0, borderRadius: "6px" }}
                         />
+                      ) : (
+                        <div
+                          className="doc-frame"
+                          style={{ transform: `scale(${zoom}) rotate(${rotation}deg)` }}
+                        >
+                          <img
+                            src={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
+                            alt={`Document ${detail.document.filename}`}
+                          />
+                          {boxesToRender.map(({ field, box }) => {
+                            const hasErr = (errorByField[field]?.length ?? 0) > 0;
+                            const isActive = activeField === field;
+                            return (
+                              <div
+                                key={field}
+                                className={`bbox-box ${isActive ? "active" : ""} ${
+                                  hasErr ? "issue" : ""
+                                }`}
+                                style={{
+                                  left: `${box.x * 100}%`,
+                                  top: `${box.y * 100}%`,
+                                  width: `${box.width * 100}%`,
+                                  height: `${box.height * 100}%`,
+                                }}
+                                onClick={() => {
+                                  setActiveField(field);
+                                  document.getElementById(`field-${field}`)?.focus();
+                                }}
+                              >
+                                <span className="bbox-tag">{field}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
-                  )}
-                </div>
-              </div>
+                  </div>
 
-              <div className="panel">
-                <div className="panel-header">
-                  <h2>
-                    Extracted Fields{" "}
-                    <span className={`badge status-${detail.document.status.toLowerCase()}`}>
-                      {detail.document.status}
-                    </span>
-                  </h2>
-                  <button
-                    type="button"
-                    className="tab-btn"
-                    disabled={busy}
-                    onClick={() => void handleReextract()}
-                  >
-                    Re-extract
-                  </button>
-                </div>
-
-                <form
-                  className="review-body"
-                  method="POST"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleApprove();
-                  }}
-                >
-                  {validationErrors.length > 0 && (
-                    <div role="alert" className="alert-box">
-                      <strong>
-                        Deterministic Validation Alert ({validationErrors.length})
-                      </strong>
-                      <ul>
-                        {validationErrors.map((err, idx) => (
-                          <li key={`${err.rule}-${idx}`}>
-                            <code>{err.field}</code>: {err.message}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {scalarFields.map((field) => {
-                    const spec = detail.pipeline?.schema?.[field];
-                    const errs = errorByField[field] ?? [];
-                    const conf = detail.extraction?.confidences?.[field];
-                    const inputId = `field-${field}`;
-                    const errId = `err-${field}`;
-                    const isLowConf = typeof conf === "number" && conf < 0.9;
-                    const hasIssue = errs.length > 0 || isLowConf;
-
-                    return (
-                      <div className="field-group" key={field}>
-                        <div className="field-label-row">
-                          <label htmlFor={inputId}>
-                            {field}
-                            {spec?.required ? " *" : ""}
-                          </label>
-                          {typeof conf === "number" && (
-                            <span className={`conf-tag ${isLowConf ? "low" : ""}`}>
-                              conf {(conf * 100).toFixed(0)}%
-                            </span>
-                          )}
-                        </div>
-                        <input
-                          id={inputId}
-                          name={field}
-                          type={spec?.type === "date" ? "date" : "text"}
-                          inputMode={spec?.type === "number" ? "decimal" : undefined}
-                          spellCheck={false}
-                          required={Boolean(spec?.required)}
-                          aria-invalid={hasIssue ? "true" : undefined}
-                          aria-describedby={errs.length > 0 ? errId : undefined}
-                          value={
-                            formData[field] === undefined || formData[field] === null
-                              ? ""
-                              : String(formData[field])
-                          }
-                          onFocus={() => setActiveField(field)}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setFormData((prev) => ({ ...prev, [field]: val }));
-                            if (errs.length > 0) {
-                              setValidationErrors((prev) =>
-                                prev.filter((item) => item.field !== field)
-                              );
-                            }
-                          }}
-                        />
-                        {errs.length > 0 && (
-                          <span id={errId} className="field-error-text">
-                            {errs[0].message}
+                  {/* Right: Structured Inspector */}
+                  <div className="panel-card">
+                    <div className="panel-heading">
+                      <h2>
+                        <ShieldCheck size={16} aria-hidden="true" />
+                        Structured Inspector
+                        <DocStatusBadge status={detail.document.status} />
+                      </h2>
+                      <div className="toolbar-group">
+                        {detail.extraction && (
+                          <span className="badge badge-neutral mono">
+                            {detail.extraction.model} | {detail.extraction.latency_ms}ms
                           </span>
                         )}
+                        {detail.document.status === "DELIVERY_FAILED" && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ink"
+                            disabled={busy}
+                            onClick={() => void handleRetryDelivery(detail.document.id)}
+                          >
+                            Retry Sync
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() => void handleReextract()}
+                        >
+                          <RefreshCw size={13} aria-hidden="true" />
+                          Re-extract
+                        </button>
                       </div>
-                    );
-                  })}
+                    </div>
 
-                  {lineItems.length > 0 && (
-                    <div
-                      className="field-group"
-                      onMouseEnter={() => setActiveField("line_items")}
+                    <form
+                      className="inspector-form"
+                      method="POST"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleApprove();
+                      }}
                     >
-                      <table className="line-items-table">
-                        <caption className="visually-hidden">Extracted line items</caption>
-                        <thead>
-                          <tr>
-                            <th scope="col">Description</th>
-                            <th scope="col">Qty</th>
-                            <th scope="col">Unit</th>
-                            <th scope="col">Amount</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {lineItems.map((row, i) => (
-                            <tr key={i}>
-                              <td>{String(row.description ?? "")}</td>
-                              <td>{String(row.qty ?? "")}</td>
-                              <td>{String(row.unit_price ?? "")}</td>
-                              <td>{String(row.amount ?? "")}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                      {validationErrors.length > 0 && (
+                        <div role="alert" className="validation-banner">
+                          <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                            <ShieldAlert size={15} aria-hidden="true" />
+                            Deterministic Guardrail Intercepted ({validationErrors.length})
+                          </strong>
+                          <ul>
+                            {validationErrors.map((err, i) => (
+                              <li key={`${err.rule}-${i}`}>
+                                <code>{err.rule}</code> (<code>{err.field}</code>): {err.message}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
 
-                  <div className="field-group">
-                    <label htmlFor={noteId}>
-                      Vendor Memory Note (saved as future few-shot rule)
-                    </label>
-                    <textarea
-                      id={noteId}
-                      name="review_note"
-                      rows={2}
-                      placeholder="e.g. SST 6% is stamped near bottom right for this supplier"
-                      value={reviewNote}
-                      onChange={(e) => setReviewNote(e.target.value)}
-                    />
-                  </div>
+                      {mathProof && (
+                        <div className={`policy-strip ${mathProof.matched ? "matched" : "mismatch"}`}>
+                          <span>
+                            {mathProof.matched ? "MATH VERIFIED: " : "MATH MISMATCH: "}
+                            {mathProof.summary}
+                          </span>
+                          {!mathProof.matched && mathProof.kind === "money" && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ink"
+                              onClick={() => {
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  tax: mathProof.suggestedTax,
+                                }));
+                                setValidationErrors((prev) =>
+                                  prev.filter((e) => e.rule !== "grand_total_math")
+                                );
+                              }}
+                            >
+                              Set tax = {mathProof.suggestedTax.toFixed(2)}
+                            </button>
+                          )}
+                          {!mathProof.matched && mathProof.kind === "qty" && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ink"
+                              onClick={() => {
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  total_qty: mathProof.suggestedQty,
+                                }));
+                                setValidationErrors((prev) =>
+                                  prev.filter((e) => e.rule !== "qty_sum_match")
+                                );
+                              }}
+                            >
+                              Set total_qty = {mathProof.suggestedQty}
+                            </button>
+                          )}
+                        </div>
+                      )}
 
-                  <div className="action-bar">
-                    <span className="kbd-hints">
-                      <kbd>Tab</kbd> next field | <kbd>Cmd/Ctrl+Enter</kbd> approve |{" "}
-                      <kbd>Cmd/Ctrl+Backspace</kbd> reject
-                    </span>
-                    <div style={{ display: "flex", gap: "0.5rem" }}>
-                      <button
-                        type="button"
-                        className="btn danger"
-                        disabled={busy}
-                        onClick={() => void handleReject()}
-                      >
-                        Reject
-                      </button>
-                      <button type="submit" className="btn primary" disabled={busy}>
-                        Approve &amp; Sync
-                      </button>
-                    </div>
+                      <div className="field-grid">
+                        {scalarFields.map((field) => {
+                          const spec = detail.pipeline?.schema?.[field];
+                          const errs = errorByField[field] ?? [];
+                          const conf = detail.extraction?.confidences?.[field];
+                          const inputId = `field-${field}`;
+                          const errId = `err-${field}`;
+                          const isLow = typeof conf === "number" && conf < 0.9;
+                          const hasIssue = errs.length > 0 || isLow;
+
+                          return (
+                            <div className="field-card" key={field}>
+                              <div className="field-head">
+                                <label htmlFor={inputId}>
+                                  {field}
+                                  {spec?.required ? " *" : ""}
+                                </label>
+                                {typeof conf === "number" && (
+                                  <span className={`conf-pill ${isLow ? "low" : ""}`}>
+                                    {Math.round(conf * 100)}%
+                                  </span>
+                                )}
+                              </div>
+                              <input
+                                id={inputId}
+                                name={field}
+                                type={spec?.type === "date" ? "date" : "text"}
+                                inputMode={spec?.type === "number" ? "decimal" : undefined}
+                                spellCheck={false}
+                                required={Boolean(spec?.required)}
+                                aria-invalid={hasIssue ? "true" : undefined}
+                                aria-describedby={errs.length > 0 ? errId : undefined}
+                                value={
+                                  formData[field] === undefined || formData[field] === null
+                                    ? ""
+                                    : String(formData[field])
+                                }
+                                onFocus={() => setActiveField(field)}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setFormData((prev) => ({ ...prev, [field]: val }));
+                                  if (errs.length > 0) {
+                                    setValidationErrors((prev) =>
+                                      prev.filter((item) => item.field !== field)
+                                    );
+                                  }
+                                }}
+                              />
+                              {errs.length > 0 && (
+                                <span id={errId} className="field-err-msg">
+                                  {errs[0].message}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {"line_items" in (detail.pipeline?.schema ?? {}) && (
+                        <div onMouseEnter={() => setActiveField("line_items")}>
+                          <div className="field-head" style={{ marginBottom: "0.35rem" }}>
+                            <span style={{ fontSize: "0.8rem", fontWeight: 700 }}>
+                              Line Items ({lineItems.length})
+                            </span>
+                            <button type="button" className="btn btn-sm" onClick={addLineItem}>
+                              <Plus size={13} aria-hidden="true" />
+                              Add Row
+                            </button>
+                          </div>
+                          <div className="table-wrapper">
+                            <table>
+                              <caption className="visually-hidden">Editable line items</caption>
+                              <thead>
+                                <tr>
+                                  <th scope="col">Description</th>
+                                  <th scope="col">Qty</th>
+                                  <th scope="col">Unit</th>
+                                  <th scope="col">Amount</th>
+                                  <th scope="col">Del</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {lineItems.map((row, idx) => (
+                                  <tr key={idx}>
+                                    <td>
+                                      <input
+                                        aria-label={`Line ${idx + 1} description`}
+                                        className="cell-input desc"
+                                        value={row.description}
+                                        onChange={(e) => updateLineItem(idx, "description", e.target.value)}
+                                      />
+                                    </td>
+                                    <td>
+                                      <input
+                                        aria-label={`Line ${idx + 1} qty`}
+                                        className="cell-input"
+                                        inputMode="decimal"
+                                        value={String(row.qty)}
+                                        onChange={(e) => updateLineItem(idx, "qty", e.target.value)}
+                                      />
+                                    </td>
+                                    <td>
+                                      <input
+                                        aria-label={`Line ${idx + 1} unit price`}
+                                        className="cell-input"
+                                        inputMode="decimal"
+                                        value={String(row.unit_price)}
+                                        onChange={(e) => updateLineItem(idx, "unit_price", e.target.value)}
+                                      />
+                                    </td>
+                                    <td>
+                                      <input
+                                        aria-label={`Line ${idx + 1} amount`}
+                                        className="cell-input"
+                                        inputMode="decimal"
+                                        value={String(row.amount)}
+                                        onChange={(e) => updateLineItem(idx, "amount", e.target.value)}
+                                      />
+                                    </td>
+                                    <td>
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm btn-danger-outline"
+                                        aria-label={`Remove line ${idx + 1}`}
+                                        onClick={() => removeLineItem(idx)}
+                                      >
+                                        <Trash2 size={13} aria-hidden="true" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="field-card">
+                        <label htmlFor={noteId}>
+                          Vendor Memory Note (injected into future extractions for this vendor)
+                        </label>
+                        <textarea
+                          id={noteId}
+                          name="review_note"
+                          rows={2}
+                          placeholder="e.g. SST 6% is stamped near bottom right for this supplier"
+                          value={reviewNote}
+                          onChange={(e) => setReviewNote(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="action-footer">
+                        <div className="kbd-hud">
+                          <span><kbd>Tab</kbd> field</span>
+                          <span><kbd>J</kbd>/<kbd>K</kbd> doc</span>
+                          <span><kbd>X</kbd> X-Ray</span>
+                          <span><kbd>Cmd+Enter</kbd> approve</span>
+                        </div>
+                        <div style={{ display: "flex", gap: "0.5rem" }}>
+                          <button
+                            type="button"
+                            className="btn btn-danger-outline"
+                            disabled={busy}
+                            onClick={() => void handleReject()}
+                          >
+                            <XCircle size={15} aria-hidden="true" />
+                            Reject
+                          </button>
+                          <button type="submit" className="btn btn-neon" disabled={busy}>
+                            <CheckCircle2 size={15} aria-hidden="true" />
+                            Approve &amp; Sync
+                          </button>
+                        </div>
+                      </div>
+                    </form>
                   </div>
-                </form>
+                </div>
+              )}
+            </section>
+          </main>
+        ) : activeTab === "memory" ? (
+          <main id="main-workspace" tabIndex={-1} className="page-main">
+            <div className="panel-card">
+              <div className="panel-heading">
+                <h2>
+                  <Brain size={17} aria-hidden="true" />
+                  Vendor Correction Flywheel ({corrections.length})
+                </h2>
+                <span className="badge badge-ink">FEW-SHOT ACTIVE</span>
+              </div>
+              {corrections.length === 0 ? (
+                <p style={{ color: "var(--ink-muted)", margin: 0 }}>
+                  No vendor corrections learned yet. Edit and approve a document in Review Inbox to train your first rule.
+                </p>
+              ) : (
+                <div className="surface-grid">
+                  {corrections.map((c) => (
+                    <article className="memory-card" key={c.id}>
+                      <div className="field-head">
+                        <span className="hash-chip">{c.vendor_key}</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger-outline"
+                          onClick={() => void handleDeleteCorrection(c.id)}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                          Delete
+                        </button>
+                      </div>
+                      {c.diff_fields.map((f) => (
+                        <div className="diff-chip" key={f}>
+                          <strong>{f}:</strong>
+                          <span className="diff-old">{String(c.before_data?.[f] ?? "null")}</span>
+                          <ArrowRight size={12} aria-hidden="true" />
+                          <span className="diff-new">{String(c.after_data?.[f] ?? "null")}</span>
+                        </div>
+                      ))}
+                      {c.note && (
+                        <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--ink-secondary)" }}>
+                          Note: {c.note}
+                        </p>
+                      )}
+                      <span className="conf-pill">
+                        doc {c.document_id} | by {c.reviewer}
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          </main>
+        ) : (
+          <main id="main-workspace" tabIndex={-1} className="page-main">
+            <div className="panel-card">
+              <div className="panel-heading">
+                <h2>
+                  <Database size={17} aria-hidden="true" />
+                  Idempotent Sink Deliveries ({deliveries.length})
+                </h2>
+              </div>
+              <div className="table-wrapper">
+                <table>
+                  <caption className="visually-hidden">Sink delivery audit log</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Document</th>
+                      <th scope="col">Idempotency Key</th>
+                      <th scope="col">Sink</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Attempts</th>
+                      <th scope="col">Detail / Error</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {deliveries.map((d) => (
+                      <tr key={d.id}>
+                        <td className="mono">{d.document_id}</td>
+                        <td>
+                          <span className="hash-chip">{d.idempotency_key}</span>
+                        </td>
+                        <td>
+                          <span className="badge badge-neutral mono">{d.sink_type}</span>
+                        </td>
+                        <td>
+                          <DocStatusBadge status={d.status} />
+                        </td>
+                        <td className="mono">{d.attempts}</td>
+                        <td>{d.last_error || d.detail || `HTTP ${d.status_code}`}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={() => void handleRetryDelivery(d.document_id)}
+                          >
+                            <RefreshCw size={12} aria-hidden="true" />
+                            Replay
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {deliveries.length === 0 && (
+                      <tr>
+                        <td colSpan={7} style={{ color: "var(--ink-muted)", padding: "1.2rem" }}>
+                          No sink deliveries recorded yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
-          )}
-        </main>
+          </main>
+        )}
       </div>
     </div>
   );
