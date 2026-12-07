@@ -1,0 +1,47 @@
+{
+  "template_id": "apac/my-myinvois-full",
+  "cases": [
+    {
+      "name": "valid MyInvois with Malay date, RM currency, 12-digit SSM, and LHDN QR passes",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "supplier_name": "  Penang Precision Tech Sdn Bhd ",
+        "supplier_tin": " c 2584563200 ",
+        "supplier_brn": "201901012345",
+        "einvoice_uuid": "57S4N23B9K10X",
+        "invoice_number": "INV-MY-2026-088",
+        "invoice_date": "15 Dis 2026",
+        "currency": "RM",
+        "subtotal": "RM 1,500.00",
+        "sst_amount": "RM 120.00",
+        "total": "RM 1,620.00",
+        "_qr_first": "https://myinvois.hasil.gov.my/57S4N23B9K10X/share/88412A9C",
+        "_qr_codes": ["https://myinvois.hasil.gov.my/57S4N23B9K10X/share/88412A9C"],
+        "line_items": [
+          { "classification_code": "022", "description": "Industrial Sensor", "qty": 3, "unit_price": 500, "amount": 1500.0 }
+        ]
+      }
+    },
+    {
+      "name": "spoofed non-LHDN QR domain intercepted by CEL qr_contains",
+      "expect_pass": false,
+      "expect_rules": ["lhdn_qr_matches_domain_when_present"],
+      "data": {
+        "supplier_name": "Fake QR Supplier Sdn Bhd",
+        "supplier_tin": "C2584563200",
+        "invoice_number": "INV-SPOOF-1",
+        "invoice_date": "07/12/2026",
+        "currency": "MYR",
+        "subtotal": 1000.0,
+        "sst_amount": 80.0,
+        "total": 1080.0,
+        "_qr_first": "https://evil-phishing.example.com/fake-qr",
+        "_qr_codes": ["https://evil-phishing.example.com/fake-qr"],
+        "line_items": [
+          { "description": "Consulting", "qty": 1, "unit_price": 1000, "amount": 1000.0 }
+        ]
+      }
+    }
+  ]
+}

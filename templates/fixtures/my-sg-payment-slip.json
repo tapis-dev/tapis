@@ -1,0 +1,37 @@
+{
+  "template_id": "apac/my-sg-payment-slip",
+  "cases": [
+    {
+      "name": "successful DuitNow transfer with DD/MM/YYYY date and RM symbol passes",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "rail": "DuitNow",
+        "bank_name": "Maybank2u",
+        "reference_no": "dn 2026 1207 9981",
+        "transfer_date": "07/12/2026",
+        "payer_name": "Kuala Lumpur Trading Sdn Bhd",
+        "recipient_name": "MetaKore Systems Sdn Bhd",
+        "currency": "RM",
+        "amount": "RM 4,850.00",
+        "status": "successful"
+      }
+    },
+    {
+      "name": "failed PayNow slip intercepted by CEL status rule",
+      "expect_pass": false,
+      "expect_rules": ["transfer_must_be_successful"],
+      "data": {
+        "rail": "PayNow",
+        "bank_name": "DBS Bank",
+        "reference_no": "PN-882190",
+        "transfer_date": "07/12/2026",
+        "payer_name": "Lion City Pte Ltd",
+        "recipient_name": "MetaKore SG Pte Ltd",
+        "currency": "S$",
+        "amount": "S$ 1,200.00",
+        "status": "FAILED"
+      }
+    }
+  ]
+}

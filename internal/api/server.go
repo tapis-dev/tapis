@@ -10,10 +10,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tapis-dev/tapis/internal/alerts"
 	"github.com/tapis-dev/tapis/internal/engine"
 	"github.com/tapis-dev/tapis/internal/eval"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
+	"github.com/tapis-dev/tapis/internal/sink"
 	"github.com/tapis-dev/tapis/internal/store"
 	"github.com/tapis-dev/tapis/internal/webui"
 	"github.com/tapis-dev/tapis/templates"
@@ -27,6 +29,7 @@ type Server struct {
 	engine    *engine.Engine
 	version   string
 	authToken string
+	users     []UserAccount
 	mux       *http.ServeMux
 }
 
@@ -63,11 +66,21 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/pipelines", s.handleListPipelines)
 	s.mux.HandleFunc("GET /api/v1/templates", s.handleListTemplates)
 	s.mux.HandleFunc("POST /api/v1/pipelines", s.handleUpsertPipeline)
+	s.mux.HandleFunc("POST /api/v1/pipelines/dry-run", s.handleDryRunPipeline)
 	s.mux.HandleFunc("DELETE /api/v1/pipelines/{name}", s.handleDeletePipeline)
 	s.mux.HandleFunc("GET /api/v1/metrics", s.handleMetrics)
+	s.mux.HandleFunc("POST /api/v1/route/ingest", s.handleRouteIngest)
+	s.mux.HandleFunc("POST /api/v1/route/inbound-telegram", s.handleInboundTelegram)
+	s.mux.HandleFunc("GET /api/v1/route/inbound-whatsapp", s.handleWhatsAppVerify)
+	s.mux.HandleFunc("POST /api/v1/route/inbound-whatsapp", s.handleInboundWhatsApp)
 	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/ingest", s.handleIngest)
 	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/inbound-email", s.handleInboundEmail)
+	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/inbound-telegram", s.handleInboundTelegram)
+	s.mux.HandleFunc("GET /api/v1/pipelines/{name}/inbound-whatsapp", s.handleWhatsAppVerify)
+	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/inbound-whatsapp", s.handleInboundWhatsApp)
+	s.mux.HandleFunc("GET /api/v1/pipelines/{name}/export", s.handleExportPipeline)
 	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/sample", s.handleLoadSample)
+	s.mux.HandleFunc("POST /api/v1/compliance/purge-expired", s.handlePurgeExpired)
 	s.mux.HandleFunc("GET /api/v1/documents", s.handleListDocuments)
 	s.mux.HandleFunc("GET /api/v1/documents/{id}", s.handleGetDocument)
 	s.mux.HandleFunc("GET /api/v1/documents/{id}/file", s.handleGetDocumentFile)
@@ -81,6 +94,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
 	s.mux.HandleFunc("PUT /api/v1/settings", s.handleSaveSettings)
 	s.mux.HandleFunc("POST /api/v1/settings/test", s.handleTestProvider)
+	s.mux.HandleFunc("POST /api/v1/settings/test-alert", s.handleTestAlert)
 	s.mux.HandleFunc("GET /api/v1/eval/runs", s.handleListEvalRuns)
 	s.mux.HandleFunc("POST /api/v1/eval/run", s.handleRunEval)
 
@@ -163,6 +177,27 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	}
 	if contentType == "" || contentType == "application/octet-stream" {
 		contentType = detectContentType(filename, raw)
+	}
+
+	forceSplit := strings.EqualFold(r.URL.Query().Get("split"), "true") || r.URL.Query().Get("split") == "1"
+	if forceSplit {
+		docs, err := s.engine.IngestWithSplit(r.Context(), pipelineName, filename, contentType, raw, map[string]string{
+			"origin": "api_upload",
+		}, true)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if len(docs) == 1 {
+			writeJSON(w, http.StatusCreated, docs[0])
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"split_count": len(docs),
+			"documents":   docs,
+			"document":    docs[0].Document,
+		})
+		return
 	}
 
 	detail, err := s.engine.Ingest(r.Context(), pipelineName, filename, contentType, raw, map[string]string{
@@ -258,7 +293,22 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	detail, err := s.engine.ApproveHuman(r.Context(), docID, req.Data, req.Note, req.Reviewer, req.Force)
+	principal := s.resolvePrincipal(r)
+	if s.authEnabled() && principal.Role == "clerk" {
+		if latest, err := s.store.GetLatestExtraction(r.Context(), docID); err == nil {
+			for _, ve := range latest.ValidationErrors {
+				if ve.Rule == "require_review_if" {
+					writeError(w, http.StatusForbidden, "manager or admin role required to approve policy-flagged documents")
+					return
+				}
+			}
+		}
+	}
+	reviewer := strings.TrimSpace(req.Reviewer)
+	if s.authEnabled() && principal.Username != "" {
+		reviewer = principal.Username
+	}
+	detail, err := s.engine.ApproveHuman(r.Context(), docID, req.Data, req.Note, reviewer, req.Force)
 	if err != nil {
 		var valErr *engine.ValidationFailedError
 		if errors.As(err, &valErr) {
@@ -368,6 +418,9 @@ func (s *Server) handleDeleteCorrection(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleUpsertPipeline(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	var req struct {
 		YAML string `json:"yaml"`
 	}
@@ -388,6 +441,9 @@ func (s *Server) handleUpsertPipeline(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeletePipeline(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	name := r.PathValue("name")
 	err := s.engine.DeletePipeline(r.Context(), name)
 	if errors.Is(err, store.ErrNotFound) {
@@ -510,6 +566,8 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"api_model":          cfg.APIModel,
 		"monthly_cap_usd":    cfg.MonthlyCapUSD,
 		"monthly_spend_usd":  spend,
+		"alert_webhook_url":  cfg.AlertWebhookURL,
+		"public_base_url":    cfg.PublicBaseURL,
 		"has_api_key":        cfg.APIKey != "" || os.Getenv("TAPIS_API_KEY") != "",
 		"has_gemini_key":     cfg.GeminiKey != "" || os.Getenv("GEMINI_API_KEY") != "",
 		"has_anthropic_key":  cfg.AnthropicKey != "" || os.Getenv("ANTHROPIC_API_KEY") != "",
@@ -517,6 +575,9 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	existing, _ := s.store.GetSettings(r.Context())
 	var req store.RuntimeSettings
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
@@ -612,6 +673,159 @@ func (s *Server) handleRunEval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, run)
+}
+
+func (s *Server) handleDryRunPipeline(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	var rawYAML, filename, contentType string
+	var rawBytes []byte
+	useSample := false
+
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid multipart dry-run: "+err.Error())
+			return
+		}
+		rawYAML = r.FormValue("yaml")
+		useSample = strings.EqualFold(r.FormValue("use_sample"), "true")
+		if file, hdr, err := r.FormFile("file"); err == nil {
+			defer file.Close()
+			filename = hdr.Filename
+			contentType = hdr.Header.Get("Content-Type")
+			rawBytes, _ = io.ReadAll(file)
+		}
+	} else {
+		var req struct {
+			YAML        string `json:"yaml"`
+			Filename    string `json:"filename"`
+			ContentType string `json:"content_type"`
+			FileBase64  string `json:"file_base64"`
+			UseSample   bool   `json:"use_sample"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid dry-run json: "+err.Error())
+			return
+		}
+		rawYAML = req.YAML
+		filename = req.Filename
+		contentType = req.ContentType
+		useSample = req.UseSample
+		if strings.TrimSpace(req.FileBase64) != "" {
+			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.FileBase64))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid file_base64: "+err.Error())
+				return
+			}
+			rawBytes = decoded
+		}
+	}
+	if strings.TrimSpace(rawYAML) == "" {
+		writeError(w, http.StatusBadRequest, "yaml field is required")
+		return
+	}
+	if contentType == "" && len(rawBytes) > 0 {
+		contentType = detectContentType(filename, rawBytes)
+	}
+	res, err := s.engine.DryRun(r.Context(), rawYAML, filename, contentType, rawBytes, useSample)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleExportPipeline(w http.ResponseWriter, r *http.Request) {
+	pipeName := r.PathValue("name")
+	cfg, ok := s.engine.GetPipeline(pipeName)
+	if !ok {
+		writeError(w, http.StatusNotFound, "pipeline not found")
+		return
+	}
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	if status == "" {
+		status = store.StatusDelivered
+	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "" {
+		format = "csv_flat"
+	}
+	docs, err := s.store.ListDocuments(r.Context(), pipeName, status, 500)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if format == "jsonl" {
+		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+pipeName+`_export.jsonl"`)
+		for _, d := range docs {
+			b, _ := json.Marshal(map[string]any{
+				"document_id":     d.ID,
+				"idempotency_key": d.IdempotencyKey,
+				"status":          d.Status,
+				"data":            d.FinalData,
+			})
+			_, _ = w.Write(append(b, '\n'))
+		}
+		return
+	}
+
+	records := make([]sink.ExportRecord, 0, len(docs))
+	for _, d := range docs {
+		records = append(records, sink.ExportRecord{
+			DocumentID:     d.ID,
+			IdempotencyKey: d.IdempotencyKey,
+			Data:           d.FinalData,
+		})
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+pipeName+`_flat_export.csv"`)
+	if err := sink.WriteFlatCSVBatch(w, cfg, records); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
+}
+
+func (s *Server) handlePurgeExpired(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	purged, err := s.engine.PurgeExpiredBlobs(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"purged_blobs": purged})
+}
+
+func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	var req struct {
+		URL string `json:"url"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req)
+	target := strings.TrimSpace(req.URL)
+	if target == "" {
+		rt, _ := s.store.GetSettings(r.Context())
+		target = strings.TrimSpace(rt.AlertWebhookURL)
+	}
+	if target == "" {
+		target = strings.TrimSpace(os.Getenv("TAPIS_ALERT_WEBHOOK_URL"))
+	}
+	if target == "" {
+		writeError(w, http.StatusBadRequest, "alert webhook url is required")
+		return
+	}
+	err := alerts.Send(r.Context(), target, alerts.Event{
+		Type:     "test",
+		Pipeline: "system",
+		Summary:  "Tapis alert webhook connectivity verified",
+	}, nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func detectContentType(filename string, raw []byte) string {

@@ -1,0 +1,373 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// handleRouteIngest auto-classifies an incoming document across all registered pipelines
+// and optionally splits multi-page PDF batches (?split=true).
+func (s *Server) handleRouteIngest(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	filename, contentType, raw, err := readUploadPayload(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	forceSplit := strings.EqualFold(r.URL.Query().Get("split"), "true") || r.URL.Query().Get("split") == "1"
+	res, err := s.engine.RouteAndIngest(r.Context(), filename, contentType, raw, map[string]string{
+		"origin": "auto_router",
+	}, forceSplit)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func readUploadPayload(r *http.Request) (string, string, []byte, error) {
+	var filename, contentType string
+	var raw []byte
+	var err error
+
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+			return "", "", nil, fmt.Errorf("invalid multipart upload: %w", err)
+		}
+		file, hdr, err := r.FormFile("file")
+		if err != nil {
+			return "", "", nil, fmt.Errorf("missing 'file' form field")
+		}
+		defer file.Close()
+		filename = hdr.Filename
+		contentType = hdr.Header.Get("Content-Type")
+		raw, err = io.ReadAll(file)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("read upload: %w", err)
+		}
+	} else {
+		filename = r.URL.Query().Get("filename")
+		if filename == "" {
+			filename = "upload.bin"
+		}
+		contentType = r.Header.Get("Content-Type")
+		raw, err = io.ReadAll(r.Body)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("read body: %w", err)
+		}
+	}
+	if contentType == "" || contentType == "application/octet-stream" {
+		contentType = detectContentType(filename, raw)
+	}
+	return filename, contentType, raw, nil
+}
+
+// handleInboundTelegram ingests document/photo messages posted by a Telegram Bot Webhook.
+// Works both with live TELEGRAM_BOT_TOKEN downloads (file_id) and inline file_base64 for testing.
+func (s *Server) handleInboundTelegram(w http.ResponseWriter, r *http.Request) {
+	pipeName := strings.TrimSpace(r.PathValue("name"))
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+
+	var update struct {
+		Message struct {
+			Chat struct {
+				ID int64 `json:"id"`
+			} `json:"chat"`
+			From struct {
+				Username string `json:"username"`
+			} `json:"from"`
+			Caption  string `json:"caption"`
+			Document *struct {
+				FileID     string `json:"file_id"`
+				FileName   string `json:"file_name"`
+				MimeType   string `json:"mime_type"`
+				FileBase64 string `json:"file_base64,omitempty"`
+			} `json:"document"`
+			Photo []struct {
+				FileID     string `json:"file_id"`
+				FileBase64 string `json:"file_base64,omitempty"`
+			} `json:"photo"`
+		} `json:"message"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid telegram webhook json: "+err.Error())
+		return
+	}
+
+	var fileID, filename, contentType, inlineB64 string
+	if update.Message.Document != nil {
+		fileID = update.Message.Document.FileID
+		filename = update.Message.Document.FileName
+		contentType = update.Message.Document.MimeType
+		inlineB64 = update.Message.Document.FileBase64
+	} else if len(update.Message.Photo) > 0 {
+		largest := update.Message.Photo[len(update.Message.Photo)-1]
+		fileID = largest.FileID
+		filename = "telegram_photo.jpg"
+		contentType = "image/jpeg"
+		inlineB64 = largest.FileBase64
+	} else {
+		writeJSON(w, http.StatusOK, map[string]any{"ignored": true, "reason": "no document or photo in telegram message"})
+		return
+	}
+
+	var raw []byte
+	var err error
+	if strings.TrimSpace(inlineB64) != "" {
+		raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(inlineB64))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid file_base64: "+err.Error())
+			return
+		}
+	} else {
+		botToken := strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN"))
+		if botToken == "" {
+			writeError(w, http.StatusBadRequest, "TELEGRAM_BOT_TOKEN env is required to download Telegram media")
+			return
+		}
+		raw, err = downloadTelegramFile(r.Context(), botToken, fileID)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+	}
+	if filename == "" {
+		filename = "telegram_upload.bin"
+	}
+	if contentType == "" {
+		contentType = detectContentType(filename, raw)
+	}
+	meta := map[string]string{
+		"origin":            "telegram",
+		"telegram_username": update.Message.From.Username,
+		"telegram_caption":  update.Message.Caption,
+	}
+	if pipeName == "" {
+		res, err := s.engine.RouteAndIngest(r.Context(), filename, contentType, raw, meta, false)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, res)
+		return
+	}
+	docs, err := s.engine.IngestWithSplit(r.Context(), pipeName, filename, contentType, raw, meta, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ingested": len(docs), "documents": docs})
+}
+
+func downloadTelegramFile(ctx context.Context, botToken, fileID string) ([]byte, error) {
+	client := &http.Client{Timeout: 20 * time.Second}
+	getFileURL := fmt.Sprintf("https://api.telegram.org/bot%s/getFile?file_id=%s", botToken, fileID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, getFileURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("telegram getFile: %w", err)
+	}
+	defer resp.Body.Close()
+	var meta struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			FilePath string `json:"file_path"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&meta); err != nil || !meta.OK || meta.Result.FilePath == "" {
+		return nil, fmt.Errorf("telegram getFile failed for file_id %q", fileID)
+	}
+	dlURL := fmt.Sprintf("https://api.telegram.org/file/bot%s/%s", botToken, meta.Result.FilePath)
+	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	dlResp, err := client.Do(dlReq)
+	if err != nil {
+		return nil, fmt.Errorf("telegram download file: %w", err)
+	}
+	defer dlResp.Body.Close()
+	return io.ReadAll(io.LimitReader(dlResp.Body, maxUploadBytes))
+}
+
+// handleWhatsAppVerify completes Meta WhatsApp Cloud API webhook challenge verification.
+func (s *Server) handleWhatsAppVerify(w http.ResponseWriter, r *http.Request) {
+	mode := r.URL.Query().Get("hub.mode")
+	token := r.URL.Query().Get("hub.verify_token")
+	challenge := r.URL.Query().Get("hub.challenge")
+	wantToken := strings.TrimSpace(os.Getenv("WHATSAPP_VERIFY_TOKEN"))
+	if mode == "subscribe" && wantToken != "" && token == wantToken {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(challenge))
+		return
+	}
+	writeError(w, http.StatusForbidden, "whatsapp webhook verify_token mismatch")
+}
+
+// handleInboundWhatsApp ingests image/document messages from Meta WhatsApp Cloud API webhooks.
+func (s *Server) handleInboundWhatsApp(w http.ResponseWriter, r *http.Request) {
+	pipeName := strings.TrimSpace(r.PathValue("name"))
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "read body: "+err.Error())
+		return
+	}
+
+	if secret := strings.TrimSpace(os.Getenv("WHATSAPP_APP_SECRET")); secret != "" {
+		gotSig := strings.TrimSpace(r.Header.Get("X-Hub-Signature-256"))
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(bodyBytes)
+		wantSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+		if !hmac.Equal([]byte(gotSig), []byte(wantSig)) {
+			writeError(w, http.StatusUnauthorized, "invalid whatsapp X-Hub-Signature-256")
+			return
+		}
+	}
+
+	var payload struct {
+		Entry []struct {
+			Changes []struct {
+				Value struct {
+					Messages []struct {
+						From     string `json:"from"`
+						Type     string `json:"type"`
+						Image    *struct {
+							ID         string `json:"id"`
+							MimeType   string `json:"mime_type"`
+							Caption    string `json:"caption"`
+							FileBase64 string `json:"file_base64,omitempty"`
+						} `json:"image"`
+						Document *struct {
+							ID         string `json:"id"`
+							Filename   string `json:"filename"`
+							MimeType   string `json:"mime_type"`
+							Caption    string `json:"caption"`
+							FileBase64 string `json:"file_base64,omitempty"`
+						} `json:"document"`
+					} `json:"messages"`
+				} `json:"value"`
+			} `json:"changes"`
+		} `json:"entry"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(bodyBytes)).Decode(&payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid whatsapp webhook json: "+err.Error())
+		return
+	}
+
+	ingested := make([]any, 0)
+	for _, entry := range payload.Entry {
+		for _, ch := range entry.Changes {
+			for _, msg := range ch.Value.Messages {
+				var mediaID, filename, contentType, inlineB64, caption string
+				if msg.Document != nil {
+					mediaID = msg.Document.ID
+					filename = msg.Document.Filename
+					contentType = msg.Document.MimeType
+					inlineB64 = msg.Document.FileBase64
+					caption = msg.Document.Caption
+				} else if msg.Image != nil {
+					mediaID = msg.Image.ID
+					filename = "whatsapp_image.jpg"
+					contentType = msg.Image.MimeType
+					inlineB64 = msg.Image.FileBase64
+					caption = msg.Image.Caption
+				} else {
+					continue
+				}
+
+				var raw []byte
+				if strings.TrimSpace(inlineB64) != "" {
+					raw, err = base64.StdEncoding.DecodeString(strings.TrimSpace(inlineB64))
+					if err != nil {
+						writeError(w, http.StatusBadRequest, "invalid file_base64: "+err.Error())
+						return
+					}
+				} else {
+					accessToken := strings.TrimSpace(os.Getenv("WHATSAPP_ACCESS_TOKEN"))
+					if accessToken == "" {
+						writeError(w, http.StatusBadRequest, "WHATSAPP_ACCESS_TOKEN env is required to download WhatsApp media")
+						return
+					}
+					raw, err = downloadWhatsAppMedia(r.Context(), accessToken, mediaID)
+					if err != nil {
+						writeError(w, http.StatusBadGateway, err.Error())
+						return
+					}
+				}
+				if filename == "" {
+					filename = "whatsapp_upload.bin"
+				}
+				if contentType == "" {
+					contentType = detectContentType(filename, raw)
+				}
+				meta := map[string]string{
+					"origin":           "whatsapp",
+					"whatsapp_from":    msg.From,
+					"whatsapp_caption": caption,
+				}
+				if pipeName == "" {
+					res, err := s.engine.RouteAndIngest(r.Context(), filename, contentType, raw, meta, false)
+					if err != nil {
+						writeError(w, http.StatusBadRequest, err.Error())
+						return
+					}
+					ingested = append(ingested, res)
+				} else {
+					docs, err := s.engine.IngestWithSplit(r.Context(), pipeName, filename, contentType, raw, meta, false)
+					if err != nil {
+						writeError(w, http.StatusBadRequest, err.Error())
+						return
+					}
+					ingested = append(ingested, docs)
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ingested": len(ingested), "results": ingested})
+}
+
+func downloadWhatsAppMedia(ctx context.Context, accessToken, mediaID string) ([]byte, error) {
+	client := &http.Client{Timeout: 20 * time.Second}
+	metaReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://graph.facebook.com/v21.0/"+mediaID, nil)
+	if err != nil {
+		return nil, err
+	}
+	metaReq.Header.Set("Authorization", "Bearer "+accessToken)
+	metaResp, err := client.Do(metaReq)
+	if err != nil {
+		return nil, fmt.Errorf("whatsapp media lookup: %w", err)
+	}
+	defer metaResp.Body.Close()
+	var meta struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(metaResp.Body).Decode(&meta); err != nil || meta.URL == "" {
+		return nil, fmt.Errorf("whatsapp media lookup returned no url for %q", mediaID)
+	}
+	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, meta.URL, nil)
+	if err != nil {
+		return nil, err
+	}
+	dlReq.Header.Set("Authorization", "Bearer "+accessToken)
+	dlResp, err := client.Do(dlReq)
+	if err != nil {
+		return nil, fmt.Errorf("whatsapp media download: %w", err)
+	}
+	defer dlResp.Body.Close()
+	return io.ReadAll(io.LimitReader(dlResp.Body, maxUploadBytes))
+}

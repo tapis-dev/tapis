@@ -33,7 +33,11 @@ var templateTitles = map[string]string{
 	"global/bank-statement":    "Corporate Bank Statement",
 	"global/contract-summary":  "Commercial Contract Summary",
 	"apac/my-sst-einvoice":     "Malaysia LHDN SST e-Invoice",
+	"apac/my-myinvois-full":    "Malaysia LHDN MyInvois (Full + AutoCount CSV)",
 	"apac/sg-gst-invoice":      "Singapore IRAS GST Invoice",
+	"apac/my-sg-payment-slip":  "MY/SG DuitNow & PayNow Payment Slip",
+	"apac/my-expense-receipt":  "MY/SG Expense Receipt (5-Sen Rounding)",
+	"apac/my-sg-3way-invoice":  "MY/SG 3-Way Match AP Invoice (PO + DO)",
 	"eu/eu-vat-invoice":        "EU VAT Cross-Border Invoice",
 	"logistics/bill-of-lading": "Ocean Bill of Lading (B/L)",
 }

@@ -1,0 +1,39 @@
+{
+  "template_id": "apac/my-expense-receipt",
+  "cases": [
+    {
+      "name": "Malaysian F&B receipt with 10% service charge, 6% SST, and -0.02 5-sen rounding passes",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "merchant_name": "Kopitiam Heritage Sdn Bhd",
+        "receipt_no": "POS-99102",
+        "receipt_date": "07 Dis 2026",
+        "category": "Meals & Entertainment",
+        "currency": "RM",
+        "subtotal": 45.20,
+        "service_charge": 4.52,
+        "tax": 2.71,
+        "rounding": -0.03,
+        "total": 52.40
+      }
+    },
+    {
+      "name": "excessive 0.25 rounding adjustment caught by 5-sen bounds rule",
+      "expect_pass": false,
+      "expect_rules": ["rounding_within_5sen_bounds"],
+      "data": {
+        "merchant_name": "Suspicious Cafe",
+        "receipt_no": "POS-99103",
+        "receipt_date": "07/12/2026",
+        "category": "Meals & Entertainment",
+        "currency": "MYR",
+        "subtotal": 50.00,
+        "service_charge": 0,
+        "tax": 0,
+        "rounding": 0.25,
+        "total": 50.25
+      }
+    }
+  ]
+}

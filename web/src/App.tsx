@@ -8,6 +8,7 @@ import {
   Clock,
   Coins,
   Database,
+  Download,
   FileCheck2,
   FileCode2,
   FlaskConical,
@@ -164,13 +165,19 @@ function queueTone(status: string): string {
 export default function App() {
   const [authChecked, setAuthChecked] = useState<boolean>(false);
   const [authRequired, setAuthRequired] = useState<boolean>(false);
+  const [multiUser, setMultiUser] = useState<boolean>(false);
   const [authenticated, setAuthenticated] = useState<boolean>(true);
+  const [authUser, setAuthUser] = useState<string>("");
+  const [authRole, setAuthRole] = useState<string>("");
+  const [authUsernameInput, setAuthUsernameInput] = useState<string>("");
   const [authInput, setAuthInput] = useState<string>("");
   const [authError, setAuthError] = useState<string>("");
   const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const authUserId = useId();
   const authInputId = useId();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("workbench");
+  const [autoRouteUpload, setAutoRouteUpload] = useState<boolean>(false);
   const [pipelines, setPipelines] = useState<PipelineConfig[]>([]);
   const [activePipeline, setActivePipeline] = useState<string>("supplier_invoices");
   const [statusFilter, setStatusFilter] = useState<string>("NEEDS_REVIEW");
@@ -254,7 +261,10 @@ export default function App() {
         if (res.ok && !cancelled) {
           const j = await res.json();
           setAuthRequired(Boolean(j.auth_required));
+          setMultiUser(Boolean(j.multi_user));
           setAuthenticated(Boolean(j.authenticated));
+          setAuthUser(j.username || "");
+          setAuthRole(j.role || "");
         }
       } finally {
         if (!cancelled) setAuthChecked(true);
@@ -278,14 +288,17 @@ export default function App() {
       const res = await fetch("/api/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: authInput }),
+        body: JSON.stringify({ username: authUsernameInput, token: authInput }),
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        setAuthError(j.error || "Invalid access token");
+        setAuthError(j.error || "Invalid credentials");
         return;
       }
+      const j = await res.json();
       setAuthInput("");
+      setAuthUser(j.username || "");
+      setAuthRole(j.role || "");
       setAuthenticated(true);
     } finally {
       setAuthBusy(false);
@@ -435,30 +448,42 @@ export default function App() {
     setStatusMsg("");
     try {
       let lastDetail: DocumentDetail | null = null;
+      let targetPipe = activePipeline;
       let count = 0;
       for (const file of Array.from(files)) {
         const body = new FormData();
         body.append("file", file);
-        const res = await fetch(
-          `/api/v1/pipelines/${encodeURIComponent(activePipeline)}/ingest`,
-          { method: "POST", body }
-        );
+        const url = autoRouteUpload
+          ? "/api/v1/route/ingest"
+          : `/api/v1/pipelines/${encodeURIComponent(activePipeline)}/ingest`;
+        const res = await fetch(url, { method: "POST", body });
         if (res.ok) {
-          lastDetail = await res.json();
+          const json = await res.json();
+          if (autoRouteUpload && json.routed_pipeline && json.document) {
+            targetPipe = json.routed_pipeline;
+            lastDetail = json.document as DocumentDetail;
+          } else {
+            lastDetail = json as DocumentDetail;
+          }
           count++;
         }
       }
       if (lastDetail) {
         setActiveTab("workbench");
+        if (targetPipe !== activePipeline) {
+          setActivePipeline(targetPipe);
+        }
         notify(
           count === 1 && lastDetail.deduplicated
             ? `Exact SHA-256 duplicate skipped (matched ${lastDetail.document.id}).`
+            : autoRouteUpload
+            ? `Auto-routed ${count} file(s) -> "${targetPipe}". Latest status: ${lastDetail.document.status}.`
             : `Ingested ${count} file(s). Latest status: ${lastDetail.document.status}.`
         );
         const nextFilter =
           lastDetail.document.status === "NEEDS_REVIEW" ? "NEEDS_REVIEW" : "";
         setStatusFilter(nextFilter);
-        await fetchOverview(activePipeline, nextFilter, lastDetail.document.id);
+        await fetchOverview(targetPipe, nextFilter, lastDetail.document.id);
       }
     } finally {
       setBusy(false);
@@ -740,14 +765,28 @@ export default function App() {
               {authError}
             </div>
           )}
+          {multiUser && (
+            <div className="field-card">
+              <label htmlFor={authUserId}>Username</label>
+              <input
+                id={authUserId}
+                type="text"
+                autoComplete="username"
+                required
+                placeholder="e.g. alice, bob, claire"
+                value={authUsernameInput}
+                onChange={(e) => setAuthUsernameInput(e.target.value)}
+              />
+            </div>
+          )}
           <div className="field-card">
-            <label htmlFor={authInputId}>Access Token</label>
+            <label htmlFor={authInputId}>{multiUser ? "Password / Token" : "Access Token"}</label>
             <input
               id={authInputId}
               type="password"
               autoComplete="current-password"
               required
-              placeholder="Paste your TAPIS_AUTH_TOKEN"
+              placeholder={multiUser ? "Enter your account token" : "Paste your TAPIS_AUTH_TOKEN"}
               value={authInput}
               onChange={(e) => setAuthInput(e.target.value)}
             />
@@ -900,6 +939,11 @@ export default function App() {
               <span className="live-dot" aria-hidden="true" />
               tapis.dev
             </span>
+            {authRequired && authUser && (
+              <span className="badge badge-ink mono">
+                {authUser} ({authRole || "user"})
+              </span>
+            )}
           </div>
 
           <div className="topbar-actions">
@@ -922,6 +966,16 @@ export default function App() {
                 </select>
               </>
             )}
+
+            <button
+              type="button"
+              className={`cat-pill ${autoRouteUpload ? "active" : ""}`}
+              aria-pressed={autoRouteUpload}
+              title="Automatically route uploaded files to the matching pipeline using YAML match_keywords"
+              onClick={() => setAutoRouteUpload((v) => !v)}
+            >
+              Auto-Route
+            </button>
 
             <input
               ref={fileInputRef}
@@ -1659,6 +1713,14 @@ export default function App() {
                   <Database size={17} aria-hidden="true" />
                   Idempotent Sink Deliveries ({deliveries.length})
                 </h2>
+                <a
+                  className="btn btn-sm btn-neon"
+                  href={`/api/v1/pipelines/${encodeURIComponent(activePipeline)}/export?format=csv_flat&status=DELIVERED`}
+                  download
+                >
+                  <Download size={13} aria-hidden="true" />
+                  Export Flat CSV (Accounting)
+                </a>
               </div>
               <div className="table-wrapper">
                 <table>

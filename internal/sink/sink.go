@@ -27,6 +27,8 @@ func NewFromConfig(pipelineName string, cfg pipeline.SinkConfig) (plugin.SinkPlu
 		return NewJSONL(cfg.Path), nil
 	case "csv":
 		return NewCSV(cfg.Path, cfg.Columns), nil
+	case "csv_flat":
+		return NewCSVFlat(cfg.Path, cfg.ChildArrayField, cfg.Columns), nil
 	case "webhook":
 		secret := ""
 		if cfg.SecretEnv != "" {

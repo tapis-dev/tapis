@@ -15,7 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tapis-dev/tapis/internal/alerts"
 	"github.com/tapis-dev/tapis/internal/extractor"
+	"github.com/tapis-dev/tapis/internal/normalizer"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/sink"
@@ -26,12 +28,14 @@ import (
 
 // Options configures the Tapis orchestrator runtime.
 type Options struct {
-	DataDir      string
-	APIBase      string
-	APIKey       string
-	APIModel     string
-	GeminiKey    string
-	AnthropicKey string
+	DataDir         string
+	APIBase         string
+	APIKey          string
+	APIModel        string
+	GeminiKey       string
+	AnthropicKey    string
+	AlertWebhookURL string
+	PublicBaseURL   string
 }
 
 // DocumentDetail bundles a document with its latest extraction and pipeline schema.
@@ -180,6 +184,39 @@ func (e *Engine) selectExtractor(cfg *pipeline.Config, overrideModel string) plu
 	return ext
 }
 
+// selectExtractorChecked enforces compliance.local_only before allowing any remote cloud VLM call.
+func (e *Engine) selectExtractorChecked(ctx context.Context, cfg *pipeline.Config, overrideProvider, overrideModel string) (plugin.ExtractorPlugin, string, error) {
+	extPlugin, resolvedModel := e.SelectExtractor(ctx, cfg, overrideProvider, overrideModel)
+	if cfg != nil && cfg.Compliance.LocalOnly {
+		switch ext := extPlugin.(type) {
+		case *extractor.DemoExtractor:
+			// Always allowed locally.
+		case *extractor.OpenAICompatExtractor:
+			if !isLoopbackURL(ext.BaseURL) {
+				return nil, "", fmt.Errorf("compliance.local_only blocks remote VLM endpoint %q; configure localhost Ollama/vLLM or demo", ext.BaseURL)
+			}
+		default:
+			return nil, "", fmt.Errorf("compliance.local_only blocks cloud extractor %q; configure localhost Ollama/vLLM or demo", extPlugin.Name())
+		}
+	}
+	return extPlugin, resolvedModel, nil
+}
+
+func (e *Engine) dispatchAlert(ctx context.Context, ev alerts.Event) {
+	rt, _ := e.store.GetSettings(ctx)
+	target := firstNonEmpty(rt.AlertWebhookURL, e.opts.AlertWebhookURL, os.Getenv("TAPIS_ALERT_WEBHOOK_URL"))
+	if target == "" {
+		return
+	}
+	baseURL := firstNonEmpty(rt.PublicBaseURL, e.opts.PublicBaseURL, os.Getenv("TAPIS_PUBLIC_URL"))
+	if baseURL != "" && ev.DocumentID != "" {
+		ev.WorkbenchURL = strings.TrimRight(baseURL, "/") + "/?doc=" + ev.DocumentID
+	}
+	go func() {
+		_ = alerts.Send(context.Background(), target, ev, nil)
+	}()
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
@@ -259,7 +296,10 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		hints, _ = e.store.ListVendorHints(ctx, cfg.Pipeline, doc.VendorKey, 3)
 	}
 
-	extPlugin, _ := e.SelectExtractor(ctx, cfg, "", overrideModel)
+	extPlugin, _, err := e.selectExtractorChecked(ctx, cfg, "", overrideModel)
+	if err != nil {
+		return nil, err
+	}
 
 	// Enforce monthly extraction spend guardrail before calling paid VLM providers.
 	if extPlugin.Name() != "demo" {
@@ -282,6 +322,13 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	}, cfg.SchemaAsMap(), hints)
 	if err != nil {
 		return nil, fmt.Errorf("extract %s: %w", doc.ID, err)
+	}
+
+	// Apply declarative field normalizers and pure-Go QR code decoding before validation.
+	res.Data = normalizer.Apply(cfg, res.Data)
+	if qrCodes := extractor.DecodeQRCodes(ctx, doc.ContentType, raw); len(qrCodes) > 0 {
+		res.Data["_qr_codes"] = qrCodes
+		res.Data["_qr_first"] = qrCodes[0]
 	}
 
 	vendorKey := deriveVendorKey(res.Data)
@@ -335,6 +382,15 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	if !autoApprove {
 		if err := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusNeedsReview, vendorKey, idemKey, res.Data, ""); err != nil {
 			return nil, err
+		}
+		if len(reviewTriggers) > 0 {
+			e.dispatchAlert(ctx, alerts.Event{
+				Type:       "policy_review_required",
+				Pipeline:   cfg.Pipeline,
+				DocumentID: doc.ID,
+				Filename:   doc.Filename,
+				Summary:    reviewTriggers[0].Message,
+			})
 		}
 		updated, _ := e.store.GetDocument(ctx, doc.ID)
 		return &DocumentDetail{Document: updated, Extraction: &extRec, Pipeline: cfg}, nil
@@ -507,6 +563,13 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 			LastError:      delErr.Error(),
 		})
 		_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDeliveryFailed, vendorKey, idemKey, data, delErr.Error())
+		e.dispatchAlert(ctx, alerts.Event{
+			Type:       "delivery_failed",
+			Pipeline:   cfg.Pipeline,
+			DocumentID: docID,
+			Summary:    fmt.Sprintf("Sink %s delivery failed", sinkPlugin.Name()),
+			Detail:     delErr.Error(),
+		})
 		updated, _ := e.store.GetDocument(ctx, docID)
 		return &DocumentDetail{Document: updated, Extraction: extRec, Pipeline: cfg}, delErr
 	}
@@ -588,11 +651,24 @@ func (e *Engine) StartSources(ctx context.Context) int {
 		started++
 		go func(pName string, sp plugin.SourcePlugin) {
 			_ = sp.Watch(ctx, func(raw plugin.RawDocument) error {
-				_, err := e.Ingest(ctx, pName, raw.Filename, raw.ContentType, raw.Bytes, raw.SourceMeta)
+				_, err := e.IngestWithSplit(ctx, pName, raw.Filename, raw.ContentType, raw.Bytes, raw.SourceMeta, false)
 				return err
 			})
 		}(pipelineName, src)
 	}
+	// Start background compliance blob retention janitor (runs hourly).
+	go func() {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = e.PurgeExpiredBlobs(ctx)
+			}
+		}
+	}()
 	return started
 }
 

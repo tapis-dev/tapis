@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: my_sg_payment_slip
+version: 1
+description: "Malaysia DuitNow / IBG & Singapore PayNow / FAST bank transfer receipt for AR payment reconciliation."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  use_vendor_memory: true
+  instructions: |
+    Extract bank transfer details from Malaysian (Maybank2u, CIMB Clicks, Public Bank, RHB, HLB, DuitNow)
+    or Singaporean (DBS/POSB, OCBC, UOB, PayNow, FAST) transfer screenshots or PDF advices.
+    Always treat ambiguous dates like 07/12/2026 as DD/MM/YYYY (7 December 2026).
+
+schema:
+  rail:
+    type: string
+    required: true
+    default: "DuitNow"
+    enum: ["DuitNow", "IBG", "RENTAS", "PayNow", "FAST", "GIRO", "SWIFT"]
+  bank_name:
+    type: string
+    required: true
+    normalize: [trim]
+  reference_no:
+    type: string
+    required: true
+    normalize: [strip_spaces, uppercase]
+    description: "Bank transaction reference or DuitNow/FAST trace ID"
+  transfer_date:
+    type: date
+    required: true
+    normalize: [date_dmy_to_iso]
+  payer_name:
+    type: string
+    required: true
+    normalize: [trim]
+  recipient_name:
+    type: string
+    required: true
+    normalize: [trim]
+  recipient_account:
+    type: string
+    normalize: [strip_spaces]
+  currency:
+    type: string
+    required: true
+    default: "MYR"
+    enum: ["MYR", "SGD", "USD"]
+    normalize: [currency_code]
+  amount:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  status:
+    type: string
+    required: true
+    default: "SUCCESSFUL"
+    enum: ["SUCCESSFUL", "PENDING", "FAILED"]
+    normalize: [uppercase]
+  invoice_ref:
+    type: string
+    normalize: [trim]
+    description: "Customer payment remarks / invoice reference if provided"
+
+validators:
+  - name: transfer_must_be_successful
+    type: expr
+    field: status
+    expr: 'get_str(doc, "status") == "SUCCESSFUL"'
+    message: "Only SUCCESSFUL bank transfers can be auto-reconciled"
+
+  - name: positive_transfer_amount
+    type: gt
+    field: amount
+    value: 0
+
+  - name: recent_transfer_date
+    type: date_range
+    field: transfer_date
+    max_past_days: 180
+    max_future_days: 2
+
+routing:
+  min_confidence: 0.93
+  on_duplicate: review_queue
+  require_review_if:
+    - field: amount
+      op: gte
+      value: 20000
+      message: "Large remittance >= 20,000 requires treasury confirmation"
+
+compliance:
+  retention_days: 30
+  pii_fields: [recipient_account]
+
+sink:
+  type: jsonl
+  path: "./data/my_sg_payment_slip.jsonl"
+  idempotency_key: "{{ bank_name }}::{{ reference_no }}"

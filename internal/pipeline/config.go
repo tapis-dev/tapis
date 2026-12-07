@@ -20,8 +20,16 @@ type Config struct {
 	Schema      map[string]FieldSpec `yaml:"schema" json:"schema"`
 	Validators  []ValidatorRule      `yaml:"validators" json:"validators"`
 	Routing     RoutingConfig        `yaml:"routing" json:"routing"`
+	Compliance  ComplianceConfig     `yaml:"compliance,omitempty" json:"compliance,omitempty"`
 	Sink        SinkConfig           `yaml:"sink" json:"sink"`
 	RawYAML     string               `yaml:"-" json:"raw_yaml,omitempty"`
+}
+
+// ComplianceConfig configures PDPA / enterprise data governance policies.
+type ComplianceConfig struct {
+	RetentionDays int      `yaml:"retention_days,omitempty" json:"retention_days,omitempty"`
+	PIIFields     []string `yaml:"pii_fields,omitempty" json:"pii_fields,omitempty"`
+	LocalOnly     bool     `yaml:"local_only,omitempty" json:"local_only,omitempty"`
 }
 
 type SourceConfig struct {
@@ -41,6 +49,8 @@ type SourceConfig struct {
 	S3Region            string   `yaml:"s3_region,omitempty" json:"s3_region,omitempty"`
 	S3AccessKeyEnv      string   `yaml:"s3_access_key_env,omitempty" json:"s3_access_key_env,omitempty"`
 	S3SecretKeyEnv      string   `yaml:"s3_secret_key_env,omitempty" json:"s3_secret_key_env,omitempty"`
+	SplitPDFPages       bool     `yaml:"split_pdf_pages,omitempty" json:"split_pdf_pages,omitempty"`
+	SplitPagesPerDoc    int      `yaml:"split_pages_per_doc,omitempty" json:"split_pages_per_doc,omitempty"`
 }
 
 type ExtractorConfig struct {
@@ -48,6 +58,7 @@ type ExtractorConfig struct {
 	Model           string `yaml:"model" json:"model"`
 	FallbackModel   string `yaml:"fallback_model,omitempty" json:"fallback_model,omitempty"`
 	UseVendorMemory bool   `yaml:"use_vendor_memory" json:"use_vendor_memory"`
+	Instructions    string `yaml:"instructions,omitempty" json:"instructions,omitempty"`
 }
 
 type FieldSpec struct {
@@ -56,6 +67,7 @@ type FieldSpec struct {
 	Default     any                  `yaml:"default,omitempty" json:"default,omitempty"`
 	Description string               `yaml:"description,omitempty" json:"description,omitempty"`
 	Enum        []string             `yaml:"enum,omitempty" json:"enum,omitempty"`
+	Normalize   []string             `yaml:"normalize,omitempty" json:"normalize,omitempty"`
 	Items       map[string]FieldSpec `yaml:"items,omitempty" json:"items,omitempty"`
 }
 
@@ -111,6 +123,7 @@ type ReviewTrigger struct {
 type RoutingConfig struct {
 	MinConfidence   float64         `yaml:"min_confidence" json:"min_confidence"`
 	OnDuplicate     string          `yaml:"on_duplicate" json:"on_duplicate"` // review_queue | skip
+	MatchKeywords   []string        `yaml:"match_keywords,omitempty" json:"match_keywords,omitempty"`
 	RequireReviewIf []ReviewTrigger `yaml:"require_review_if,omitempty" json:"require_review_if,omitempty"`
 }
 
@@ -197,7 +210,7 @@ func (c *Config) applyDefaults() {
 	if c.Sink.Type == "jsonl" && strings.TrimSpace(c.Sink.Path) == "" {
 		c.Sink.Path = fmt.Sprintf("./data/%s.jsonl", c.Pipeline)
 	}
-	if c.Sink.Type == "csv" && strings.TrimSpace(c.Sink.Path) == "" {
+	if (c.Sink.Type == "csv" || c.Sink.Type == "csv_flat") && strings.TrimSpace(c.Sink.Path) == "" {
 		c.Sink.Path = fmt.Sprintf("./data/%s.csv", c.Pipeline)
 	}
 	if c.Sink.Type == "postgres" && strings.TrimSpace(c.Sink.Table) == "" {
@@ -318,7 +331,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	switch c.Sink.Type {
-	case "jsonl", "csv":
+	case "jsonl", "csv", "csv_flat":
 		if strings.TrimSpace(c.Sink.Path) == "" {
 			return fmt.Errorf("%s sink requires path", c.Sink.Type)
 		}
@@ -379,6 +392,9 @@ func (c *Config) SchemaAsMap() map[string]any {
 			entry["items"] = items
 		}
 		out[k] = entry
+	}
+	if strings.TrimSpace(c.Extractor.Instructions) != "" {
+		out["_instructions"] = strings.TrimSpace(c.Extractor.Instructions)
 	}
 	return out
 }

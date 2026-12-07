@@ -116,7 +116,8 @@ func runUp(args []string) error {
 	addr := fs.String("addr", ":8080", "HTTP listen address")
 	dbPath := fs.String("db", "./data/tapis.db", "SQLite database path")
 	dataDir := fs.String("data-dir", "./data", "Directory for uploaded blobs and default sinks")
-	authToken := fs.String("auth-token", "", "Optional access token to lock the UI & API (defaults to TAPIS_AUTH_TOKEN env)")
+	authToken := fs.String("auth-token", "", "Optional single admin token to lock the UI & API (defaults to TAPIS_AUTH_TOKEN env)")
+	usersSpec := fs.String("users", "", "Optional multi-user RBAC spec 'user:pass:role,...' (defaults to TAPIS_USERS env)")
 	var pipelines stringSliceFlag
 	fs.Var(&pipelines, "pipeline", "Path to pipeline YAML file (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -135,12 +136,14 @@ func runUp(args []string) error {
 	defer st.Close()
 
 	eng := engine.New(st, engine.Options{
-		DataDir:      *dataDir,
-		APIBase:      os.Getenv("TAPIS_API_BASE"),
-		APIKey:       os.Getenv("TAPIS_API_KEY"),
-		APIModel:     os.Getenv("TAPIS_MODEL"),
-		GeminiKey:    os.Getenv("GEMINI_API_KEY"),
-		AnthropicKey: os.Getenv("ANTHROPIC_API_KEY"),
+		DataDir:         *dataDir,
+		APIBase:         os.Getenv("TAPIS_API_BASE"),
+		APIKey:          os.Getenv("TAPIS_API_KEY"),
+		APIModel:        os.Getenv("TAPIS_MODEL"),
+		GeminiKey:       os.Getenv("GEMINI_API_KEY"),
+		AnthropicKey:    os.Getenv("ANTHROPIC_API_KEY"),
+		AlertWebhookURL: os.Getenv("TAPIS_ALERT_WEBHOOK_URL"),
+		PublicBaseURL:   os.Getenv("TAPIS_PUBLIC_URL"),
 	})
 
 	ctx, cancelSources := context.WithCancel(context.Background())
@@ -172,6 +175,13 @@ func runUp(args []string) error {
 	if resolvedAuth != "" {
 		srv.SetAuthToken(resolvedAuth)
 	}
+	resolvedUsers := strings.TrimSpace(*usersSpec)
+	if resolvedUsers == "" {
+		resolvedUsers = strings.TrimSpace(os.Getenv("TAPIS_USERS"))
+	}
+	if resolvedUsers != "" {
+		srv.SetUsers(resolvedUsers)
+	}
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),
@@ -193,9 +203,11 @@ func runUp(args []string) error {
 	} else if !strings.HasPrefix(url, "http") {
 		url = "http://" + url
 	}
-	authStatus := "disabled (local dev mode; set TAPIS_AUTH_TOKEN to lock)"
-	if resolvedAuth != "" {
-		authStatus = "enabled (token & signed session cookie required)"
+	authStatus := "disabled (local dev mode; set TAPIS_AUTH_TOKEN or TAPIS_USERS to lock)"
+	if resolvedUsers != "" {
+		authStatus = "enabled (multi-user RBAC: admin/manager/clerk)"
+	} else if resolvedAuth != "" {
+		authStatus = "enabled (single-token admin lock)"
 	}
 	fmt.Printf("\ntapis %s listening on %s\n", version, url)
 	fmt.Printf("  extractor : %s\n", mode)
@@ -243,7 +255,9 @@ func runValidate(args []string) error {
 
 func runIngest(args []string) error {
 	fs := flag.NewFlagSet("ingest", flag.ContinueOnError)
-	pipe := fs.String("pipeline", "supplier_invoices", "Target pipeline name")
+	pipe := fs.String("pipeline", "supplier_invoices", "Target pipeline name (ignored when --auto is set)")
+	autoRoute := fs.Bool("auto", false, "Auto-classify documents across registered pipelines via declarative match_keywords")
+	splitPDF := fs.Bool("split", false, "Split multi-page PDF batches into standalone single-page documents")
 	filePath := fs.String("file", "", "Path to a single document file to ingest")
 	dirPath := fs.String("dir", "", "Path to a directory of files for batch ingestion")
 	concurrency := fs.Int("concurrency", 4, "Parallel upload workers when using --dir")
@@ -261,7 +275,7 @@ func runIngest(args []string) error {
 	}
 
 	if *filePath != "" {
-		out, err := uploadSingleFile(*serverURL, *pipe, *filePath, resolvedToken)
+		out, err := uploadSingleFile(*serverURL, *pipe, *filePath, resolvedToken, *autoRoute, *splitPDF)
 		if err != nil {
 			return err
 		}
@@ -311,7 +325,7 @@ func runIngest(args []string) error {
 		go func() {
 			defer wg.Done()
 			for f := range jobs {
-				out, err := uploadSingleFile(*serverURL, *pipe, f, resolvedToken)
+				out, err := uploadSingleFile(*serverURL, *pipe, f, resolvedToken, *autoRoute, *splitPDF)
 				mu.Lock()
 				if err != nil {
 					failedCount++
@@ -344,7 +358,7 @@ func runIngest(args []string) error {
 	return nil
 }
 
-func uploadSingleFile(serverURL, pipe, filePath, token string) ([]byte, error) {
+func uploadSingleFile(serverURL, pipe, filePath, token string, autoRoute, splitPDF bool) ([]byte, error) {
 	raw, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, err
@@ -363,6 +377,12 @@ func uploadSingleFile(serverURL, pipe, filePath, token string) ([]byte, error) {
 	}
 
 	endpoint := strings.TrimRight(serverURL, "/") + "/api/v1/pipelines/" + pipe + "/ingest"
+	if autoRoute {
+		endpoint = strings.TrimRight(serverURL, "/") + "/api/v1/route/ingest"
+	}
+	if splitPDF {
+		endpoint += "?split=true"
+	}
 	req, err := http.NewRequest(http.MethodPost, endpoint, &buf)
 	if err != nil {
 		return nil, err

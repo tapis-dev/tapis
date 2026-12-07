@@ -162,6 +162,28 @@ func getEnv() (*cel.Env, error) {
 					}),
 				),
 			),
+			cel.Function("qr_contains",
+				cel.Overload("qr_contains_map_str",
+					[]*cel.Type{mapDynType, cel.StringType}, cel.BoolType,
+					cel.BinaryBinding(func(mVal, subVal ref.Val) ref.Val {
+						m, ok := extractStringMap(mVal.Value())
+						if !ok {
+							return types.Bool(false)
+						}
+						needle := strings.ToLower(strings.TrimSpace(anyToString(subVal.Value())))
+						if needle == "" {
+							return types.Bool(false)
+						}
+						rawCodes := m["_qr_codes"]
+						for _, code := range extractStringSlice(rawCodes) {
+							if strings.Contains(strings.ToLower(code), needle) {
+								return types.Bool(true)
+							}
+						}
+						return types.Bool(false)
+					}),
+				),
+			),
 		)
 	})
 	return sharedEnv, sharedEnvErr
@@ -353,6 +375,30 @@ func extractStringMap(v any) (map[string]any, bool) {
 		return out, true
 	default:
 		return nil, false
+	}
+}
+
+func extractStringSlice(v any) []string {
+	if v == nil {
+		return nil
+	}
+	switch s := v.(type) {
+	case []string:
+		return s
+	case []any:
+		out := make([]string, 0, len(s))
+		for _, elem := range s {
+			out = append(out, anyToString(elem))
+		}
+		return out
+	case []ref.Val:
+		out := make([]string, 0, len(s))
+		for _, elem := range s {
+			out = append(out, anyToString(elem.Value()))
+		}
+		return out
+	default:
+		return nil
 	}
 }
 

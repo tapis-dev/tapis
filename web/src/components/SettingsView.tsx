@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { CheckCircle2, PlugZap, Save, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Bell, CheckCircle2, PlugZap, Save, ShieldCheck, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { RuntimeSettingsView } from "../types";
 
 interface SettingsViewProps {
@@ -16,6 +16,8 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
   const [geminiKey, setGeminiKey] = useState<string>("");
   const [anthropicKey, setAnthropicKey] = useState<string>("");
   const [monthlyCap, setMonthlyCap] = useState<string>("0");
+  const [alertWebhookURL, setAlertWebhookURL] = useState<string>("");
+  const [publicBaseURL, setPublicBaseURL] = useState<string>("");
   const [busy, setBusy] = useState<boolean>(false);
   const [probeResult, setProbeResult] = useState<string>("");
 
@@ -27,6 +29,8 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
     gem: useId(),
     ant: useId(),
     cap: useId(),
+    alertUrl: useId(),
+    publicUrl: useId(),
   };
 
   const load = useCallback(async () => {
@@ -38,6 +42,8 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
       setApiBase(s.api_base || "");
       setApiModel(s.api_model || "");
       setMonthlyCap(String(s.monthly_cap_usd || 0));
+      setAlertWebhookURL(s.alert_webhook_url || "");
+      setPublicBaseURL(s.public_base_url || "");
     }
   }, []);
 
@@ -60,13 +66,15 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
           gemini_key: geminiKey,
           anthropic_key: anthropicKey,
           monthly_cap_usd: Number(monthlyCap) || 0,
+          alert_webhook_url: alertWebhookURL,
+          public_base_url: publicBaseURL,
         }),
       });
       if (res.ok) {
         setApiKey("");
         setGeminiKey("");
         setAnthropicKey("");
-        onNotify("BYOK provider & spend guardrail settings saved.");
+        onNotify("BYOK provider, spend guardrail & alert webhook settings saved.");
         await load();
       } else {
         const j = await res.json();
@@ -99,6 +107,40 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
     }
   };
 
+  const handleTestAlert = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/v1/settings/test-alert", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: alertWebhookURL }),
+      });
+      const j = await res.json();
+      if (res.ok && j.ok) {
+        onNotify("Test alert delivered to configured webhook URL.");
+      } else {
+        onNotify(`Alert test failed: ${j.error || res.statusText}`, "error");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePurgeBlobs = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/v1/compliance/purge-expired", { method: "POST" });
+      const j = await res.json();
+      if (res.ok) {
+        onNotify(`Retention janitor complete: ${j.purged_blobs ?? 0} expired raw blob file(s) shredded.`);
+      } else {
+        onNotify(`Purge failed: ${j.error || res.statusText}`, "error");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:8080";
 
   return (
@@ -107,7 +149,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
         <div className="panel-heading">
           <h2>
             <SlidersHorizontal size={17} aria-hidden="true" />
-            BYOK Multimodal Providers &amp; Spend Guardrail
+            BYOK Providers, Alerts &amp; Governance
           </h2>
           <div className="toolbar-group">
             {settings && (
@@ -116,9 +158,13 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
                 {settings.monthly_cap_usd > 0 ? ` / $${settings.monthly_cap_usd.toFixed(2)}` : " (uncapped)"}
               </span>
             )}
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handlePurgeBlobs()}>
+              <Trash2 size={13} aria-hidden="true" />
+              Purge Expired Blobs
+            </button>
             <button type="button" className="btn btn-sm btn-ink" disabled={busy} onClick={() => void handleTest()}>
               <PlugZap size={13} aria-hidden="true" />
-              Test Connection
+              Test VLM
             </button>
           </div>
         </div>
@@ -228,9 +274,44 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
             </div>
           </div>
 
+          <div className="field-grid">
+            <div className="field-card">
+              <div className="field-head">
+                <label htmlFor={ids.alertUrl}>Alert Webhook URL (Slack / MS Teams / JSON)</label>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy || !alertWebhookURL}
+                  onClick={() => void handleTestAlert()}
+                >
+                  <Bell size={12} aria-hidden="true" />
+                  Send Test Alert
+                </button>
+              </div>
+              <input
+                id={ids.alertUrl}
+                type="url"
+                placeholder="https://hooks.slack.com/services/... or Teams webhook"
+                value={alertWebhookURL}
+                onChange={(e) => setAlertWebhookURL(e.target.value)}
+              />
+            </div>
+
+            <div className="field-card">
+              <label htmlFor={ids.publicUrl}>Public Workbench Base URL (for alert deep-links)</label>
+              <input
+                id={ids.publicUrl}
+                type="url"
+                placeholder={origin}
+                value={publicBaseURL}
+                onChange={(e) => setPublicBaseURL(e.target.value)}
+              />
+            </div>
+          </div>
+
           <div className="action-footer">
             <span className="conf-pill" style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-              <ShieldCheck size={14} /> Keys are stored locally in SQLite and never sent anywhere except your selected VLM provider.
+              <ShieldCheck size={14} /> Keys stay local in SQLite. Set compliance.local_only in YAML to strictly block cloud VLMs.
             </span>
             <button type="submit" className="btn btn-neon" disabled={busy}>
               <Save size={14} aria-hidden="true" />
@@ -242,28 +323,45 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
 
       <div className="panel-card">
         <div className="panel-heading">
-          <h3>Ingestion Endpoints &amp; CLI Quick Reference</h3>
+          <h3>Ingestion Webhooks, Auto-Router &amp; CLI Quick Reference</h3>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
           <div>
             <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "0.25rem" }}>
-              Inbound Email Webhook (Postmark / Resend / Mailgun / JSON Base64 attachments)
+              Declarative Auto-Router + Optional Multi-Page PDF Splitter (?split=true)
             </div>
-            <span className="hash-chip">POST {origin}/api/v1/pipelines/{activePipeline}/inbound-email</span>
+            <span className="hash-chip">POST {origin}/api/v1/route/ingest?split=true</span>
           </div>
           <div>
             <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "0.25rem" }}>
-              Parallel Directory Batch Ingestion CLI
+              Inbound Messaging &amp; Email Webhooks (Telegram / WhatsApp Cloud API / Email)
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+              <span className="hash-chip">POST {origin}/api/v1/route/inbound-telegram</span>
+              <span className="hash-chip">POST {origin}/api/v1/route/inbound-whatsapp</span>
+              <span className="hash-chip">POST {origin}/api/v1/pipelines/{activePipeline}/inbound-email</span>
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "0.25rem" }}>
+              Master+Detail Flat Accounting CSV Export (AutoCount / SQL Accounting / Xero)
             </div>
             <span className="hash-chip">
-              tapis ingest --pipeline {activePipeline} --dir ./invoices --concurrency 4 --server {origin}
+              GET {origin}/api/v1/pipelines/{activePipeline}/export?format=csv_flat&amp;status=DELIVERED
             </span>
           </div>
           <div>
             <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "0.25rem" }}>
-              Golden Dataset Regression Eval CLI
+              Parallel Directory Batch Ingestion &amp; Template Fixture CLI
             </div>
-            <span className="hash-chip">tapis eval --pipeline {activePipeline}</span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+              <span className="hash-chip">
+                tapis ingest --auto --split --dir ./scans --concurrency 4 --server {origin}
+              </span>
+              <span className="hash-chip">
+                tapis test --fixture templates/fixtures/eu-vat-invoice.json
+              </span>
+            </div>
           </div>
         </div>
       </div>

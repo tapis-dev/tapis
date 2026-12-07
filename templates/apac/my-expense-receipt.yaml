@@ -1,0 +1,95 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: my_expense_receipt
+version: 1
+description: "Malaysia / Singapore staff expense claim receipt supporting Bank Negara 5-sen cash rounding, service charge, and DMY/Malay dates."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  use_vendor_memory: true
+  instructions: |
+    Extract merchant receipt details (F&B, Petrol, Toll/TNG, Parking, Grab, Retail).
+    Look closely for 'Rounding Adjustment' (e.g. -0.02 or +0.02 for Malaysian 5-sen cash rounding)
+    and 10% Service Charge separate from SST/GST.
+
+schema:
+  merchant_name:
+    type: string
+    required: true
+    normalize: [trim]
+  receipt_no:
+    type: string
+    required: true
+    normalize: [trim]
+  receipt_date:
+    type: date
+    required: true
+    normalize: [date_dmy_to_iso]
+  category:
+    type: string
+    required: true
+    default: "Meals & Entertainment"
+    enum: ["Meals & Entertainment", "Petrol & Fuel", "Toll & Parking", "Transport / Grab", "Office Supplies", "Travel & Lodging", "Other"]
+  currency:
+    type: string
+    required: true
+    default: "MYR"
+    enum: ["MYR", "SGD", "USD"]
+    normalize: [currency_code]
+  subtotal:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  service_charge:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+  tax:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+  rounding:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+    description: "5-sen rounding adjustment (typically between -0.04 and +0.04)"
+  total:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+
+validators:
+  - name: receipt_total_with_5sen_rounding
+    type: expr
+    field: total
+    expr: 'abs(get_num(doc, "subtotal") + get_num(doc, "service_charge") + get_num(doc, "tax") + get_num(doc, "rounding") - get_num(doc, "total")) <= 0.02'
+    message: "Subtotal + service charge + tax + 5-sen rounding must equal receipt total"
+
+  - name: rounding_within_5sen_bounds
+    type: expr
+    field: rounding
+    expr: 'abs(get_num(doc, "rounding")) <= 0.05'
+    message: "5-sen rounding adjustment must be within +/- 0.05"
+
+  - name: positive_receipt_total
+    type: gt
+    field: total
+    value: 0
+
+routing:
+  min_confidence: 0.88
+  on_duplicate: review_queue
+  require_review_if:
+    - field: total
+      op: gte
+      value: 500
+      message: "Staff expense receipts >= 500 require manager approval"
+
+sink:
+  type: csv
+  path: "./data/my_expense_receipts.csv"
+  idempotency_key: "{{ merchant_name }}::{{ receipt_no }}::{{ receipt_date }}"

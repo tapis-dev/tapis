@@ -1,0 +1,102 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: my_sg_3way_invoice
+version: 1
+description: "MY/SG 3-Way Match AP Invoice cross-checking approved Purchase Order (PO) and Delivery Order (DO) before ERP sync."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+
+schema:
+  vendor_name:
+    type: string
+    required: true
+    normalize: [trim]
+  invoice_number:
+    type: string
+    required: true
+    normalize: [trim]
+  po_number:
+    type: string
+    required: true
+    normalize: [strip_spaces, uppercase]
+  do_number:
+    type: string
+    required: true
+    normalize: [strip_spaces, uppercase]
+  invoice_date:
+    type: date
+    required: true
+    normalize: [date_dmy_to_iso]
+  currency:
+    type: string
+    required: true
+    default: "MYR"
+    enum: ["MYR", "SGD", "USD"]
+    normalize: [currency_code]
+  subtotal:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  tax:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+  total:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  line_items:
+    type: array
+    items:
+      description: { type: string, normalize: [trim] }
+      qty: { type: number, normalize: [number_clean] }
+      unit_price: { type: number, normalize: [number_clean] }
+      amount: { type: number, normalize: [number_clean, round2] }
+
+validators:
+  - name: line_items_sum_subtotal
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: subtotal
+    tolerance: 0.02
+
+  - name: subtotal_plus_tax_equals_total
+    type: add_match
+    left_fields: [subtotal, tax]
+    target_field: total
+    tolerance: 0.02
+
+  - name: po_3way_amount_match
+    type: lookup
+    field: po_number
+    target_pipeline: purchase_order
+    match_field: po_number
+    compare_field: total
+    compare_target: total_amount
+    tolerance_pct: 0.02
+    message: "Invoice PO number not found in approved purchase_order or total variance > 2%"
+
+  - name: do_3way_delivery_match
+    type: lookup
+    field: do_number
+    target_pipeline: delivery_orders
+    match_field: do_number
+    message: "Referenced Delivery Order (DO) has not been approved yet"
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+
+sink:
+  type: csv_flat
+  path: "./data/my_sg_3way_invoices.csv"
+  child_array_field: line_items
+  idempotency_key: "{{ vendor_name }}::{{ invoice_number }}"

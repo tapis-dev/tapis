@@ -46,7 +46,9 @@
 - **Universal schema-driven Review Workbench**: Define any workflow in plain YAML (`string`, `number`, `date`, `boolean`, `enum`, and arbitrary `array` tables such as `line_items`, `transactions`, or `containers`). Tapis dynamically renders dropdowns, toggles, editable tables, multi-page PDF.js bounding-box X-Ray overlays, and keyboard shortcuts (`Tab`, `J`/`K`, `X`, `Cmd/Ctrl + Enter`).
 - **Global & regional workflow templates built in**: Scaffold production pipelines for any country or enterprise workflow in one command (`tapis templates`, `tapis init --template ...`) or 1-click from the **Workflow Template Gallery** inside the UI.
 - **Vendor Correction Flywheel + Golden Evals**: Every human fix is recorded per vendor fingerprint and injected as targeted few-shot hints on future extractions. Run `tapis eval` to benchmark candidate models against your approved golden documents before switching providers.
-- **Single-binary, zero-CGO self-hosting with optional Auth Lock**: Pure Go + embedded SQLite (WAL mode) + embedded React UI. Zero-auth on `localhost` by default; set `TAPIS_AUTH_TOKEN` (or `--auth-token`) for constant-time Bearer, `X-Tapis-Token`, Basic Auth, and signed HttpOnly session cookie protection when hosting for a team.
+- **Declarative Normalizers, QR Decoding & Multi-Page PDF Splitting**: Built-in post-extraction field normalizers (`date_dmy_to_iso`, `currency_code`, `number_clean`, `round2`, `round_5sen`, `trim`, `uppercase`), pure-Go QR code decoding (`_qr_codes` + CEL `qr_contains`), pipeline-level `extractor.instructions`, and pure-Go multi-page copier PDF splitting (`split_pdf_pages` / `?split=true`).
+- **Declarative Auto-Router & Messaging Webhooks**: Route mixed incoming documents automatically via YAML `routing.match_keywords` (`POST /api/v1/route/ingest`, `tapis ingest --auto`), plus ready-to-use Telegram Bot and WhatsApp Cloud API inbound webhooks alongside Email IMAP, S3, and folder watchers.
+- **Enterprise Governance, RBAC, Dry-Run & Alerts**: In-memory **Dry-Run Sandbox** inside YAML Studio (`POST /api/v1/pipelines/dry-run`), optional single-token (`TAPIS_AUTH_TOKEN`) or multi-user RBAC (`TAPIS_USERS` with `admin` / `manager` / `clerk` tiered approvals), GDPR/PDPA controls (`compliance.retention_days` auto-shredding, `pii_fields` masking, `local_only` cloud-blocker), Master+Detail `csv_flat` accounting export, and Slack / MS Teams / JSON alert webhooks.
 - **Native multimodal BYOK extractors**: Built-in adapters for **Google Gemini** (native PDF/image), **Anthropic Claude** (native PDF/image), **OpenAI-compatible** (OpenAI, OpenRouter, Ollama, vLLM, with automatic `pdftoppm` PDF rasterization + pure-Go PDF text-stream fallback), plus a zero-API-key Demo extractor and `fallback_model` auto-escalation.
 
 ## Quickstart (30 Seconds)
@@ -84,7 +86,11 @@ Built-in templates (also installable with 1 click in **YAML Pipeline Studio -> W
 | `global/bank-statement` | Global | Dynamic `transactions` ledger array table, multi-currency balance fields |
 | `global/contract-summary` | Global | SaaS/MSA contract metadata with `auto_renew` boolean & ACV threshold triggers |
 | `apac/my-sst-einvoice` | APAC | Malaysia LHDN TIN regex, conditional `when` + `ratio_in` 6%/8%/10% SST check, RM 10k trigger |
+| `apac/my-myinvois-full` | APAC | Full LHDN MyInvois with 12-digit SSM/BRN, Classification Code, DMY/Malay date normalizer, QR domain check, `csv_flat` export |
 | `apac/sg-gst-invoice` | APAC | Singapore ACRA UEN regex, conditional 9% IRAS GST `ratio_in` verification |
+| `apac/my-sg-payment-slip` | APAC | DuitNow / IBG / PayNow / FAST bank transfer slip with DMY dates & status CEL guard |
+| `apac/my-expense-receipt` | APAC | MY/SG staff expense receipt with 5-sen cash rounding & service charge CEL math |
+| `apac/my-sg-3way-invoice` | APAC | 3-Way Match AP Invoice demonstrating cross-document `lookup` against PO & DO |
 | `eu/eu-vat-invoice` | EU | EU VAT ID regex, `reverse_charge` boolean, standard EU VAT band `ratio_in` check |
 | `logistics/bill-of-lading` | Logistics | Ocean B/L with dynamic `containers` table, `freight_terms` enum, hazmat review trigger |
 
@@ -110,8 +116,10 @@ export TAPIS_API_BASE="https://api.openai.com/v1"
 export TAPIS_API_KEY="sk-..."
 export TAPIS_MODEL="gpt-4o-mini"
 
-# Optional: Lock UI and REST API for shared/team deployments
+# Optional: Single admin token OR multi-user RBAC (admin / manager / clerk)
 export TAPIS_AUTH_TOKEN="replace-with-strong-random-token"
+# export TAPIS_USERS="alice:admin-secret:admin,bob:mgr-secret:manager,claire:clerk-secret:clerk"
+# export TAPIS_ALERT_WEBHOOK_URL="https://hooks.slack.com/services/..."
 
 ./bin/tapis up
 ```
@@ -119,13 +127,12 @@ export TAPIS_AUTH_TOKEN="replace-with-strong-random-token"
 ## CLI Commands
 
 ```bash
-tapis up [--addr :8080] [--db ./data/tapis.db] [--auth-token ...] [--pipeline ./pipeline.yaml]
+tapis up [--addr :8080] [--db ./data/tapis.db] [--auth-token ...] [--users "alice:pass:admin,..."] [--pipeline ./pipeline.yaml]
 tapis templates [--category global|apac|eu|logistics]
-tapis init --template apac/my-sst-einvoice [--out ./my_invoice.yaml] [--force]
+tapis init --template apac/my-myinvois-full [--out ./my_invoice.yaml] [--force]
 tapis validate examples/pipelines/*.yaml templates/*/*.yaml
 tapis test --fixture templates/fixtures/eu-vat-invoice.json [--pipeline ./custom.yaml]
-tapis ingest --pipeline supplier_invoices --file ./invoice.pdf [--server http://localhost:8080] [--token ...]
-tapis ingest --pipeline supplier_invoices --dir ./invoices --concurrency 4 [--server http://localhost:8080]
+tapis ingest --auto --split --dir ./scans --concurrency 4 [--server http://localhost:8080] [--token ...]
 tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-2.5-flash]
 tapis version
 ```

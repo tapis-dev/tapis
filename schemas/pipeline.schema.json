@@ -45,7 +45,17 @@
         "s3_prefix": { "type": "string" },
         "s3_region": { "type": "string" },
         "s3_access_key_env": { "type": "string" },
-        "s3_secret_key_env": { "type": "string" }
+        "s3_secret_key_env": { "type": "string" },
+        "split_pdf_pages": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically split multi-page PDF batches into standalone documents."
+        },
+        "split_pages_per_doc": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        }
       }
     },
     "extractor": {
@@ -66,6 +76,10 @@
           "type": "boolean",
           "default": true,
           "description": "Inject past human corrections for the same vendor fingerprint as few-shot hints."
+        },
+        "instructions": {
+          "type": "string",
+          "description": "Pipeline-specific extraction prompt instructions appended to the VLM system prompt."
         }
       }
     },
@@ -93,10 +107,37 @@
           "enum": ["review_queue", "skip"],
           "default": "review_queue"
         },
+        "match_keywords": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Declarative keywords used by the auto-classifier router (/api/v1/route/ingest) to match incoming documents to this pipeline."
+        },
         "require_review_if": {
           "type": "array",
           "description": "Policy risk triggers that force HITL review even when all deterministic math and schema checks pass.",
           "items": { "$ref": "#/$defs/reviewTrigger" }
+        }
+      }
+    },
+    "compliance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Enterprise data governance & privacy controls (GDPR / PDPA).",
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Automatically shred raw uploaded document blobs on disk N days after delivery/rejection."
+        },
+        "pii_fields": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Schema fields containing sensitive PII to mask in logs/previews."
+        },
+        "local_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, blocks remote cloud VLM APIs and permits only localhost Ollama/vLLM or demo."
         }
       }
     },
@@ -106,7 +147,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["jsonl", "csv", "webhook", "postgres"],
+          "enum": ["jsonl", "csv", "csv_flat", "webhook", "postgres"],
           "default": "jsonl"
         },
         "path": { "type": "string" },
@@ -149,6 +190,25 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Restricts scalar values to a fixed set and renders a dropdown in the Review Workbench."
+        },
+        "normalize": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "trim",
+              "uppercase",
+              "lowercase",
+              "strip_spaces",
+              "strip_non_alnum",
+              "currency_code",
+              "date_dmy_to_iso",
+              "number_clean",
+              "round2",
+              "round_5sen"
+            ]
+          },
+          "description": "Ordered post-extraction field normalizers applied before deterministic validation."
         },
         "items": {
           "type": "object",

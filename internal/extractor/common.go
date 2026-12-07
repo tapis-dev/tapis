@@ -9,18 +9,34 @@ import (
 )
 
 func buildSystemPrompt(schema map[string]any, hints []plugin.CorrectionHint) string {
-	schemaJSON, _ := json.MarshalIndent(schema, "", "  ")
+	instructions := ""
+	cleanSchema := make(map[string]any, len(schema))
+	for k, v := range schema {
+		if k == "_instructions" {
+			if s, ok := v.(string); ok {
+				instructions = strings.TrimSpace(s)
+			}
+			continue
+		}
+		cleanSchema[k] = v
+	}
+	schemaJSON, _ := json.MarshalIndent(cleanSchema, "", "  ")
 
-	var hintBuilder strings.Builder
+	var extraBuilder strings.Builder
+	if instructions != "" {
+		extraBuilder.WriteString("\nPipeline-specific extraction instructions (follow strictly):\n")
+		extraBuilder.WriteString(instructions)
+		extraBuilder.WriteString("\n")
+	}
 	if len(hints) > 0 {
-		hintBuilder.WriteString("\nHistorical human corrections for this vendor (follow these rules strictly):\n")
+		extraBuilder.WriteString("\nHistorical human corrections for this vendor (follow these rules strictly):\n")
 		for i, h := range hints {
-			fmt.Fprintf(&hintBuilder, "%d. Vendor=%q Field=%q: previously extracted %v, corrected to %v.",
+			fmt.Fprintf(&extraBuilder, "%d. Vendor=%q Field=%q: previously extracted %v, corrected to %v.",
 				i+1, h.VendorKey, h.Field, h.BeforeValue, h.AfterValue)
 			if strings.TrimSpace(h.Note) != "" {
-				fmt.Fprintf(&hintBuilder, " Reviewer note: %s", h.Note)
+				fmt.Fprintf(&extraBuilder, " Reviewer note: %s", h.Note)
 			}
-			hintBuilder.WriteString("\n")
+			extraBuilder.WriteString("\n")
 		}
 	}
 
@@ -32,7 +48,7 @@ Extract fields matching the exact schema below. Return ONLY valid JSON (no markd
 
 Schema:
 %s
-%s`, string(schemaJSON), hintBuilder.String())
+%s`, string(schemaJSON), extraBuilder.String())
 }
 
 func parseStructuredJSON(raw string) (map[string]any, map[string]float64, map[string]plugin.BoundingBox, float64, error) {

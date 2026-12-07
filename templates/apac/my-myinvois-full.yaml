@@ -1,0 +1,136 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: my_myinvois_full
+version: 1
+description: "Malaysia LHDN MyInvois e-Invoice with Supplier/Buyer TIN, 12-digit SSM/BRN, Classification Code, DMY date normalizer, QR check, and AutoCount/SQL-Accounting flat CSV export."
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+  split_pdf_pages: false
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+  instructions: |
+    This is a Malaysian LHDN MyInvois e-Invoice or SST Tax Invoice.
+    Dates printed in DD/MM/YYYY or Bahasa Malaysia (e.g. Dis, Ogos, Mei, Okt) must be extracted accurately.
+    Extract the 12-digit new SSM/BRN registration number (e.g. 201901012345) when printed alongside the old registration number.
+    Include the 3-digit LHDN Classification Code (e.g. 022, 004) for each line item if present.
+
+schema:
+  supplier_name:
+    type: string
+    required: true
+    normalize: [trim]
+  supplier_tin:
+    type: string
+    required: true
+    normalize: [strip_spaces, uppercase]
+    description: "LHDN Supplier TIN (e.g. C2584563200)"
+  supplier_brn:
+    type: string
+    normalize: [strip_non_alnum, uppercase]
+    description: "New 12-digit SSM / BRN registration number (e.g. 201901012345)"
+  buyer_tin:
+    type: string
+    normalize: [strip_spaces, uppercase]
+    description: "LHDN Buyer TIN if printed"
+  einvoice_uuid:
+    type: string
+    normalize: [strip_spaces, uppercase]
+    description: "LHDN MyInvois 26-char validation UUID if validated"
+  invoice_number:
+    type: string
+    required: true
+    normalize: [trim]
+  invoice_date:
+    type: date
+    required: true
+    normalize: [date_dmy_to_iso]
+  currency:
+    type: string
+    required: true
+    default: "MYR"
+    enum: ["MYR", "USD", "SGD", "EUR"]
+    normalize: [currency_code]
+  subtotal:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  sst_amount:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+  total:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  line_items:
+    type: array
+    items:
+      classification_code: { type: string, normalize: [strip_spaces] }
+      description: { type: string, normalize: [trim] }
+      qty: { type: number, normalize: [number_clean] }
+      unit_price: { type: number, normalize: [number_clean] }
+      amount: { type: number, normalize: [number_clean, round2] }
+
+validators:
+  - name: supplier_tin_format
+    type: regex
+    field: supplier_tin
+    pattern: "^[A-Z]{1,2}[0-9]{10,12}$"
+    message: "Supplier TIN must match LHDN format"
+
+  - name: supplier_brn_12_digits
+    type: regex
+    when: { field: supplier_brn, gt: 0 }
+    field: supplier_brn
+    pattern: "^[0-9]{12}$"
+    message: "New SSM/BRN registration number must be 12 digits"
+
+  - name: line_items_sum_subtotal
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: subtotal
+    tolerance: 0.02
+
+  - name: subtotal_plus_sst_equals_total
+    type: add_match
+    left_fields: [subtotal, sst_amount]
+    target_field: total
+    tolerance: 0.02
+
+  - name: malaysia_sst_band
+    type: ratio_in
+    when: { field: sst_amount, gt: 0 }
+    field: sst_amount
+    denominator_field: subtotal
+    allowed_ratios: [0.06, 0.08, 0.10]
+    tolerance: 0.005
+
+  - name: lhdn_qr_matches_domain_when_present
+    type: expr
+    field: einvoice_uuid
+    expr: '!has_field(doc, "_qr_first") || qr_contains(doc, "myinvois.hasil.gov.my")'
+    message: "Decoded QR code does not point to official LHDN myinvois.hasil.gov.my portal"
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+  require_review_if:
+    - field: total
+      expr: 'get_str(doc, "currency") == "MYR" && get_num(doc, "total") >= 10000.0'
+      message: "MYR invoices >= RM 10,000 require Finance Manager approval"
+
+compliance:
+  retention_days: 90
+  pii_fields: [buyer_tin]
+
+sink:
+  type: csv_flat
+  path: "./data/my_myinvois_autocount.csv"
+  child_array_field: line_items
+  idempotency_key: "{{ supplier_tin }}::{{ invoice_number }}"

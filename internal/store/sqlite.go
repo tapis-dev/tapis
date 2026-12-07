@@ -124,6 +124,8 @@ type RuntimeSettings struct {
 	GeminiKey       string  `json:"gemini_key"`
 	AnthropicKey    string  `json:"anthropic_key"`
 	MonthlyCapUSD   float64 `json:"monthly_cap_usd"`
+	AlertWebhookURL string  `json:"alert_webhook_url"`
+	PublicBaseURL   string  `json:"public_base_url"`
 }
 
 type Metrics struct {
@@ -290,6 +292,10 @@ func (s *Store) GetSettings(ctx context.Context) (RuntimeSettings, error) {
 			cfg.AnthropicKey = v
 		case "monthly_cap_usd":
 			_, _ = fmt.Sscanf(v, "%f", &cfg.MonthlyCapUSD)
+		case "alert_webhook_url":
+			cfg.AlertWebhookURL = v
+		case "public_base_url":
+			cfg.PublicBaseURL = v
 		}
 	}
 	return cfg, rows.Err()
@@ -298,13 +304,15 @@ func (s *Store) GetSettings(ctx context.Context) (RuntimeSettings, error) {
 func (s *Store) SaveSettings(ctx context.Context, cfg RuntimeSettings) error {
 	now := nowUTC()
 	pairs := map[string]string{
-		"default_provider": strings.TrimSpace(cfg.DefaultProvider),
-		"api_base":         strings.TrimSpace(cfg.APIBase),
-		"api_key":          strings.TrimSpace(cfg.APIKey),
-		"api_model":        strings.TrimSpace(cfg.APIModel),
-		"gemini_key":       strings.TrimSpace(cfg.GeminiKey),
-		"anthropic_key":    strings.TrimSpace(cfg.AnthropicKey),
-		"monthly_cap_usd":  fmt.Sprintf("%.4f", cfg.MonthlyCapUSD),
+		"default_provider":  strings.TrimSpace(cfg.DefaultProvider),
+		"api_base":          strings.TrimSpace(cfg.APIBase),
+		"api_key":           strings.TrimSpace(cfg.APIKey),
+		"api_model":         strings.TrimSpace(cfg.APIModel),
+		"gemini_key":        strings.TrimSpace(cfg.GeminiKey),
+		"anthropic_key":     strings.TrimSpace(cfg.AnthropicKey),
+		"monthly_cap_usd":   fmt.Sprintf("%.4f", cfg.MonthlyCapUSD),
+		"alert_webhook_url": strings.TrimSpace(cfg.AlertWebhookURL),
+		"public_base_url":   strings.TrimSpace(cfg.PublicBaseURL),
 	}
 	for k, v := range pairs {
 		if _, err := s.db.ExecContext(ctx, `
@@ -541,6 +549,34 @@ func (s *Store) ListDocuments(ctx context.Context, pipelineName, status string, 
 		out = append(out, *doc)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ListExpiredBlobDocuments(ctx context.Context, pipelineName, cutoffRFC3339 string) ([]DocumentRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
+		       status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
+		FROM documents
+		WHERE pipeline_name = ? AND blob_path != '' AND status IN (?, ?) AND updated_at <= ?
+		LIMIT 500
+	`, pipelineName, StatusDelivered, StatusRejected, cutoffRFC3339)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]DocumentRecord, 0)
+	for rows.Next() {
+		doc, err := scanDocument(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *doc)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ClearDocumentBlobPath(ctx context.Context, docID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE documents SET blob_path = '', updated_at = ? WHERE id = ?`, nowUTC(), docID)
+	return err
 }
 
 type rowScanner interface {

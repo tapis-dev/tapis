@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -15,83 +16,181 @@ import (
 const sessionCookieName = "tapis_session"
 const sessionTTL = 7 * 24 * time.Hour
 
-// SetAuthToken enables optional single-token protection for self-hosted deployments.
-// When empty, Tapis runs in zero-auth local dev mode.
+// UserAccount represents an optional self-hosted RBAC account (admin | manager | clerk).
+type UserAccount struct {
+	Username string
+	Token    string
+	Role     string // admin | manager | clerk
+}
+
+// Principal identifies the authenticated caller for audit trails and RBAC checks.
+type Principal struct {
+	Username      string
+	Role          string // admin | manager | clerk
+	Authenticated bool
+}
+
+// SetAuthToken enables single-token admin protection for self-hosted deployments.
 func (s *Server) SetAuthToken(token string) {
 	s.authToken = strings.TrimSpace(token)
 }
 
+// SetUsers configures multi-user RBAC accounts from a spec like:
+// "alice:secret1:admin,bob:secret2:manager,claire:secret3:clerk".
+func (s *Server) SetUsers(spec string) {
+	users := make([]UserAccount, 0)
+	for _, entry := range strings.Split(spec, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		parts := strings.SplitN(entry, ":", 3)
+		if len(parts) < 2 {
+			continue
+		}
+		uname := strings.TrimSpace(parts[0])
+		tok := strings.TrimSpace(parts[1])
+		role := "clerk"
+		if len(parts) == 3 {
+			r := strings.ToLower(strings.TrimSpace(parts[2]))
+			if r == "admin" || r == "manager" || r == "clerk" {
+				role = r
+			}
+		}
+		if uname != "" && tok != "" {
+			users = append(users, UserAccount{Username: uname, Token: tok, Role: role})
+		}
+	}
+	s.users = users
+}
+
 func (s *Server) authEnabled() bool {
-	return s.authToken != ""
+	return s.authToken != "" || len(s.users) > 0
+}
+
+func (s *Server) multiUserEnabled() bool {
+	return len(s.users) > 0
 }
 
 func (s *Server) sessionSigningKey() []byte {
-	sum := sha256.Sum256([]byte("tapis-session-v1:" + s.authToken))
+	seed := "tapis-session-v2:" + s.authToken
+	for _, u := range s.users {
+		seed += "|" + u.Username + ":" + u.Token + ":" + u.Role
+	}
+	sum := sha256.Sum256([]byte(seed))
 	return sum[:]
 }
 
-func (s *Server) constantTimeTokenMatch(candidate string) bool {
-	if !s.authEnabled() {
-		return true
-	}
-	cand := []byte(strings.TrimSpace(candidate))
-	want := []byte(s.authToken)
-	if len(cand) != len(want) {
+func constantTimeEqual(a, b string) bool {
+	ab := []byte(strings.TrimSpace(a))
+	bb := []byte(strings.TrimSpace(b))
+	if len(ab) != len(bb) || len(bb) == 0 {
 		return false
 	}
-	return subtle.ConstantTimeCompare(cand, want) == 1
+	return subtle.ConstantTimeCompare(ab, bb) == 1
 }
 
-func (s *Server) signSession(exp time.Time) string {
-	expHex := strconv.FormatInt(exp.Unix(), 16)
+func (s *Server) matchCredentials(username, token string) (Principal, bool) {
+	if !s.authEnabled() {
+		return Principal{Username: "local", Role: "admin", Authenticated: true}, true
+	}
+	if s.authToken != "" && constantTimeEqual(token, s.authToken) {
+		u := strings.TrimSpace(username)
+		if u == "" {
+			u = "admin"
+		}
+		return Principal{Username: u, Role: "admin", Authenticated: true}, true
+	}
+	for _, acc := range s.users {
+		if username != "" && !strings.EqualFold(strings.TrimSpace(username), acc.Username) {
+			continue
+		}
+		if constantTimeEqual(token, acc.Token) {
+			return Principal{Username: acc.Username, Role: acc.Role, Authenticated: true}, true
+		}
+	}
+	return Principal{}, false
+}
+
+func (s *Server) signSession(username, role string, exp time.Time) string {
+	payload := base64.RawURLEncoding.EncodeToString([]byte(username + "|" + role + "|" + strconv.FormatInt(exp.Unix(), 16)))
 	mac := hmac.New(sha256.New, s.sessionSigningKey())
-	mac.Write([]byte(expHex))
-	return expHex + "." + hex.EncodeToString(mac.Sum(nil))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
-func (s *Server) verifySessionCookie(val string) bool {
+func (s *Server) verifySessionCookie(val string) (Principal, bool) {
 	parts := strings.SplitN(val, ".", 2)
 	if len(parts) != 2 {
-		return false
-	}
-	expUnix, err := strconv.ParseInt(parts[0], 16, 64)
-	if err != nil || time.Now().Unix() > expUnix {
-		return false
+		return Principal{}, false
 	}
 	mac := hmac.New(sha256.New, s.sessionSigningKey())
 	mac.Write([]byte(parts[0]))
 	want := hex.EncodeToString(mac.Sum(nil))
-	got := parts[1]
-	if len(got) != len(want) {
-		return false
+	if !constantTimeEqual(parts[1], want) {
+		return Principal{}, false
 	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return Principal{}, false
+	}
+	fields := strings.SplitN(string(raw), "|", 3)
+	if len(fields) != 3 {
+		return Principal{}, false
+	}
+	expUnix, err := strconv.ParseInt(fields[2], 16, 64)
+	if err != nil || time.Now().Unix() > expUnix {
+		return Principal{}, false
+	}
+	return Principal{Username: fields[0], Role: fields[1], Authenticated: true}, true
+}
+
+func (s *Server) resolvePrincipal(r *http.Request) Principal {
+	if !s.authEnabled() {
+		return Principal{Username: "local", Role: "admin", Authenticated: true}
+	}
+	// 1. Authorization: Bearer <token> or Basic <user:token>
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
+		if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
+			if p, ok := s.matchCredentials("", auth[7:]); ok {
+				return p
+			}
+		}
+		if u, pass, ok := r.BasicAuth(); ok {
+			if p, ok := s.matchCredentials(u, pass); ok {
+				return p
+			}
+		}
+	}
+	// 2. X-Tapis-Token header (optional X-Tapis-User)
+	if tok := r.Header.Get("X-Tapis-Token"); tok != "" {
+		if p, ok := s.matchCredentials(r.Header.Get("X-Tapis-User"), tok); ok {
+			return p
+		}
+	}
+	// 3. Signed HttpOnly session cookie
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		if p, ok := s.verifySessionCookie(c.Value); ok {
+			return p
+		}
+	}
+	return Principal{}
 }
 
 func (s *Server) isAuthenticated(r *http.Request) bool {
+	return s.resolvePrincipal(r).Authenticated
+}
+
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	if !s.authEnabled() {
 		return true
 	}
-	// 1. Authorization: Bearer <token>
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
-		if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-			if s.constantTimeTokenMatch(auth[7:]) {
-				return true
-			}
-		}
-		if _, pass, ok := r.BasicAuth(); ok && s.constantTimeTokenMatch(pass) {
-			return true
-		}
+	p := s.resolvePrincipal(r)
+	if p.Role != "admin" {
+		writeError(w, http.StatusForbidden, "admin role required for this operation")
+		return false
 	}
-	// 2. X-Tapis-Token header
-	if tok := r.Header.Get("X-Tapis-Token"); tok != "" && s.constantTimeTokenMatch(tok) {
-		return true
-	}
-	// 3. Signed HttpOnly session cookie
-	if c, err := r.Cookie(sessionCookieName); err == nil && s.verifySessionCookie(c.Value) {
-		return true
-	}
-	return false
+	return true
 }
 
 func isPublicAPIPath(path string) bool {
@@ -102,34 +201,46 @@ func isPublicAPIPath(path string) bool {
 }
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	p := s.resolvePrincipal(r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"auth_required": s.authEnabled(),
-		"authenticated": s.isAuthenticated(r),
+		"multi_user":    s.multiUserEnabled(),
+		"authenticated": p.Authenticated,
+		"username":      p.Username,
+		"role":          p.Role,
 	})
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.authEnabled() {
-		writeJSON(w, http.StatusOK, map[string]any{"auth_required": false, "authenticated": true})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"auth_required": false,
+			"multi_user":    false,
+			"authenticated": true,
+			"username":      "local",
+			"role":          "admin",
+		})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var body struct {
-		Token string `json:"token"`
+		Username string `json:"username"`
+		Token    string `json:"token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
-	if !s.constantTimeTokenMatch(body.Token) {
-		writeError(w, http.StatusUnauthorized, "invalid access token")
+	p, ok := s.matchCredentials(body.Username, body.Token)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 	exp := time.Now().Add(sessionTTL)
 	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
-		Value:    s.signSession(exp),
+		Value:    s.signSession(p.Username, p.Role, exp),
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   secure,
@@ -137,7 +248,13 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(sessionTTL.Seconds()),
 		Expires:  exp,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"auth_required": true, "authenticated": true})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"auth_required": true,
+		"multi_user":    s.multiUserEnabled(),
+		"authenticated": true,
+		"username":      p.Username,
+		"role":          p.Role,
+	})
 }
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
@@ -152,5 +269,9 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"auth_required": s.authEnabled(), "authenticated": !s.authEnabled()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"auth_required": s.authEnabled(),
+		"multi_user":    s.multiUserEnabled(),
+		"authenticated": !s.authEnabled(),
+	})
 }

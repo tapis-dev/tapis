@@ -1,0 +1,191 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/tapis-dev/tapis/internal/extractor"
+)
+
+// RouteResult describes an auto-classified and ingested document (or split batch).
+type RouteResult struct {
+	RoutedPipeline string            `json:"routed_pipeline"`
+	Confidence     float64           `json:"confidence"`
+	Reason         string            `json:"reason"`
+	SplitCount     int               `json:"split_count"`
+	Documents      []*DocumentDetail `json:"documents"`
+	Document       *DocumentDetail   `json:"document,omitempty"`
+}
+
+// IngestWithSplit optionally splits a multi-page PDF batch into standalone pages
+// when forceSplit is true or pipeline.source.split_pdf_pages is enabled.
+func (e *Engine) IngestWithSplit(ctx context.Context, pipelineName, filename, contentType string, raw []byte, sourceMeta map[string]string, forceSplit bool) ([]*DocumentDetail, error) {
+	cfg, ok := e.GetPipeline(pipelineName)
+	if !ok {
+		return nil, fmt.Errorf("pipeline %q not found", pipelineName)
+	}
+	shouldSplit := forceSplit || cfg.Source.SplitPDFPages
+	if !shouldSplit {
+		d, err := e.Ingest(ctx, pipelineName, filename, contentType, raw, sourceMeta)
+		if err != nil {
+			return nil, err
+		}
+		return []*DocumentDetail{d}, nil
+	}
+
+	pagesPerDoc := cfg.Source.SplitPagesPerDoc
+	if pagesPerDoc <= 0 {
+		pagesPerDoc = 1
+	}
+	parts, err := extractor.SplitPDFPages(ctx, raw, pagesPerDoc)
+	if err != nil || len(parts) <= 1 {
+		d, iErr := e.Ingest(ctx, pipelineName, filename, contentType, raw, sourceMeta)
+		if iErr != nil {
+			return nil, iErr
+		}
+		return []*DocumentDetail{d}, nil
+	}
+
+	ext := filepath.Ext(filename)
+	base := strings.TrimSuffix(filename, ext)
+	if ext == "" {
+		ext = ".pdf"
+	}
+	out := make([]*DocumentDetail, 0, len(parts))
+	for i, pageBytes := range parts {
+		pageName := fmt.Sprintf("%s_page_%02d%s", base, i+1, ext)
+		meta := make(map[string]string, len(sourceMeta)+2)
+		for k, v := range sourceMeta {
+			meta[k] = v
+		}
+		meta["split_from"] = filename
+		meta["split_page"] = fmt.Sprintf("%d/%d", i+1, len(parts))
+		d, err := e.Ingest(ctx, pipelineName, pageName, "application/pdf", pageBytes, meta)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// ClassifyPipeline selects the best registered pipeline purely from declarative YAML metadata:
+// 1. `routing.match_keywords` declared in each pipeline YAML (+3 per match)
+// 2. Pipeline name and description tokens (+1 per match)
+// 3. Declared schema field names (+1 per match)
+// Zero region- or industry-specific keywords are hardcoded in the core engine.
+func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType string, raw []byte) (string, float64, string, error) {
+	pipelines := e.ListPipelines()
+	if len(pipelines) == 0 {
+		return "", 0, "", fmt.Errorf("no pipelines registered")
+	}
+	if len(pipelines) == 1 {
+		return pipelines[0].Pipeline, 1.0, "only registered pipeline", nil
+	}
+
+	var corpus strings.Builder
+	corpus.WriteString(strings.ToLower(filename))
+	corpus.WriteByte(' ')
+	for _, qr := range extractor.DecodeQRCodes(ctx, contentType, raw) {
+		corpus.WriteString(strings.ToLower(qr))
+		corpus.WriteByte(' ')
+	}
+	ct := strings.ToLower(contentType)
+	if strings.Contains(ct, "text") || strings.Contains(ct, "svg") || strings.Contains(ct, "json") || strings.Contains(ct, "xml") {
+		snippet := string(raw)
+		if len(snippet) > 8000 {
+			snippet = snippet[:8000]
+		}
+		corpus.WriteString(strings.ToLower(snippet))
+	}
+	haystack := corpus.String()
+
+	bestPipe := ""
+	bestScore := 0
+	bestMatched := make([]string, 0)
+
+	for _, p := range pipelines {
+		score := 0
+		matched := make([]string, 0, 4)
+
+		for _, kw := range p.Routing.MatchKeywords {
+			k := strings.ToLower(strings.TrimSpace(kw))
+			if k != "" && strings.Contains(haystack, k) {
+				score += 3
+				matched = append(matched, kw)
+			}
+		}
+
+		metaTokens := strings.Fields(strings.NewReplacer("_", " ", "-", " ", ",", " ", ".", " ").Replace(strings.ToLower(p.Pipeline + " " + p.Description)))
+		seenTok := make(map[string]bool)
+		for _, tok := range metaTokens {
+			if len(tok) < 4 || seenTok[tok] {
+				continue
+			}
+			seenTok[tok] = true
+			if strings.Contains(haystack, tok) {
+				score++
+				if len(matched) < 4 {
+					matched = append(matched, tok)
+				}
+			}
+		}
+
+		for field := range p.Schema {
+			normalizedField := strings.ReplaceAll(strings.ToLower(field), "_", " ")
+			if len(normalizedField) >= 5 && strings.Contains(haystack, normalizedField) {
+				score++
+			}
+		}
+
+		if score > bestScore {
+			bestScore = score
+			bestPipe = p.Pipeline
+			bestMatched = matched
+		}
+	}
+
+	if bestPipe != "" {
+		conf := 0.80
+		if bestScore >= 6 {
+			conf = 0.96
+		} else if bestScore >= 3 {
+			conf = 0.90
+		}
+		return bestPipe, conf, fmt.Sprintf("matched declarative clues: %s", strings.Join(bestMatched, ", ")), nil
+	}
+
+	return pipelines[0].Pipeline, 0.60, "fallback to first registered pipeline (no declarative keyword clues matched)", nil
+}
+
+// RouteAndIngest auto-classifies an incoming document and ingests it (with optional PDF splitting).
+func (e *Engine) RouteAndIngest(ctx context.Context, filename, contentType string, raw []byte, sourceMeta map[string]string, forceSplit bool) (*RouteResult, error) {
+	pipeName, conf, reason, err := e.ClassifyPipeline(ctx, filename, contentType, raw)
+	if err != nil {
+		return nil, err
+	}
+	meta := make(map[string]string, len(sourceMeta)+2)
+	for k, v := range sourceMeta {
+		meta[k] = v
+	}
+	meta["auto_routed"] = "true"
+	meta["route_reason"] = reason
+
+	docs, err := e.IngestWithSplit(ctx, pipeName, filename, contentType, raw, meta, forceSplit)
+	if err != nil {
+		return nil, err
+	}
+	res := &RouteResult{
+		RoutedPipeline: pipeName,
+		Confidence:     conf,
+		Reason:         reason,
+		SplitCount:     len(docs),
+		Documents:      docs,
+	}
+	if len(docs) > 0 {
+		res.Document = docs[0]
+	}
+	return res, nil
+}

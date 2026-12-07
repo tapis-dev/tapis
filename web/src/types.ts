@@ -77,9 +77,26 @@ export interface RuntimeSettingsView {
   api_model: string;
   monthly_cap_usd: number;
   monthly_spend_usd: number;
+  alert_webhook_url?: string;
+  public_base_url?: string;
   has_api_key: boolean;
   has_gemini_key: boolean;
   has_anthropic_key: boolean;
+}
+
+export interface DryRunResult {
+  pipeline: string;
+  model: string;
+  filename: string;
+  extracted_data: Record<string, unknown>;
+  normalized_data: Record<string, unknown>;
+  qr_codes?: string[];
+  confidences: Record<string, number>;
+  min_confidence: number;
+  validation_errors: ValidationError[];
+  review_triggers: ValidationError[];
+  would_auto_approve: boolean;
+  latency_ms: number;
 }
 
 export interface EvalRunRecord {

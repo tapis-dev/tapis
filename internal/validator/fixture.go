@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tapis-dev/tapis/internal/normalizer"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 )
 
@@ -55,8 +56,9 @@ func LoadFixtureSuite(path string) (*FixtureSuite, error) {
 func RunFixtureSuite(ctx context.Context, cfg *pipeline.Config, suite *FixtureSuite) []FixtureResult {
 	results := make([]FixtureResult, 0, len(suite.Cases))
 	for _, tc := range suite.Cases {
-		errs := EvaluateWithOptions(ctx, cfg, tc.Data, Options{})
-		triggers := EvaluateReviewTriggers(cfg, tc.Data)
+		normData := normalizer.Apply(cfg, tc.Data)
+		errs := EvaluateWithOptions(ctx, cfg, normData, Options{})
+		triggers := EvaluateReviewTriggers(cfg, normData)
 
 		gotRuleNames := make([]string, 0, len(errs))
 		ruleSet := make(map[string]bool, len(errs))
