@@ -23,8 +23,11 @@ Tapis is a single-binary, zero-CGO document-to-database sync engine designed aro
 
 - On `localhost`, Tapis defaults to zero-auth single-user developer mode (`tapis up`).
 - Set `TAPIS_AUTH_TOKEN` for single-admin token protection or `TAPIS_USERS` (`user:secret:role,...`) for multi-user RBAC (`admin`, `manager`, `clerk`) where only `manager`/`admin` can approve `require_review_if` policy-flagged documents and real reviewer usernames are recorded in `corrections`.
+- `/api/v1/auth/login` enforces sliding-window IP & account brute-force rate limiting, browser mutations check `Sec-Fetch-Site` / `Origin` CSRF invariants, and `TAPIS_MASTER_KEY` enables optional AES-256-GCM encryption at rest for stored BYOK API keys in SQLite.
+- `internal/webui/embed.go` serves hashed assets with `Cache-Control: public, max-age=31536000, immutable`, `index.html` with `no-cache`, and a strict zero-egress Content-Security-Policy.
+- `GET /api/v1/events` streams real-time Server-Sent Events (SSE) to open Review Workbench tabs whenever background sources ingest or update documents.
 - Declarative `compliance` block supports `retention_days` (hourly raw blob shredder + manual purge API), `pii_fields` masking, and `local_only` (strictly blocks external cloud VLMs, allowing only loopback Ollama/vLLM or demo).
-- Operational alerts (`internal/alerts`) dispatch to Slack, Microsoft Teams, or custom JSON webhooks on `DELIVERY_FAILED` and `require_review_if` events.
+- Operational alerts (`internal/alerts`) dispatch to Slack, Microsoft Teams, or custom JSON webhooks on `DELIVERY_FAILED` and `require_review_if` events (with `/?doc=<id>` deep-links that auto-select the document in the Workbench).
 
 ## Storage Schema (SQLite WAL Mode)
 

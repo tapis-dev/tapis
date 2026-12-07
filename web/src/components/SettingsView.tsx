@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { Bell, CheckCircle2, PlugZap, Save, ShieldCheck, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Bell, CheckCircle2, Lock, PlugZap, Save, ShieldCheck, SlidersHorizontal, Trash2 } from "lucide-react";
+import { apiFetch } from "../lib/api";
 import type { RuntimeSettingsView } from "../types";
+import { PasswordInput } from "./PasswordInput";
+import { ProviderLogo } from "./ProviderLogos";
 
 interface SettingsViewProps {
   activePipeline: string;
@@ -34,9 +37,9 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
   };
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/v1/settings");
-    if (res.ok) {
-      const s: RuntimeSettingsView = await res.json();
+    const res = await apiFetch<RuntimeSettingsView>("/api/v1/settings");
+    if (res.ok && res.data) {
+      const s = res.data;
       setSettings(s);
       setDefaultProvider(s.default_provider || "auto");
       setApiBase(s.api_base || "");
@@ -55,7 +58,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
     e.preventDefault();
     setBusy(true);
     try {
-      const res = await fetch("/api/v1/settings", {
+      const res = await apiFetch("/api/v1/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -77,8 +80,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
         onNotify("BYOK provider, spend guardrail & alert webhook settings saved.");
         await load();
       } else {
-        const j = await res.json();
-        onNotify(`Save failed: ${j.error || res.statusText}`, "error");
+        onNotify(`Save failed: ${res.errorMessage}`, "error");
       }
     } finally {
       setBusy(false);
@@ -89,18 +91,21 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
     setBusy(true);
     setProbeResult("");
     try {
-      const res = await fetch("/api/v1/settings/test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: defaultProvider, model: apiModel }),
-      });
-      const j = await res.json();
-      if (res.ok && j.ok) {
-        setProbeResult(`CONNECTED: ${j.provider} / ${j.model} (${j.latency_ms}ms)`);
-        onNotify(`Provider probe succeeded: ${j.provider} (${j.model})`);
+      const res = await apiFetch<{ ok?: boolean; provider?: string; model?: string; latency_ms?: number; error?: string }>(
+        "/api/v1/settings/test",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: defaultProvider, model: apiModel }),
+        }
+      );
+      if (res.ok && res.data?.ok) {
+        setProbeResult(`CONNECTED: ${res.data.provider} / ${res.data.model} (${res.data.latency_ms}ms)`);
+        onNotify(`Provider probe succeeded: ${res.data.provider} (${res.data.model})`);
       } else {
-        setProbeResult(`FAILED: ${j.error || res.statusText}`);
-        onNotify(`Provider probe failed: ${j.error || res.statusText}`, "error");
+        const msg = res.data?.error || res.errorMessage;
+        setProbeResult(`FAILED: ${msg}`);
+        onNotify(`Provider probe failed: ${msg}`, "error");
       }
     } finally {
       setBusy(false);
@@ -110,16 +115,15 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
   const handleTestAlert = async () => {
     setBusy(true);
     try {
-      const res = await fetch("/api/v1/settings/test-alert", {
+      const res = await apiFetch<{ ok?: boolean; error?: string }>("/api/v1/settings/test-alert", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: alertWebhookURL }),
       });
-      const j = await res.json();
-      if (res.ok && j.ok) {
+      if (res.ok && res.data?.ok) {
         onNotify("Test alert delivered to configured webhook URL.");
       } else {
-        onNotify(`Alert test failed: ${j.error || res.statusText}`, "error");
+        onNotify(`Alert test failed: ${res.data?.error || res.errorMessage}`, "error");
       }
     } finally {
       setBusy(false);
@@ -129,12 +133,13 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
   const handlePurgeBlobs = async () => {
     setBusy(true);
     try {
-      const res = await fetch("/api/v1/compliance/purge-expired", { method: "POST" });
-      const j = await res.json();
+      const res = await apiFetch<{ purged_blobs?: number }>("/api/v1/compliance/purge-expired", {
+        method: "POST",
+      });
       if (res.ok) {
-        onNotify(`Retention janitor complete: ${j.purged_blobs ?? 0} expired raw blob file(s) shredded.`);
+        onNotify(`Retention janitor complete: ${res.data?.purged_blobs ?? 0} expired raw blob file(s) shredded.`);
       } else {
-        onNotify(`Purge failed: ${j.error || res.statusText}`, "error");
+        onNotify(`Purge failed: ${res.errorMessage}`, "error");
       }
     } finally {
       setBusy(false);
@@ -152,6 +157,12 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
             BYOK Providers, Alerts &amp; Governance
           </h2>
           <div className="toolbar-group">
+            {settings?.keys_encrypted_at_rest && (
+              <span className="badge badge-neon">
+                <Lock size={11} aria-hidden="true" />
+                AES-256-GCM At Rest
+              </span>
+            )}
             {settings && (
               <span className="badge badge-neutral mono">
                 Month Spend: ${settings.monthly_spend_usd.toFixed(4)}
@@ -219,51 +230,60 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
           <div className="field-grid">
             <div className="field-card">
               <div className="field-head">
-                <label htmlFor={ids.gem}>Google Gemini API Key</label>
+                <label htmlFor={ids.gem} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                  <ProviderLogo provider="gemini" size={14} />
+                  Google Gemini API Key
+                </label>
                 {settings?.has_gemini_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> Set</span>}
               </div>
-              <input
+              <PasswordInput
                 id={ids.gem}
-                type="password"
                 autoComplete="off"
                 placeholder="Leave blank to keep existing key"
                 value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
+                onValueChange={setGeminiKey}
               />
             </div>
 
             <div className="field-card">
               <div className="field-head">
-                <label htmlFor={ids.ant}>Anthropic API Key</label>
+                <label htmlFor={ids.ant} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                  <ProviderLogo provider="anthropic" size={14} />
+                  Anthropic API Key
+                </label>
                 {settings?.has_anthropic_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> Set</span>}
               </div>
-              <input
+              <PasswordInput
                 id={ids.ant}
-                type="password"
                 autoComplete="off"
                 placeholder="Leave blank to keep existing key"
                 value={anthropicKey}
-                onChange={(e) => setAnthropicKey(e.target.value)}
+                onValueChange={setAnthropicKey}
               />
             </div>
 
             <div className="field-card">
               <div className="field-head">
-                <label htmlFor={ids.key}>OpenAI-Compat API Key</label>
+                <label htmlFor={ids.key} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                  <ProviderLogo provider="openai" size={14} />
+                  OpenAI-Compat API Key
+                </label>
                 {settings?.has_api_key && <span className="badge badge-neon"><CheckCircle2 size={10} /> Set</span>}
               </div>
-              <input
+              <PasswordInput
                 id={ids.key}
-                type="password"
                 autoComplete="off"
                 placeholder="Leave blank to keep existing key"
                 value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
+                onValueChange={setApiKey}
               />
             </div>
 
             <div className="field-card">
-              <label htmlFor={ids.base}>OpenAI-Compat Base URL (OpenRouter / Ollama)</label>
+              <label htmlFor={ids.base} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                <ProviderLogo provider="ollama" size={14} />
+                OpenAI-Compat Base URL (OpenRouter / Ollama)
+              </label>
               <input
                 id={ids.base}
                 type="url"
@@ -311,7 +331,7 @@ export function SettingsView({ activePipeline, onNotify }: SettingsViewProps) {
 
           <div className="action-footer">
             <span className="conf-pill" style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-              <ShieldCheck size={14} /> Keys stay local in SQLite. Set compliance.local_only in YAML to strictly block cloud VLMs.
+              <ShieldCheck size={14} /> Set TAPIS_MASTER_KEY to encrypt stored keys with AES-256-GCM. Use compliance.local_only in YAML to block cloud VLMs.
             </span>
             <button type="submit" className="btn btn-neon" disabled={busy}>
               <Save size={14} aria-hidden="true" />

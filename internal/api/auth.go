@@ -222,6 +222,11 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	now := time.Now()
+	if s.loginLimiter != nil && !s.loginLimiter.allowIP(clientIP(r), now) {
+		writeError(w, http.StatusTooManyRequests, "too many login attempts; please wait a minute")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var body struct {
 		Username string `json:"username"`
@@ -231,10 +236,24 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
+	lockKey := body.Username
+	if strings.TrimSpace(lockKey) == "" {
+		lockKey = clientIP(r)
+	}
+	if s.loginLimiter != nil && s.loginLimiter.isLocked(lockKey, now) {
+		writeError(w, http.StatusTooManyRequests, "account temporarily locked after repeated failed attempts")
+		return
+	}
 	p, ok := s.matchCredentials(body.Username, body.Token)
 	if !ok {
+		if s.loginLimiter != nil {
+			s.loginLimiter.recordFailure(lockKey, now)
+		}
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
+	}
+	if s.loginLimiter != nil {
+		s.loginLimiter.clearFailures(lockKey)
 	}
 	exp := time.Now().Add(sessionTTL)
 	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")

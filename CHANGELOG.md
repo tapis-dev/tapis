@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **UX Polish & Production Resilience**:
+  - **Real-Time Live Updates (SSE)**: Added `GET /api/v1/events` Server-Sent Events stream wired into `Engine` mutations so background folder/IMAP/S3/Telegram/WhatsApp/CLI ingests appear automatically in the Review Inbox with a live connection indicator.
+  - **Review Inbox Ergonomics**: Added real-time queue search (`filename`, `vendor_key`, `id`, `idempotency_key`), sort toggle (`Newest` / `Name`), `/?doc=<id>` alert deep-link resolution with automatic pipeline switching and mobile scroll-to-inspector, structured `LoadingIndicator` with keyboard shortcut tips, accessible `PasswordInput` visibility toggles, inline SVG `ProviderLogos`, and a zero-dependency `EN / 中文 / BM` language switcher.
+  - **Frontend Crash & Network Resilience**: Added React `ErrorBoundary` crash recovery screen and unified `apiFetch` client (`AbortController` timeout, non-JSON proxy error protection, global `401` session-expiry redirect).
+  - **Backend Hardening & Zero-Egress Asset Caching**: Added `X-Request-ID` + `log/slog` structured API access logs, sliding-window brute-force rate limiting on `/api/v1/auth/login`, browser `Sec-Fetch-Site`/`Origin` CSRF guard, optional AES-256-GCM encryption at rest (`TAPIS_MASTER_KEY`) for stored BYOK API keys, immutable `/assets/*` caching, `no-cache` `index.html`, and strict zero-egress CSP in `internal/webui/embed.go`.
 - **Enterprise Developer Primitives (100% Region-Agnostic Core Engine + Reference Packs)**:
   - **Declarative Field Normalizers & Prompt Instructions (`internal/normalizer`)**: Ordered per-field normalizers (`trim`, `uppercase`, `lowercase`, `strip_spaces`, `strip_non_alnum`, `currency_code`, `date_dmy_to_iso` including English/Malay months, `number_clean`, `round2`, `round_5sen`) plus pipeline-level `extractor.instructions`.
   - **Pure-Go QR Code Decoder & Multi-Page PDF Splitter**: Built-in `gozxing` QR decoding injecting `_qr_codes` / `_qr_first` (exposed to CEL via `qr_contains(doc, substr)`) and pure-Go `pdfcpu` multi-page batch splitting (`source.split_pdf_pages` / `?split=true` / `tapis ingest --split`).

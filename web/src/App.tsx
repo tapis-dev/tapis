@@ -19,6 +19,7 @@ import {
   RefreshCw,
   RotateCw,
   ScanEye,
+  Search,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -31,9 +32,14 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { EvalView } from "./components/EvalView";
+import { LoadingIndicator } from "./components/LoadingIndicator";
+import { PasswordInput } from "./components/PasswordInput";
 import { PDFCanvasViewer } from "./components/PDFCanvasViewer";
 import { PipelinesView } from "./components/PipelinesView";
 import { SettingsView } from "./components/SettingsView";
+import { MESSAGES, readSavedLocale, saveLocale } from "./i18n";
+import type { Locale } from "./i18n";
+import { apiFetch, registerUnauthorizedHandler } from "./lib/api";
 import type {
   BoundingBox,
   CorrectionRecord,
@@ -177,10 +183,14 @@ export default function App() {
   const authInputId = useId();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("workbench");
+  const [locale, setLocale] = useState<Locale>(() => readSavedLocale());
   const [autoRouteUpload, setAutoRouteUpload] = useState<boolean>(false);
+  const [sseConnected, setSseConnected] = useState<boolean>(false);
   const [pipelines, setPipelines] = useState<PipelineConfig[]>([]);
   const [activePipeline, setActivePipeline] = useState<string>("supplier_invoices");
   const [statusFilter, setStatusFilter] = useState<string>("NEEDS_REVIEW");
+  const [queueQuery, setQueueQuery] = useState<string>("");
+  const [queueSort, setQueueSort] = useState<"newest" | "name">("newest");
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<DocumentDetail | null>(null);
@@ -195,14 +205,23 @@ export default function App() {
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [statusTone, setStatusTone] = useState<"success" | "error">("success");
   const [busy, setBusy] = useState<boolean>(false);
+  const [busyLabel, setBusyLabel] = useState<string>("");
   const [zoom, setZoom] = useState<number>(1);
   const [rotation, setRotation] = useState<number>(0);
   const [xrayBoxes, setXrayBoxes] = useState<boolean>(false);
   const [dragging, setDragging] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const inspectorRef = useRef<HTMLElement | null>(null);
+  const deepLinkHandledRef = useRef<boolean>(false);
   const noteId = useId();
   const pipelineSelectId = useId();
+  const t = MESSAGES[locale];
+
+  const handleLocaleChange = (next: Locale) => {
+    setLocale(next);
+    saveLocale(next);
+  };
 
   const notify = (msg: string, tone: "success" | "error" = "success") => {
     setStatusTone(tone);
@@ -212,36 +231,28 @@ export default function App() {
   const fetchOverview = useCallback(
     async (pipe: string, filter: string, preferredId?: string | null) => {
       const [pipeRes, metRes, docRes, corRes, delRes] = await Promise.all([
-        fetch("/api/v1/pipelines"),
-        fetch(`/api/v1/metrics?pipeline=${encodeURIComponent(pipe)}`),
-        fetch(
+        apiFetch<{ pipelines?: PipelineConfig[] }>("/api/v1/pipelines"),
+        apiFetch<Metrics>(`/api/v1/metrics?pipeline=${encodeURIComponent(pipe)}`),
+        apiFetch<{ documents?: DocumentRecord[] }>(
           `/api/v1/documents?pipeline=${encodeURIComponent(pipe)}${
             filter ? `&status=${encodeURIComponent(filter)}` : ""
           }`
         ),
-        fetch(`/api/v1/corrections?pipeline=${encodeURIComponent(pipe)}`),
-        fetch(`/api/v1/deliveries?pipeline=${encodeURIComponent(pipe)}`),
+        apiFetch<{ corrections?: CorrectionRecord[] }>(`/api/v1/corrections?pipeline=${encodeURIComponent(pipe)}`),
+        apiFetch<{ deliveries?: DeliveryRecord[] }>(`/api/v1/deliveries?pipeline=${encodeURIComponent(pipe)}`),
       ]);
-      if (pipeRes.ok) {
-        const pj = await pipeRes.json();
-        const list: PipelineConfig[] = pj.pipelines || [];
+      if (pipeRes.ok && pipeRes.data) {
+        const list = pipeRes.data.pipelines || [];
         setPipelines(list);
         if (list.length > 0 && !list.some((p) => p.pipeline === pipe)) {
           setActivePipeline(list[0].pipeline);
         }
       }
-      if (metRes.ok) setMetrics(await metRes.json());
-      if (corRes.ok) {
-        const cj = await corRes.json();
-        setCorrections(cj.corrections || []);
-      }
-      if (delRes.ok) {
-        const dj = await delRes.json();
-        setDeliveries(dj.deliveries || []);
-      }
-      if (docRes.ok) {
-        const dj = await docRes.json();
-        const list: DocumentRecord[] = dj.documents || [];
+      if (metRes.ok && metRes.data) setMetrics(metRes.data);
+      if (corRes.ok && corRes.data) setCorrections(corRes.data.corrections || []);
+      if (delRes.ok && delRes.data) setDeliveries(delRes.data.deliveries || []);
+      if (docRes.ok && docRes.data) {
+        const list = docRes.data.documents || [];
         setDocs(list);
         const nextId =
           preferredId && list.some((d) => d.id === preferredId)
@@ -254,17 +265,30 @@ export default function App() {
   );
 
   useEffect(() => {
+    registerUnauthorizedHandler(() => {
+      setAuthRequired(true);
+      setAuthenticated(false);
+    });
+    return () => registerUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/v1/auth/status");
-        if (res.ok && !cancelled) {
-          const j = await res.json();
-          setAuthRequired(Boolean(j.auth_required));
-          setMultiUser(Boolean(j.multi_user));
-          setAuthenticated(Boolean(j.authenticated));
-          setAuthUser(j.username || "");
-          setAuthRole(j.role || "");
+        const res = await apiFetch<{
+          auth_required?: boolean;
+          multi_user?: boolean;
+          authenticated?: boolean;
+          username?: string;
+          role?: string;
+        }>("/api/v1/auth/status", { skipUnauthorizedHandler: true });
+        if (res.ok && res.data && !cancelled) {
+          setAuthRequired(Boolean(res.data.auth_required));
+          setMultiUser(Boolean(res.data.multi_user));
+          setAuthenticated(Boolean(res.data.authenticated));
+          setAuthUser(res.data.username || "");
+          setAuthRole(res.data.role || "");
         }
       } finally {
         if (!cancelled) setAuthChecked(true);
@@ -274,6 +298,44 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  // Resolve /?doc=<id> alert deep-links automatically on initial load.
+  useEffect(() => {
+    if (!authChecked || (authRequired && !authenticated) || deepLinkHandledRef.current) return;
+    deepLinkHandledRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const deepDocId = params.get("doc")?.trim();
+    if (!deepDocId) return;
+    (async () => {
+      const res = await apiFetch<DocumentDetail>(`/api/v1/documents/${encodeURIComponent(deepDocId)}`);
+      if (!res.ok || !res.data?.document) return;
+      const targetDoc = res.data.document;
+      setActiveTab("workbench");
+      setActivePipeline(targetDoc.pipeline_name);
+      const nextFilter = targetDoc.status === "NEEDS_REVIEW" ? "NEEDS_REVIEW" : "";
+      setStatusFilter(nextFilter);
+      await fetchOverview(targetDoc.pipeline_name, nextFilter, targetDoc.id);
+      if (window.innerWidth <= 980) {
+        window.setTimeout(() => inspectorRef.current?.scrollIntoView({ behavior: "smooth" }), 200);
+      }
+    })();
+  }, [authChecked, authRequired, authenticated, fetchOverview]);
+
+  // Real-time Server-Sent Events (SSE) subscription for background ingests & team updates.
+  useEffect(() => {
+    if (!authChecked || (authRequired && !authenticated)) return;
+    if (typeof EventSource === "undefined") return;
+    const es = new EventSource("/api/v1/events");
+    es.addEventListener("connected", () => setSseConnected(true));
+    es.addEventListener("update", () => {
+      void fetchOverview(activePipeline, statusFilter, selectedId);
+    });
+    es.onerror = () => setSseConnected(false);
+    return () => {
+      es.close();
+      setSseConnected(false);
+    };
+  }, [authChecked, authRequired, authenticated, activePipeline, statusFilter, selectedId, fetchOverview]);
 
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
@@ -285,20 +347,19 @@ export default function App() {
     setAuthBusy(true);
     setAuthError("");
     try {
-      const res = await fetch("/api/v1/auth/login", {
+      const res = await apiFetch<{ username?: string; role?: string }>("/api/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: authUsernameInput, token: authInput }),
+        skipUnauthorizedHandler: true,
       });
       if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        setAuthError(j.error || "Invalid credentials");
+        setAuthError(res.errorMessage || "Invalid credentials");
         return;
       }
-      const j = await res.json();
       setAuthInput("");
-      setAuthUser(j.username || "");
-      setAuthRole(j.role || "");
+      setAuthUser(res.data?.username || "");
+      setAuthRole(res.data?.role || "");
       setAuthenticated(true);
     } finally {
       setAuthBusy(false);
@@ -306,7 +367,7 @@ export default function App() {
   };
 
   const handleAuthLogout = async () => {
-    await fetch("/api/v1/auth/logout", { method: "POST" });
+    await apiFetch("/api/v1/auth/logout", { method: "POST", skipUnauthorizedHandler: true });
     setAuthenticated(false);
   };
 
@@ -412,18 +473,18 @@ export default function App() {
 
   const handleLoadSample = async () => {
     setBusy(true);
+    setBusyLabel("Running sample extraction & deterministic validators...");
     setStatusMsg("");
     try {
-      const res = await fetch(
+      const res = await apiFetch<DocumentDetail>(
         `/api/v1/pipelines/${encodeURIComponent(activePipeline)}/sample`,
-        { method: "POST" }
+        { method: "POST", timeoutMs: 60_000 }
       );
-      if (!res.ok) {
-        const err = await res.json();
-        notify(`Sample failed: ${err.error ?? res.statusText}`, "error");
+      if (!res.ok || !res.data) {
+        notify(`Sample failed: ${res.errorMessage}`, "error");
         return;
       }
-      const created: DocumentDetail = await res.json();
+      const created = res.data;
       setActiveTab("workbench");
       if (created.document.status === "DELIVERED") {
         notify(
@@ -440,11 +501,17 @@ export default function App() {
       }
     } finally {
       setBusy(false);
+      setBusyLabel("");
     }
   };
 
   const handleFilesUpload = async (files: FileList | File[]) => {
     setBusy(true);
+    setBusyLabel(
+      autoRouteUpload
+        ? `Auto-routing & extracting ${files.length} document(s)...`
+        : `Extracting ${files.length} document(s) into ${activePipeline}...`
+    );
     setStatusMsg("");
     try {
       let lastDetail: DocumentDetail | null = null;
@@ -456,16 +523,21 @@ export default function App() {
         const url = autoRouteUpload
           ? "/api/v1/route/ingest"
           : `/api/v1/pipelines/${encodeURIComponent(activePipeline)}/ingest`;
-        const res = await fetch(url, { method: "POST", body });
-        if (res.ok) {
-          const json = await res.json();
-          if (autoRouteUpload && json.routed_pipeline && json.document) {
-            targetPipe = json.routed_pipeline;
-            lastDetail = json.document as DocumentDetail;
+        const res = await apiFetch<Record<string, unknown>>(url, {
+          method: "POST",
+          body,
+          timeoutMs: 90_000,
+        });
+        if (res.ok && res.data) {
+          if (autoRouteUpload && res.data.routed_pipeline && res.data.document) {
+            targetPipe = String(res.data.routed_pipeline);
+            lastDetail = res.data.document as DocumentDetail;
           } else {
-            lastDetail = json as DocumentDetail;
+            lastDetail = res.data as unknown as DocumentDetail;
           }
           count++;
+        } else if (!res.ok) {
+          notify(`Upload failed (${file.name}): ${res.errorMessage}`, "error");
         }
       }
       if (lastDetail) {
@@ -487,6 +559,7 @@ export default function App() {
       }
     } finally {
       setBusy(false);
+      setBusyLabel("");
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
@@ -725,18 +798,24 @@ export default function App() {
 
   const activePipelineObj = pipelines.find((p) => p.pipeline === activePipeline);
 
-  const pageTitle =
-    activeTab === "workbench"
-      ? "Tapis Review Inbox"
-      : activeTab === "memory"
-      ? "Vendor Correction Flywheel"
-      : activeTab === "deliveries"
-      ? "Idempotent Sink Deliveries"
-      : activeTab === "pipelines"
-      ? "YAML Pipeline Studio"
-      : activeTab === "evals"
-      ? "Golden Dataset Evals"
-      : "BYOK Providers & Settings";
+  const visibleDocs = useMemo(() => {
+    const q = queueQuery.trim().toLowerCase();
+    const filtered = q
+      ? docs.filter(
+          (d) =>
+            d.filename.toLowerCase().includes(q) ||
+            (d.vendor_key || "").toLowerCase().includes(q) ||
+            d.id.toLowerCase().includes(q) ||
+            (d.idempotency_key || "").toLowerCase().includes(q)
+        )
+      : docs;
+    if (queueSort === "name") {
+      return [...filtered].sort((a, b) => a.filename.localeCompare(b.filename));
+    }
+    return filtered;
+  }, [docs, queueQuery, queueSort]);
+
+  const pageTitle = t.tabs[activeTab];
 
   if (!authChecked) {
     return (
@@ -781,14 +860,13 @@ export default function App() {
           )}
           <div className="field-card">
             <label htmlFor={authInputId}>{multiUser ? "Password / Token" : "Access Token"}</label>
-            <input
+            <PasswordInput
               id={authInputId}
-              type="password"
               autoComplete="current-password"
               required
               placeholder={multiUser ? "Enter your account token" : "Paste your TAPIS_AUTH_TOKEN"}
               value={authInput}
-              onChange={(e) => setAuthInput(e.target.value)}
+              onValueChange={setAuthInput}
             />
           </div>
           <button type="submit" className="btn btn-neon" disabled={authBusy}>
@@ -935,9 +1013,9 @@ export default function App() {
         <header className="topbar">
           <div className="topbar-title-group">
             <h1 className="topbar-title">{pageTitle}</h1>
-            <span className="live-indicator">
+            <span className="live-indicator" title={sseConnected ? "Real-time SSE stream connected" : "Local workbench"}>
               <span className="live-dot" aria-hidden="true" />
-              tapis.dev
+              tapis.dev{sseConnected ? ` · ${t.topbar.liveStream}` : ""}
             </span>
             {authRequired && authUser && (
               <span className="badge badge-ink mono">
@@ -947,6 +1025,20 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
+            <div className="lang-switcher" role="group" aria-label="Language">
+              {(["en", "zh", "ms"] as Locale[]).map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  className={`lang-btn ${locale === loc ? "active" : ""}`}
+                  aria-pressed={locale === loc}
+                  onClick={() => handleLocaleChange(loc)}
+                >
+                  {loc === "en" ? "EN" : loc === "zh" ? "中文" : "BM"}
+                </button>
+              ))}
+            </div>
+
             {pipelines.length > 0 && (
               <>
                 <label htmlFor={pipelineSelectId} className="visually-hidden">
@@ -974,7 +1066,7 @@ export default function App() {
               title="Automatically route uploaded files to the matching pipeline using YAML match_keywords"
               onClick={() => setAutoRouteUpload((v) => !v)}
             >
-              Auto-Route
+              {t.topbar.autoRoute}
             </button>
 
             <input
@@ -995,7 +1087,7 @@ export default function App() {
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload size={15} aria-hidden="true" />
-              Upload Files
+              {t.topbar.uploadFiles}
             </button>
             <button
               type="button"
@@ -1004,7 +1096,7 @@ export default function App() {
               onClick={() => void handleLoadSample()}
             >
               <Sparkles size={15} aria-hidden="true" />
-              Load Sample
+              {t.topbar.loadSample}
             </button>
           </div>
         </header>
@@ -1014,7 +1106,7 @@ export default function App() {
           <section className="kpi-grid" aria-label="Pipeline telemetry">
             <div className="kpi-card accent-neon">
               <div className="kpi-head">
-                <span>Straight-Through (STP)</span>
+                <span>{t.kpi.stp}</span>
                 <span className="kpi-icon-well">
                   <Zap size={15} aria-hidden="true" />
                 </span>
@@ -1027,18 +1119,18 @@ export default function App() {
 
             <div className="kpi-card">
               <div className="kpi-head">
-                <span>Needs Review</span>
+                <span>{t.kpi.needsReview}</span>
                 <span className="kpi-icon-well">
                   <AlertTriangle size={15} aria-hidden="true" />
                 </span>
               </div>
               <div className="kpi-value">{metrics.needs_review}</div>
-              <div className="kpi-sub">Intercepted by deterministic rules</div>
+              <div className="kpi-sub">{t.kpi.interceptedSub}</div>
             </div>
 
             <div className="kpi-card">
               <div className="kpi-head">
-                <span>Delivered to Sink</span>
+                <span>{t.kpi.delivered}</span>
                 <span className="kpi-icon-well">
                   <FileCheck2 size={15} aria-hidden="true" />
                 </span>
@@ -1052,16 +1144,18 @@ export default function App() {
 
             <div className="kpi-card">
               <div className="kpi-head">
-                <span>Vendor Flywheel Rules</span>
+                <span>{t.kpi.flywheel}</span>
                 <span className="kpi-icon-well">
                   <Activity size={15} aria-hidden="true" />
                 </span>
               </div>
               <div className="kpi-value">{metrics.total_corrections}</div>
-              <div className="kpi-sub">Injected as future few-shot hints</div>
+              <div className="kpi-sub">{t.kpi.flywheelSub}</div>
             </div>
           </section>
         )}
+
+        {busy && busyLabel && <LoadingIndicator message={busyLabel} />}
 
         {statusMsg && (
           <div
@@ -1087,18 +1181,39 @@ export default function App() {
             <section className="queue-column" aria-label="Document queue">
               <div className="queue-controls">
                 <h2 className="queue-controls-title">
-                  <span>Document Queue</span>
-                  <span className="badge badge-neutral mono">{docs.length}</span>
+                  <span>{t.queue.title}</span>
+                  <span className="badge badge-neutral mono">{visibleDocs.length}</span>
                 </h2>
+                <div className="queue-search-row">
+                  <div className="queue-search-wrap">
+                    <Search size={13} className="queue-search-icon" aria-hidden="true" />
+                    <input
+                      type="search"
+                      className="queue-search-input"
+                      aria-label="Search documents"
+                      placeholder={t.queue.searchPlaceholder}
+                      value={queueQuery}
+                      onChange={(e) => setQueueQuery(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title="Toggle queue sort order"
+                    onClick={() => setQueueSort((s) => (s === "newest" ? "name" : "newest"))}
+                  >
+                    {queueSort === "newest" ? t.queue.sortNewest : t.queue.sortFilename}
+                  </button>
+                </div>
                 <div className="segmented-bar" role="group" aria-label="Filter queue by status">
                   {[
-                    { key: "NEEDS_REVIEW", label: "Review" },
-                    { key: "DELIVERED", label: "Synced" },
-                    { key: "REJECTED", label: "Rejected" },
-                    { key: "", label: "All" },
+                    { key: "NEEDS_REVIEW", label: t.queue.review },
+                    { key: "DELIVERED", label: t.queue.synced },
+                    { key: "REJECTED", label: t.queue.rejected },
+                    { key: "", label: t.queue.all },
                   ].map((tab) => (
                     <button
-                      key={tab.label}
+                      key={tab.key || "all"}
                       type="button"
                       className={`seg-btn ${statusFilter === tab.key ? "active" : ""}`}
                       aria-pressed={statusFilter === tab.key}
@@ -1111,7 +1226,7 @@ export default function App() {
               </div>
 
               <ul className="queue-list" role="list">
-                {docs.map((doc) => (
+                {visibleDocs.map((doc) => (
                   <li key={doc.id}>
                     <button
                       type="button"
@@ -1128,16 +1243,16 @@ export default function App() {
                     </button>
                   </li>
                 ))}
-                {docs.length === 0 && (
+                {visibleDocs.length === 0 && (
                   <li className="panel-card" style={{ padding: "1rem", fontSize: "0.84rem", color: "var(--ink-muted)" }}>
-                    Queue is empty. Click <strong>Load Sample</strong> or drag-and-drop files anywhere.
+                    {t.queue.empty}
                   </li>
                 )}
               </ul>
             </section>
 
             {/* Detail Inspector Column */}
-            <section aria-label="Document inspector" style={{ minWidth: 0 }}>
+            <section ref={inspectorRef} aria-label="Document inspector" style={{ minWidth: 0 }}>
               {!detail ? (
                 <div className="panel-card hero-card">
                   <TapisMark />
@@ -1625,11 +1740,11 @@ export default function App() {
                             onClick={() => void handleReject()}
                           >
                             <XCircle size={15} aria-hidden="true" />
-                            Reject
+                            {t.actions.reject}
                           </button>
                           <button type="submit" className="btn btn-neon" disabled={busy}>
                             <CheckCircle2 size={15} aria-hidden="true" />
-                            Approve &amp; Sync
+                            {t.actions.approveSync}
                           </button>
                         </div>
                       </div>
@@ -1719,7 +1834,7 @@ export default function App() {
                   download
                 >
                   <Download size={13} aria-hidden="true" />
-                  Export Flat CSV (Accounting)
+                  {t.actions.exportCsv}
                 </a>
               </div>
               <div className="table-wrapper">

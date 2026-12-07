@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tapis-dev/tapis/internal/alerts"
 	"github.com/tapis-dev/tapis/internal/engine"
@@ -25,20 +26,33 @@ const maxUploadBytes = 25 << 20 // 25 MiB
 
 // Server exposes the Tapis REST API and embedded Visual HITL Review UI.
 type Server struct {
-	store     *store.Store
-	engine    *engine.Engine
-	version   string
-	authToken string
-	users     []UserAccount
-	mux       *http.ServeMux
+	store        *store.Store
+	engine       *engine.Engine
+	version      string
+	authToken    string
+	users        []UserAccount
+	loginLimiter *loginRateLimiter
+	events       *eventHub
+	mux          *http.ServeMux
 }
 
 func NewServer(st *store.Store, eng *engine.Engine, version string) *Server {
 	s := &Server{
-		store:   st,
-		engine:  eng,
-		version: version,
-		mux:     http.NewServeMux(),
+		store:        st,
+		engine:       eng,
+		version:      version,
+		loginLimiter: newLoginRateLimiter(),
+		events:       newEventHub(),
+		mux:          http.NewServeMux(),
+	}
+	if eng != nil {
+		eng.SetEventHook(func(eventType, pipelineName, docID string) {
+			s.events.publish(LiveEvent{
+				Type:       eventType,
+				Pipeline:   pipelineName,
+				DocumentID: docID,
+			})
+		})
 	}
 	s.registerRoutes()
 	return s
@@ -46,20 +60,39 @@ func NewServer(st *store.Store, eng *engine.Engine, version string) *Server {
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		reqID := strings.TrimSpace(r.Header.Get("X-Request-ID"))
+		if reqID == "" || len(reqID) > 64 {
+			reqID = generateRequestID()
+		}
+		w.Header().Set("X-Request-ID", reqID)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		if strings.HasPrefix(r.URL.Path, "/api/v1/") && !isPublicAPIPath(r.URL.Path) && !s.isAuthenticated(r) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="tapis"`)
-			writeError(w, http.StatusUnauthorized, "authentication required")
-			return
+
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			logAPIRequest(reqID, r, rec.status, time.Since(start))
+		}()
+
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			if !checkBrowserCSRF(r) {
+				writeError(rec, http.StatusForbidden, "cross-site request blocked by CSRF policy")
+				return
+			}
+			if !isPublicAPIPath(r.URL.Path) && !s.isAuthenticated(r) {
+				rec.Header().Set("WWW-Authenticate", `Bearer realm="tapis"`)
+				writeError(rec, http.StatusUnauthorized, "authentication required")
+				return
+			}
 		}
-		s.mux.ServeHTTP(w, r)
+		s.mux.ServeHTTP(rec, r)
 	})
 }
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/v1/events", s.handleEvents)
 	s.mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
@@ -566,9 +599,10 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"api_model":          cfg.APIModel,
 		"monthly_cap_usd":    cfg.MonthlyCapUSD,
 		"monthly_spend_usd":  spend,
-		"alert_webhook_url":  cfg.AlertWebhookURL,
-		"public_base_url":    cfg.PublicBaseURL,
-		"has_api_key":        cfg.APIKey != "" || os.Getenv("TAPIS_API_KEY") != "",
+		"alert_webhook_url":      cfg.AlertWebhookURL,
+		"public_base_url":        cfg.PublicBaseURL,
+		"keys_encrypted_at_rest": store.SecretBoxEncryptionEnabled(),
+		"has_api_key":            cfg.APIKey != "" || os.Getenv("TAPIS_API_KEY") != "",
 		"has_gemini_key":     cfg.GeminiKey != "" || os.Getenv("GEMINI_API_KEY") != "",
 		"has_anthropic_key":  cfg.AnthropicKey != "" || os.Getenv("ANTHROPIC_API_KEY") != "",
 	})

@@ -116,6 +116,8 @@ export TAPIS_API_BASE="https://api.openai.com/v1"
 export TAPIS_API_KEY="sk-..."
 export TAPIS_MODEL="gpt-4o-mini"
 
+# Optional: Encrypt stored BYOK keys at rest in SQLite with AES-256-GCM
+# export TAPIS_MASTER_KEY="replace-with-strong-32-char-master-key"
 # Optional: Single admin token OR multi-user RBAC (admin / manager / clerk)
 export TAPIS_AUTH_TOKEN="replace-with-strong-random-token"
 # export TAPIS_USERS="alice:admin-secret:admin,bob:mgr-secret:manager,claire:clerk-secret:clerk"

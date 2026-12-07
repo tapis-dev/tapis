@@ -53,6 +53,23 @@ type Engine struct {
 	opts      Options
 	mu        sync.RWMutex
 	pipelines map[string]*pipeline.Config
+	onEvent   func(eventType, pipelineName, docID string)
+}
+
+// SetEventHook registers an optional live event callback invoked on state mutations.
+func (e *Engine) SetEventHook(fn func(eventType, pipelineName, docID string)) {
+	e.mu.Lock()
+	e.onEvent = fn
+	e.mu.Unlock()
+}
+
+func (e *Engine) emitEvent(eventType, pipelineName, docID string) {
+	e.mu.RLock()
+	fn := e.onEvent
+	e.mu.RUnlock()
+	if fn != nil {
+		fn(eventType, pipelineName, docID)
+	}
 }
 
 func New(st *store.Store, opts Options) *Engine {
@@ -79,6 +96,7 @@ func (e *Engine) RegisterPipeline(ctx context.Context, cfg *pipeline.Config) err
 	e.mu.Lock()
 	e.pipelines[cfg.Pipeline] = cfg
 	e.mu.Unlock()
+	e.emitEvent("pipeline_updated", cfg.Pipeline, "")
 	return nil
 }
 
@@ -89,6 +107,7 @@ func (e *Engine) DeletePipeline(ctx context.Context, name string) error {
 	e.mu.Lock()
 	delete(e.pipelines, name)
 	e.mu.Unlock()
+	e.emitEvent("pipeline_deleted", name, "")
 	return nil
 }
 
@@ -393,6 +412,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 			})
 		}
 		updated, _ := e.store.GetDocument(ctx, doc.ID)
+		e.emitEvent("document_updated", cfg.Pipeline, doc.ID)
 		return &DocumentDetail{Document: updated, Extraction: &extRec, Pipeline: cfg}, nil
 	}
 
@@ -475,6 +495,7 @@ func (e *Engine) RejectDocument(ctx context.Context, docID, reason string) (*Doc
 	updated, _ := e.store.GetDocument(ctx, docID)
 	ext, _ := e.store.GetLatestExtraction(ctx, docID)
 	cfg, _ := e.GetPipeline(doc.PipelineName)
+	e.emitEvent("document_updated", doc.PipelineName, doc.ID)
 	return &DocumentDetail{Document: updated, Extraction: ext, Pipeline: cfg}, nil
 }
 
@@ -586,6 +607,7 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 	})
 	_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDelivered, vendorKey, idemKey, data, "")
 	updated, _ := e.store.GetDocument(ctx, docID)
+	e.emitEvent("document_delivered", cfg.Pipeline, docID)
 	return &DocumentDetail{Document: updated, Extraction: extRec, Pipeline: cfg}, nil
 }
 

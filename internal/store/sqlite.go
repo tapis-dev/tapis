@@ -283,13 +283,19 @@ func (s *Store) GetSettings(ctx context.Context) (RuntimeSettings, error) {
 		case "api_base":
 			cfg.APIBase = v
 		case "api_key":
-			cfg.APIKey = v
+			if plain, err := OpenSecret(v); err == nil {
+				cfg.APIKey = plain
+			}
 		case "api_model":
 			cfg.APIModel = v
 		case "gemini_key":
-			cfg.GeminiKey = v
+			if plain, err := OpenSecret(v); err == nil {
+				cfg.GeminiKey = plain
+			}
 		case "anthropic_key":
-			cfg.AnthropicKey = v
+			if plain, err := OpenSecret(v); err == nil {
+				cfg.AnthropicKey = plain
+			}
 		case "monthly_cap_usd":
 			_, _ = fmt.Sscanf(v, "%f", &cfg.MonthlyCapUSD)
 		case "alert_webhook_url":
@@ -303,13 +309,25 @@ func (s *Store) GetSettings(ctx context.Context) (RuntimeSettings, error) {
 
 func (s *Store) SaveSettings(ctx context.Context, cfg RuntimeSettings) error {
 	now := nowUTC()
+	sealedAPI, err := SealSecret(cfg.APIKey)
+	if err != nil {
+		return err
+	}
+	sealedGem, err := SealSecret(cfg.GeminiKey)
+	if err != nil {
+		return err
+	}
+	sealedAnt, err := SealSecret(cfg.AnthropicKey)
+	if err != nil {
+		return err
+	}
 	pairs := map[string]string{
 		"default_provider":  strings.TrimSpace(cfg.DefaultProvider),
 		"api_base":          strings.TrimSpace(cfg.APIBase),
-		"api_key":           strings.TrimSpace(cfg.APIKey),
+		"api_key":           sealedAPI,
 		"api_model":         strings.TrimSpace(cfg.APIModel),
-		"gemini_key":        strings.TrimSpace(cfg.GeminiKey),
-		"anthropic_key":     strings.TrimSpace(cfg.AnthropicKey),
+		"gemini_key":        sealedGem,
+		"anthropic_key":     sealedAnt,
 		"monthly_cap_usd":   fmt.Sprintf("%.4f", cfg.MonthlyCapUSD),
 		"alert_webhook_url": strings.TrimSpace(cfg.AlertWebhookURL),
 		"public_base_url":   strings.TrimSpace(cfg.PublicBaseURL),

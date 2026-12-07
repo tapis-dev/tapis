@@ -79,6 +79,7 @@ export interface RuntimeSettingsView {
   monthly_spend_usd: number;
   alert_webhook_url?: string;
   public_base_url?: string;
+  keys_encrypted_at_rest?: boolean;
   has_api_key: boolean;
   has_gemini_key: boolean;
   has_anthropic_key: boolean;
