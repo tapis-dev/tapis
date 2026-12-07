@@ -10,11 +10,11 @@ Tapis is a single-binary, zero-CGO document-to-database sync engine designed aro
    - `openai_compat` (OpenAI, OpenRouter, Ollama, vLLM) automatically bridges PDFs via `pdftoppm` rasterization (up to 4 PNG pages) or a pure-Go PDF text-stream extraction fallback.
    - When `use_vendor_memory: true`, recent human corrections for the same vendor fingerprint are injected as few-shot hints.
    - When `fallback_model` is configured and primary extraction fails validation or confidence, Tapis automatically escalates once to the fallback model.
-3. **Deterministic Validate & Policy Triggers**: The `validator` engine evaluates:
-   - Schema required and `enum` checks.
-   - Conditional business rules (`when` guards) across `sum_match`, `add_match`, `ratio_in`, `in_set`, `gt`, `gte`, `regex`, `date_range`, and cross-document `lookup` (2-way/3-way matching).
-   - Cross-document business-key duplicate checks (`idempotency_key`).
-   - Risk policy triggers (`routing.require_review_if`) that force HITL review on thresholds (e.g., high invoice totals, auto-renewing contracts, hazardous cargo) even when math passes.
+3. **3-Layer Deterministic Validate & Policy Triggers**: The `validator` engine evaluates:
+   - **L1 (Declarative Core)**: Schema required + `enum` checks, conditional `when` guards, `sum_match`, `add_match`, `ratio_in`, `in_set`, `gt`, `gte`, `regex`, `date_range`, and cross-document `lookup` (2-way/3-way matching).
+   - **L2 (Sandboxed CEL Expressions)**: `type: expr` and `routing.require_review_if[].expr` powered by pure-Go `cel.dev/cel-go` (`internal/expr`), compiled statically at YAML load time with `CostLimit(50000)` and built-in financial/compliance pure functions (`sum_product` for mixed line-item tax rates, `iban_valid` ISO 13616 Mod-97, `luhn_valid`, `has_field`, `get_num`/`get_str`/`get_bool`).
+   - **L3 (External Compliance Webhooks)**: `type: webhook` calls external verification endpoints (VIES / LHDN / internal ERP) with optional `HMAC-SHA256` signing and fail-closed routing to `NEEDS_REVIEW` when unavailable.
+   - Cross-document business-key duplicate checks (`idempotency_key`) and risk policy triggers (`routing.require_review_if`).
 4. **Route**:
    - All deterministic rules pass AND no `require_review_if` triggers fire AND `min_confidence >= routing.min_confidence` -> `APPROVED_AUTO` -> `DELIVERING` -> `DELIVERED`.
    - Any rule fails, policy trigger fires, confidence is below threshold, or business key duplicates an existing record -> `NEEDS_REVIEW`.
@@ -37,9 +37,9 @@ All state lives in SQLite (`WAL` mode, `busy_timeout=5000`, foreign keys enforce
 - `runtime_settings`: Runtime BYOK provider configuration and monthly USD spend guardrail.
 - `eval_runs`: Golden dataset regression run metrics and per-document accuracy diffs.
 
-## Embedded Template Registry (`templates/`)
+## Embedded Template Registry (`templates/`), JSON Schema & Fixtures
 
-Workflow templates live under `templates/{global,apac,eu,logistics}/*.yaml` and are embedded directly into the Go binary via `//go:embed`. Every template is parsed and validated during `go test ./...` and CI (`tapis validate templates/*/*.yaml`).
+Workflow templates live under `templates/{global,apac,eu,logistics}/*.yaml` (linked to `schemas/pipeline.schema.json` for IDE intellisense) and are embedded directly into the Go binary via `//go:embed`. Pass/fail regression suites under `templates/fixtures/*.json` are executed automatically during `go test ./...`, `tapis test --fixture`, and GitHub Actions CI.
 
 ## Plugin Extension Boundaries
 

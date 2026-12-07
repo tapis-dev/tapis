@@ -18,10 +18,11 @@
                                  |
                                  v
         +--------------------------------------------------+
-        |  Deterministic Rules & Policy Engine             |
-        |  (sum_match, add_match, ratio_in, in_set, regex, |
-        |   date_range, lookup, when guards, enum,         |
-        |   routing.require_review_if policy triggers)     |
+        |  3-Layer Deterministic Compliance Engine         |
+        |  L1: sum_match, add_match, ratio_in, regex, enum |
+        |  L2: Sandboxed Google CEL expr (iban_valid,      |
+        |      luhn_valid, sum_product, mixed tax rates)   |
+        |  L3: External Compliance Webhooks (VIES / ERP)   |
         +--------------------------------------------------+
                      /                        \
                 [Pass]                   [Fail / Policy Trigger / Duplicate]
@@ -40,7 +41,8 @@
 
 ## Why Tapis?
 
-- **Deterministic guardrails over LLM guesswork**: Catch a `$0.01` subtotal mismatch, invalid regional tax rate (`ratio_in`), malformed tax ID (`regex`), out-of-enum currency, or high-value sign-off trigger (`routing.require_review_if`) before dirty data ever touches your database.
+- **3-layer deterministic compliance (L1 YAML + L2 Google CEL + L3 Compliance Webhooks)**: Catch a `$0.01` subtotal mismatch, invalid regional tax rate (`ratio_in`), mixed per-line tax totals (`sum_product`), bad SEPA IBAN check digits (`iban_valid`), Luhn digits (`luhn_valid`), external VIES/ERP API checks (`type: webhook`), or high-value sign-off triggers (`routing.require_review_if`) before dirty data ever touches your database.
+- **IDE Autocomplete + Template Verification Fixtures**: Ships with [`schemas/pipeline.schema.json`](schemas/pipeline.schema.json) for VS Code / Cursor YAML autocomplete, plus self-testing `templates/fixtures/*.json` suites runnable via `tapis test --fixture`.
 - **Universal schema-driven Review Workbench**: Define any workflow in plain YAML (`string`, `number`, `date`, `boolean`, `enum`, and arbitrary `array` tables such as `line_items`, `transactions`, or `containers`). Tapis dynamically renders dropdowns, toggles, editable tables, multi-page PDF.js bounding-box X-Ray overlays, and keyboard shortcuts (`Tab`, `J`/`K`, `X`, `Cmd/Ctrl + Enter`).
 - **Global & regional workflow templates built in**: Scaffold production pipelines for any country or enterprise workflow in one command (`tapis templates`, `tapis init --template ...`) or 1-click from the **Workflow Template Gallery** inside the UI.
 - **Vendor Correction Flywheel + Golden Evals**: Every human fix is recorded per vendor fingerprint and injected as targeted few-shot hints on future extractions. Run `tapis eval` to benchmark candidate models against your approved golden documents before switching providers.
@@ -121,6 +123,7 @@ tapis up [--addr :8080] [--db ./data/tapis.db] [--auth-token ...] [--pipeline ./
 tapis templates [--category global|apac|eu|logistics]
 tapis init --template apac/my-sst-einvoice [--out ./my_invoice.yaml] [--force]
 tapis validate examples/pipelines/*.yaml templates/*/*.yaml
+tapis test --fixture templates/fixtures/eu-vat-invoice.json [--pipeline ./custom.yaml]
 tapis ingest --pipeline supplier_invoices --file ./invoice.pdf [--server http://localhost:8080] [--token ...]
 tapis ingest --pipeline supplier_invoices --dir ./invoices --concurrency 4 [--server http://localhost:8080]
 tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-2.5-flash]
@@ -179,6 +182,11 @@ validators:
     denominator_field: subtotal
     allowed_ratios: [0.06, 0.08, 0.10]
     tolerance: 0.005
+  - name: sepa_iban_check_example
+    type: expr
+    field: supplier_iban
+    expr: '!has_field(doc, "supplier_iban") || iban_valid(get_str(doc, "supplier_iban"))'
+    message: "Optional SEPA IBAN failed ISO 13616 Mod-97 check"
 
 routing:
   min_confidence: 0.92
@@ -200,8 +208,10 @@ sink:
 See [docs/architecture.md](docs/architecture.md) for the full state machine, storage schema, and plugin boundaries.
 
 ```text
-cmd/tapis/            Minimalist CLI entrypoint (up, templates, init, validate, ingest, eval, version)
-templates/            Embedded global, APAC, EU, and logistics YAML workflow templates
+cmd/tapis/            Minimalist CLI entrypoint (up, templates, init, validate, test, ingest, eval, version)
+schemas/              JSON Schema (pipeline.schema.json) for VS Code / Cursor YAML autocomplete
+templates/            Embedded global, APAC, EU, and logistics YAML templates + verification fixtures
+internal/expr/        Sandboxed Google CEL compiler & evaluator (CostLimit + financial/IBAN/Luhn helpers)
 internal/plugin/      Public Go interfaces: Source, Extractor, Validator, Sink
 internal/pipeline/    YAML pipeline parser, schema verifier, and idempotency key renderer
 internal/store/       Pure-Go SQLite persistence (WAL mode, embedded SQL migrations)

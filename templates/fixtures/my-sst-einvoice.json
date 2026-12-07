@@ -1,0 +1,60 @@
+{
+  "template_id": "apac/my-sst-einvoice",
+  "cases": [
+    {
+      "name": "valid 8% Malaysia SST invoice auto-approves",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "supplier_name": "Kuala Lumpur Cloud Sdn Bhd",
+        "supplier_tin": "C2584563200",
+        "invoice_number": "MY-2026-0042",
+        "invoice_date": "2026-12-01",
+        "currency": "MYR",
+        "subtotal": 2000.0,
+        "sst_amount": 160.0,
+        "total": 2160.0,
+        "is_einvoice_validated": true,
+        "line_items": [
+          { "description": "Managed Kubernetes Cluster", "qty": 1, "unit_price": 2000.0, "amount": 2000.0 }
+        ]
+      }
+    },
+    {
+      "name": "high-value RM12,000 invoice passes math but triggers policy review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "supplier_name": "Penang Precision Systems Sdn Bhd",
+        "supplier_tin": "C2584563200",
+        "invoice_number": "MY-2026-0099",
+        "invoice_date": "2026-12-02",
+        "currency": "MYR",
+        "subtotal": 12000.0,
+        "sst_amount": 720.0,
+        "total": 12720.0,
+        "line_items": [
+          { "description": "CNC Tooling Batch", "qty": 12, "unit_price": 1000.0, "amount": 12000.0 }
+        ]
+      }
+    },
+    {
+      "name": "invalid TIN and bogus 15% SST rate intercepted",
+      "expect_pass": false,
+      "expect_rules": ["lhdn_tin_format", "malaysia_sst_rate_check"],
+      "data": {
+        "supplier_name": "Bad Tax Vendor",
+        "supplier_tin": "INVALID-TIN",
+        "invoice_number": "MY-BAD-1",
+        "invoice_date": "2026-12-01",
+        "currency": "MYR",
+        "subtotal": 1000.0,
+        "sst_amount": 150.0,
+        "total": 1150.0,
+        "line_items": [
+          { "description": "Service", "qty": 1, "unit_price": 1000.0, "amount": 1000.0 }
+        ]
+      }
+    }
+  ]
+}

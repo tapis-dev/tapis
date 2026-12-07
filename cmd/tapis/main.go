@@ -22,6 +22,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/eval"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/store"
+	"github.com/tapis-dev/tapis/internal/validator"
 	"github.com/tapis-dev/tapis/templates"
 )
 
@@ -64,6 +65,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "tapis init: %v\n", err)
 			os.Exit(1)
 		}
+	case "test":
+		if err := runTest(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "tapis test: %v\n", err)
+			os.Exit(1)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("tapis %s (tapis.dev)\n", version)
 	case "help", "-h", "--help":
@@ -83,6 +89,7 @@ Usage:
   tapis templates           List embedded global & regional workflow YAML templates
   tapis init [flags]        Scaffold a local pipeline YAML from an embedded template
   tapis validate <file...>  Validate one or more declarative pipeline YAML files
+  tapis test [flags]        Run deterministic pass/fail fixture cases against a pipeline YAML
   tapis ingest [flags]      Send a single file or whole directory (--dir) to a running Tapis server
   tapis eval [flags]        Run golden-dataset regression eval against approved documents
   tapis version             Print version information
@@ -486,5 +493,58 @@ func runInit(args []string) error {
 	}
 	fmt.Printf("Created %s from template %s (%s)\n", target, tmpl.ID, tmpl.Title)
 	fmt.Printf("Run it immediately:\n  tapis up --pipeline %s\n", target)
+	return nil
+}
+
+func runTest(args []string) error {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	pipePath := fs.String("pipeline", "", "Path to pipeline YAML file (optional if fixture specifies template_id)")
+	fixturePath := fs.String("fixture", "", "Path to JSON fixture file with pass/fail cases")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*fixturePath) == "" {
+		return fmt.Errorf("--fixture is required (e.g. tapis test --fixture templates/fixtures/eu-vat-invoice.json)")
+	}
+	suite, err := validator.LoadFixtureSuite(*fixturePath)
+	if err != nil {
+		return err
+	}
+	var cfg *pipeline.Config
+	if strings.TrimSpace(*pipePath) != "" {
+		cfg, err = pipeline.LoadFile(*pipePath)
+		if err != nil {
+			return err
+		}
+	} else if strings.TrimSpace(suite.TemplateID) != "" {
+		tmpl, ok, err := templates.Get(suite.TemplateID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("fixture template_id %q not found (pass --pipeline explicitly)", suite.TemplateID)
+		}
+		cfg, err = pipeline.Parse([]byte(tmpl.RawYAML))
+		if err != nil {
+			return err
+		}
+	} else {
+		return fmt.Errorf("--pipeline is required when fixture omits template_id")
+	}
+
+	results := validator.RunFixtureSuite(context.Background(), cfg, suite)
+	failed := 0
+	for _, r := range results {
+		if r.Passed {
+			fmt.Printf("PASS  [%s] %s\n", cfg.Pipeline, r.Name)
+		} else {
+			failed++
+			fmt.Printf("FAIL  [%s] %s -> %s\n", cfg.Pipeline, r.Name, r.Detail)
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d/%d fixture case(s) failed", failed, len(results))
+	}
+	fmt.Printf("\nAll %d fixture case(s) passed for %s.\n", len(results), cfg.Pipeline)
 	return nil
 }

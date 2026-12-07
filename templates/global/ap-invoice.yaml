@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
 pipeline: ap_invoice
 version: 1
 description: "Global Accounts Payable supplier invoice with line-item reconciliation, currency enum, and high-value approval policy."
@@ -90,6 +91,12 @@ validators:
     max_past_days: 365
     max_future_days: 30
     message: "Invoice date outside acceptable accounting window"
+
+  - name: due_date_not_before_invoice_date
+    type: expr
+    field: due_date
+    expr: '!has_field(doc, "due_date") || get_str(doc, "due_date") >= get_str(doc, "invoice_date")'
+    message: "Payment due_date cannot be earlier than invoice_date"
 
 routing:
   min_confidence: 0.92

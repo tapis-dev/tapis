@@ -48,3 +48,4 @@ jobs:
           CGO_ENABLED=0 go build -o bin/tapis ./cmd/tapis
           ./bin/tapis validate examples/pipelines/*.yaml templates/*/*.yaml
           ./bin/tapis templates
+          for f in templates/fixtures/*.json; do ./bin/tapis test --fixture "$f"; done

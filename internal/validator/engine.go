@@ -1,13 +1,16 @@
 package validator
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tapis-dev/tapis/internal/expr"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
@@ -15,13 +18,26 @@ import (
 // LookupFunc looks up an approved document in targetPipeline where matchField == matchValue.
 type LookupFunc func(targetPipeline, matchField, matchValue string) (map[string]any, bool, error)
 
+// Options configures optional external dependencies during validation.
+type Options struct {
+	Lookup     LookupFunc
+	HTTPClient *http.Client
+}
+
 // Evaluate runs schema required/type checks and all deterministic validator rules.
 func Evaluate(cfg *pipeline.Config, data map[string]any) []plugin.ValidationError {
-	return EvaluateWithLookup(cfg, data, nil)
+	return EvaluateWithOptions(context.Background(), cfg, data, Options{})
 }
 
 // EvaluateWithLookup runs all deterministic validators including cross-document 2-way/3-way lookups.
 func EvaluateWithLookup(cfg *pipeline.Config, data map[string]any, lookup LookupFunc) []plugin.ValidationError {
+	return EvaluateWithOptions(context.Background(), cfg, data, Options{Lookup: lookup})
+}
+
+// EvaluateWithOptions runs schema checks, deterministic rules, CEL sandboxed expressions,
+// cross-document lookups, and optional external compliance webhooks.
+func EvaluateWithOptions(ctx context.Context, cfg *pipeline.Config, data map[string]any, opts Options) []plugin.ValidationError {
+	lookup := opts.Lookup
 	errs := make([]plugin.ValidationError, 0)
 
 	// 1. Schema required and enum checks.
@@ -78,17 +94,63 @@ func EvaluateWithLookup(cfg *pipeline.Config, data map[string]any, lookup Lookup
 			errs = append(errs, evalRatioIn(rule, data)...)
 		case "in_set":
 			errs = append(errs, evalInSet(rule, data)...)
+		case "expr":
+			errs = append(errs, evalExpr(rule, data)...)
+		case "webhook":
+			errs = append(errs, evalWebhook(ctx, cfg.Pipeline, rule, data, opts.HTTPClient)...)
 		}
 	}
 
 	return errs
 }
 
+func evalExpr(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
+	ok, err := expr.EvalBool(rule.Expr, data)
+	field := rule.Field
+	if field == "" {
+		field = rule.Name
+	}
+	if err != nil {
+		return []plugin.ValidationError{{
+			Rule:    rule.Name,
+			Field:   field,
+			Message: fmt.Sprintf("%s (expr error: %v)", fallbackMsg(rule.Message, "Expression validation failed"), err),
+		}}
+	}
+	if !ok {
+		return []plugin.ValidationError{{
+			Rule:    rule.Name,
+			Field:   field,
+			Message: fallbackMsg(rule.Message, fmt.Sprintf("Expression rule %q did not pass", rule.Name)),
+		}}
+	}
+	return nil
+}
+
 // EvaluateReviewTriggers checks routing.require_review_if thresholds (e.g. total >= 10000)
-// that force HITL review even when all deterministic math/schema checks pass.
+// or sandboxed CEL expressions that force HITL review even when all math/schema checks pass.
 func EvaluateReviewTriggers(cfg *pipeline.Config, data map[string]any) []plugin.ValidationError {
 	triggers := make([]plugin.ValidationError, 0)
 	for _, trig := range cfg.Routing.RequireReviewIf {
+		if strings.TrimSpace(trig.Expr) != "" {
+			fired, err := expr.EvalBool(trig.Expr, data)
+			if err != nil || fired {
+				field := trig.Field
+				if field == "" {
+					field = "policy"
+				}
+				msg := fallbackMsg(trig.Message, "Policy expression requires human review")
+				if err != nil {
+					msg = fmt.Sprintf("%s (expr error: %v)", msg, err)
+				}
+				triggers = append(triggers, plugin.ValidationError{
+					Rule:    "require_review_if",
+					Field:   field,
+					Message: msg,
+				})
+			}
+			continue
+		}
 		raw, ok := data[trig.Field]
 		if !ok || isEmptyValue(raw) {
 			continue

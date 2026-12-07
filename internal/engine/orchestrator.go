@@ -291,7 +291,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	lookup := func(targetPipe, matchField, matchVal string) (map[string]any, bool, error) {
 		return e.store.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
 	}
-	valErrs := validator.EvaluateWithLookup(cfg, res.Data, lookup)
+	valErrs := validator.EvaluateWithOptions(ctx, cfg, res.Data, validator.Options{Lookup: lookup})
 	reviewTriggers := validator.EvaluateReviewTriggers(cfg, res.Data)
 	valErrs = append(valErrs, reviewTriggers...)
 
@@ -365,7 +365,7 @@ func (e *Engine) ApproveHuman(ctx context.Context, docID string, editedData map[
 	lookup := func(targetPipe, matchField, matchVal string) (map[string]any, bool, error) {
 		return e.store.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
 	}
-	valErrs := validator.EvaluateWithLookup(cfg, editedData, lookup)
+	valErrs := validator.EvaluateWithOptions(ctx, cfg, editedData, validator.Options{Lookup: lookup})
 	if len(valErrs) > 0 && !force {
 		return nil, &ValidationFailedError{Errors: valErrs}
 	}

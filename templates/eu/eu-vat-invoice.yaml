@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
 pipeline: eu_vat_invoice
 version: 1
 description: "European Union VAT invoice with VIES-format VAT ID validation, reverse-charge flag, and standard EU VAT rate checks."
@@ -20,6 +21,9 @@ schema:
     type: string
     required: true
     description: "EU VAT identification number (e.g., DE123456789, FR12345678901, NL123456789B01)"
+  supplier_iban:
+    type: string
+    description: "Optional SEPA IBAN for wire transfer verification"
   invoice_number:
     type: string
     required: true
@@ -83,6 +87,18 @@ validators:
     allowed_ratios: [0.07, 0.09, 0.10, 0.19, 0.20, 0.21, 0.22, 0.23, 0.25]
     tolerance: 0.005
     message: "VAT rate outside standard EU reduced/standard bands"
+
+  - name: reverse_charge_zero_vat
+    type: expr
+    field: vat_amount
+    expr: '!get_bool(doc, "reverse_charge") || get_num(doc, "vat_amount") == 0.0'
+    message: "Intra-community reverse-charge invoices must carry 0 VAT"
+
+  - name: sepa_iban_mod97
+    type: expr
+    field: supplier_iban
+    expr: '!has_field(doc, "supplier_iban") || iban_valid(get_str(doc, "supplier_iban"))'
+    message: "Supplier SEPA IBAN failed ISO 13616 Mod-97 verification"
 
 routing:
   min_confidence: 0.92

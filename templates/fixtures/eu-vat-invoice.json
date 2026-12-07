@@ -1,0 +1,45 @@
+{
+  "template_id": "eu/eu-vat-invoice",
+  "cases": [
+    {
+      "name": "valid German 19% VAT invoice with verified SEPA IBAN",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "supplier_name": "Berlin Robotics GmbH",
+        "supplier_vat_id": "DE123456789",
+        "supplier_iban": "DE89 3704 0044 0532 0130 00",
+        "invoice_number": "DE-2026-1008",
+        "invoice_date": "2026-12-01",
+        "currency": "EUR",
+        "reverse_charge": false,
+        "net_amount": 1000.0,
+        "vat_amount": 190.0,
+        "gross_total": 1190.0,
+        "line_items": [
+          { "description": "Sensor Module", "qty": 2, "unit_price": 500.0, "amount": 1000.0 }
+        ]
+      }
+    },
+    {
+      "name": "reverse charge with non-zero VAT and bad IBAN caught by CEL",
+      "expect_pass": false,
+      "expect_rules": ["reverse_charge_zero_vat", "sepa_iban_mod97"],
+      "data": {
+        "supplier_name": "Berlin Robotics GmbH",
+        "supplier_vat_id": "DE123456789",
+        "supplier_iban": "DE89 3704 0044 0532 0130 01",
+        "invoice_number": "DE-2026-1009",
+        "invoice_date": "2026-12-01",
+        "currency": "EUR",
+        "reverse_charge": true,
+        "net_amount": 1000.0,
+        "vat_amount": 190.0,
+        "gross_total": 1190.0,
+        "line_items": [
+          { "description": "Sensor Module", "qty": 2, "unit_price": 500.0, "amount": 1000.0 }
+        ]
+      }
+    }
+  ]
+}

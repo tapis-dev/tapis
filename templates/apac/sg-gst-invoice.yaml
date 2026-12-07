@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
 pipeline: sg_gst_invoice
 version: 1
 description: "Singapore IRAS GST tax invoice with UEN format validation and conditional 9% GST ratio check."

@@ -1,0 +1,254 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tapis.dev/schemas/pipeline.schema.json",
+  "title": "Tapis Declarative Document Pipeline",
+  "description": "Declarative YAML configuration for a Tapis document-to-database extraction, deterministic validation, and HITL review pipeline.",
+  "type": "object",
+  "required": ["pipeline", "schema"],
+  "additionalProperties": false,
+  "properties": {
+    "pipeline": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$",
+      "description": "Unique lowercase pipeline identifier (letters, digits, hyphens, underscores)."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "Schema/workflow version number."
+    },
+    "description": {
+      "type": "string",
+      "description": "Human-readable description of the document workflow."
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["upload", "folder", "email_imap", "s3"],
+          "default": "upload"
+        },
+        "path": { "type": "string" },
+        "poll_interval_seconds": { "type": "integer", "minimum": 1 },
+        "accept": { "type": "array", "items": { "type": "string" } },
+        "imap_host": { "type": "string" },
+        "imap_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "imap_username": { "type": "string" },
+        "imap_password_env": { "type": "string" },
+        "imap_mailbox": { "type": "string" },
+        "imap_tls": { "type": "boolean" },
+        "s3_endpoint": { "type": "string" },
+        "s3_bucket": { "type": "string" },
+        "s3_prefix": { "type": "string" },
+        "s3_region": { "type": "string" },
+        "s3_access_key_env": { "type": "string" },
+        "s3_secret_key_env": { "type": "string" }
+      }
+    },
+    "extractor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["auto", "demo", "openai_compat", "gemini", "anthropic"],
+          "default": "auto"
+        },
+        "model": { "type": "string" },
+        "fallback_model": {
+          "type": "string",
+          "description": "Optional stronger VLM model to escalate once when primary extraction fails validation or confidence."
+        },
+        "use_vendor_memory": {
+          "type": "boolean",
+          "default": true,
+          "description": "Inject past human corrections for the same vendor fingerprint as few-shot hints."
+        }
+      }
+    },
+    "schema": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/fieldSpec" }
+    },
+    "validators": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/validatorRule" }
+    },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.9
+        },
+        "on_duplicate": {
+          "type": "string",
+          "enum": ["review_queue", "skip"],
+          "default": "review_queue"
+        },
+        "require_review_if": {
+          "type": "array",
+          "description": "Policy risk triggers that force HITL review even when all deterministic math and schema checks pass.",
+          "items": { "$ref": "#/$defs/reviewTrigger" }
+        }
+      }
+    },
+    "sink": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["jsonl", "csv", "webhook", "postgres"],
+          "default": "jsonl"
+        },
+        "path": { "type": "string" },
+        "columns": { "type": "array", "items": { "type": "string" } },
+        "url": { "type": "string", "format": "uri" },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "secret_env": {
+          "type": "string",
+          "description": "Environment variable holding HMAC-SHA256 secret for X-Tapis-Signature header."
+        },
+        "dsn": { "type": "string" },
+        "dsn_env": { "type": "string" },
+        "table": { "type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$" },
+        "column_map": { "type": "object", "additionalProperties": { "type": "string" } },
+        "child_table": { "type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$" },
+        "child_array_field": { "type": "string" },
+        "child_foreign_key": { "type": "string" },
+        "child_columns": { "type": "object", "additionalProperties": { "type": "string" } },
+        "idempotency_key": {
+          "type": "string",
+          "description": "Deterministic business key template, e.g. '{{ vendor_name }}::{{ invoice_number }}'."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "fieldSpec": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["string", "number", "date", "boolean", "array"]
+        },
+        "required": { "type": "boolean" },
+        "default": {},
+        "description": { "type": "string" },
+        "enum": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Restricts scalar values to a fixed set and renders a dropdown in the Review Workbench."
+        },
+        "items": {
+          "type": "object",
+          "description": "Column schema when type is 'array'. Rendered as a dynamic editable table in the Review Workbench.",
+          "additionalProperties": { "$ref": "#/$defs/fieldSpec" }
+        }
+      }
+    },
+    "conditionSpec": {
+      "type": "object",
+      "required": ["field"],
+      "additionalProperties": false,
+      "properties": {
+        "field": { "type": "string" },
+        "equals": { "type": "string" },
+        "gt": { "type": "number" },
+        "gte": { "type": "number" }
+      }
+    },
+    "validatorRule": {
+      "type": "object",
+      "required": ["name", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "sum_match",
+            "add_match",
+            "ratio_in",
+            "in_set",
+            "gt",
+            "gte",
+            "regex",
+            "date_range",
+            "lookup",
+            "expr",
+            "webhook"
+          ]
+        },
+        "when": { "$ref": "#/$defs/conditionSpec" },
+        "field": { "type": "string" },
+        "denominator_field": { "type": "string" },
+        "allowed_ratios": { "type": "array", "items": { "type": "number" } },
+        "allowed_values": { "type": "array", "items": { "type": "string" } },
+        "array_field": { "type": "string" },
+        "item_field": { "type": "string" },
+        "left_fields": { "type": "array", "items": { "type": "string" } },
+        "target_field": { "type": "string" },
+        "tolerance": { "type": "number", "minimum": 0 },
+        "value": { "type": "number" },
+        "pattern": { "type": "string" },
+        "max_past_days": { "type": "integer", "minimum": 0 },
+        "max_future_days": { "type": "integer", "minimum": 0 },
+        "target_pipeline": { "type": "string" },
+        "match_field": { "type": "string" },
+        "compare_field": { "type": "string" },
+        "compare_target": { "type": "string" },
+        "tolerance_pct": { "type": "number", "minimum": 0 },
+        "expr": {
+          "type": "string",
+          "description": "Sandboxed Google CEL boolean expression evaluated against 'doc' with helpers num(), str(), abs(), round2(), has_field(), get_num(), get_str(), get_bool(), sum_by(), sum_product(), iban_valid(), luhn_valid()."
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "External compliance HTTP(S) webhook URL when type is 'webhook'."
+        },
+        "secret_env": {
+          "type": "string",
+          "description": "Environment variable for HMAC-SHA256 X-Tapis-Signature header on webhook validator calls."
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 15000,
+          "default": 5000
+        },
+        "fail_open": {
+          "type": "boolean",
+          "default": false,
+          "description": "When false (recommended), external webhook outages route documents into NEEDS_REVIEW."
+        },
+        "message": { "type": "string" }
+      }
+    },
+    "reviewTrigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "field": { "type": "string" },
+        "op": { "type": "string", "enum": ["gt", "gte", "lt", "lte", "eq"] },
+        "value": {},
+        "expr": {
+          "type": "string",
+          "description": "Optional sandboxed CEL boolean expression; when true, forces HITL review."
+        },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
 pipeline: bank_statement
 version: 1
 description: "Corporate bank statement extraction with dynamic transactions ledger table and balance verification."
@@ -24,7 +25,10 @@ schema:
   account_number:
     type: string
     required: true
-    description: "Masked or full bank account number / IBAN"
+    description: "Masked or full bank account number"
+  iban:
+    type: string
+    description: "Optional International Bank Account Number (ISO 13616)"
   statement_period_start:
     type: date
     required: true
@@ -74,6 +78,18 @@ validators:
     field: statement_period_end
     max_past_days: 730
     max_future_days: 7
+
+  - name: statement_balance_reconciles
+    type: expr
+    field: closing_balance
+    expr: 'abs(get_num(doc, "opening_balance") + get_num(doc, "total_credits") - get_num(doc, "total_debits") - get_num(doc, "closing_balance")) <= 0.02'
+    message: "Opening balance + credits - debits must equal closing balance"
+
+  - name: iban_mod97_valid
+    type: expr
+    field: iban
+    expr: '!has_field(doc, "iban") || iban_valid(get_str(doc, "iban"))'
+    message: "IBAN failed ISO 13616 Mod-97 check digit verification"
 
 routing:
   min_confidence: 0.93

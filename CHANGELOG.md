@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **3-Layer Compliance Engine (L2 Google CEL Sandbox, L3 External Compliance Webhooks, JSON Schema & Template Fixtures)**:
+  - **Sandboxed Google CEL Expression Engine (`internal/expr`, `type: expr` & `routing.require_review_if[].expr`)**: Pure-Go `cel.dev/cel-go` compiler/evaluator with static YAML-time AST validation, `CostLimit(50000)` DoS guard, and built-in financial/compliance helpers (`num`, `str`, `abs`, `round2`, `has_field`, `get_num`, `get_str`, `get_bool`, `sum_by`, `sum_product`, `iban_valid` ISO 13616 Mod-97, `luhn_valid`).
+  - **External Compliance Webhook Validator (`type: webhook`)**: Call external real-time verification services (e.g., EU VIES, LHDN MyInvois, internal ERP) with `HMAC-SHA256` `X-Tapis-Signature`, configurable `timeout_ms`, and fail-closed (`fail_open: false`) HITL fallback.
+  - **IDE Intellisense JSON Schema (`schemas/pipeline.schema.json`)**: Complete Draft 2020-12 schema linked in all templates via `# yaml-language-server: $schema=...`.
+  - **Template Verification Fixtures & `tapis test` CLI**: Added pass/fail/trigger regression suites under `templates/fixtures/*.json`, wired into `go test ./...`, `tapis test --fixture`, and GitHub Actions CI.
 - **Global Open-Source Launch Sprint (Universal Templates, Conditional Rules, Auth Lock & PDF Bridge)**:
   - **Universal Schema & Conditional Rules Engine**: Added `enum` schema constraints, conditional `when` guards on any validator, `ratio_in` tax/rate band checks, `in_set` membership validators, and `routing.require_review_if` policy risk triggers (forces HITL review on thresholds like `total >= 10000` or `hazardous_cargo == true` even when math passes).
   - **Embedded Global Workflow Template Registry (`templates/`)**: Shipped 8 validated templates across `global/` (`ap-invoice`, `purchase-order`, `bank-statement`, `contract-summary`), `apac/` (`my-sst-einvoice`, `sg-gst-invoice`), `eu/` (`eu-vat-invoice`), and `logistics/` (`bill-of-lading`), exposed via `GET /api/v1/templates`, CLI (`tapis templates`, `tapis init --template <id>`), and an interactive **Workflow Template Gallery** in YAML Pipeline Studio.

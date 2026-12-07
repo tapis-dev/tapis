@@ -1,9 +1,12 @@
 package templates
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/tapis-dev/tapis/internal/pipeline"
+	"github.com/tapis-dev/tapis/internal/validator"
 )
 
 func TestAllEmbeddedTemplatesParseAndValidate(t *testing.T) {
@@ -28,5 +31,36 @@ func TestAllEmbeddedTemplatesParseAndValidate(t *testing.T) {
 	got, ok, err := Get("apac/my-sst-einvoice")
 	if err != nil || !ok || got.Pipeline != "my_sst_einvoice" {
 		t.Fatalf("expected to resolve apac/my-sst-einvoice, got ok=%v err=%v pipeline=%q", ok, err, got.Pipeline)
+	}
+}
+
+func TestTemplateVerificationFixtures(t *testing.T) {
+	matches, err := filepath.Glob(filepath.Join("fixtures", "*.json"))
+	if err != nil {
+		t.Fatalf("glob fixtures: %v", err)
+	}
+	if len(matches) < 4 {
+		t.Fatalf("expected at least 4 fixture suites, got %d", len(matches))
+	}
+
+	for _, path := range matches {
+		suite, err := validator.LoadFixtureSuite(path)
+		if err != nil {
+			t.Fatalf("load fixture %s: %v", path, err)
+		}
+		tmpl, ok, err := Get(suite.TemplateID)
+		if err != nil || !ok {
+			t.Fatalf("fixture %s references unknown template %q", path, suite.TemplateID)
+		}
+		cfg, err := pipeline.Parse([]byte(tmpl.RawYAML))
+		if err != nil {
+			t.Fatalf("parse template %s: %v", tmpl.ID, err)
+		}
+		results := validator.RunFixtureSuite(context.Background(), cfg, suite)
+		for _, res := range results {
+			if !res.Passed {
+				t.Errorf("[%s] %s FAILED: %s", tmpl.ID, res.Name, res.Detail)
+			}
+		}
 	}
 }

@@ -1,0 +1,47 @@
+{
+  "template_id": "logistics/bill-of-lading",
+  "cases": [
+    {
+      "name": "standard dry container B/L reconciles weight cleanly",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "bl_number": "MAEU-2026-883920",
+        "carrier_name": "Maersk Line",
+        "shipper": "Penang Electronics Mfg",
+        "consignee": "Rotterdam Distribution BV",
+        "vessel_voyage": "MV NORDIC STAR / 264W",
+        "port_of_loading": "MYPEN",
+        "port_of_discharge": "NLRTM",
+        "shipped_on_board_date": "2026-12-01",
+        "freight_terms": "PREPAID",
+        "hazardous_cargo": false,
+        "total_gross_weight_kg": 18400.0,
+        "containers": [
+          { "container_no": "MSKU9012345", "seal_no": "SL8812", "size_type": "40HC", "packages": 420, "weight_kg": 18400.0 }
+        ]
+      }
+    },
+    {
+      "name": "hazardous IMDG cargo forces compliance officer review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "bl_number": "MAEU-2026-883921",
+        "carrier_name": "Maersk Line",
+        "shipper": "Penang Battery Pack Sdn Bhd",
+        "consignee": "Hamburg Mobility GmbH",
+        "vessel_voyage": "MV NORDIC STAR / 264W",
+        "port_of_loading": "MYPEN",
+        "port_of_discharge": "DEHAM",
+        "shipped_on_board_date": "2026-12-01",
+        "freight_terms": "COLLECT",
+        "hazardous_cargo": true,
+        "total_gross_weight_kg": 9500.0,
+        "containers": [
+          { "container_no": "MSKU9012399", "seal_no": "SL9910", "size_type": "20DV", "packages": 120, "weight_kg": 9500.0 }
+        ]
+      }
+    }
+  ]
+}

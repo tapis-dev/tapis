@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tapis-dev/tapis/internal/expr"
 	"gopkg.in/yaml.v3"
 )
 
@@ -89,15 +90,21 @@ type ValidatorRule struct {
 	CompareField     string         `yaml:"compare_field,omitempty" json:"compare_field,omitempty"`
 	CompareTarget    string         `yaml:"compare_target,omitempty" json:"compare_target,omitempty"`
 	TolerancePct     float64        `yaml:"tolerance_pct,omitempty" json:"tolerance_pct,omitempty"`
+	Expr             string         `yaml:"expr,omitempty" json:"expr,omitempty"`
+	URL              string         `yaml:"url,omitempty" json:"url,omitempty"`
+	SecretEnv        string         `yaml:"secret_env,omitempty" json:"secret_env,omitempty"`
+	TimeoutMS        int            `yaml:"timeout_ms,omitempty" json:"timeout_ms,omitempty"`
+	FailOpen         bool           `yaml:"fail_open,omitempty" json:"fail_open,omitempty"`
 	Message          string         `yaml:"message,omitempty" json:"message,omitempty"`
 }
 
-// ReviewTrigger forces a document into the HITL review queue whenever a policy threshold fires,
-// even when all deterministic math and schema validations pass.
+// ReviewTrigger forces a document into the HITL review queue whenever a policy threshold
+// or sandboxed CEL expression fires, even when all deterministic math and schema checks pass.
 type ReviewTrigger struct {
-	Field   string `yaml:"field" json:"field"`
-	Op      string `yaml:"op" json:"op"` // gt | gte | lt | lte | eq
-	Value   any    `yaml:"value" json:"value"`
+	Field   string `yaml:"field,omitempty" json:"field,omitempty"`
+	Op      string `yaml:"op,omitempty" json:"op,omitempty"` // gt | gte | lt | lte | eq
+	Value   any    `yaml:"value,omitempty" json:"value,omitempty"`
+	Expr    string `yaml:"expr,omitempty" json:"expr,omitempty"`
 	Message string `yaml:"message,omitempty" json:"message,omitempty"`
 }
 
@@ -278,13 +285,31 @@ func (c *Config) Validate() error {
 			if rule.Field == "" || len(rule.AllowedValues) == 0 {
 				return fmt.Errorf("validator %q (in_set) requires field and allowed_values", rule.Name)
 			}
+		case "expr":
+			if strings.TrimSpace(rule.Expr) == "" {
+				return fmt.Errorf("validator %q (expr) requires expr", rule.Name)
+			}
+			if _, err := expr.Compile(rule.Expr); err != nil {
+				return fmt.Errorf("validator %q invalid cel expr: %w", rule.Name, err)
+			}
+		case "webhook":
+			u := strings.TrimSpace(rule.URL)
+			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				return fmt.Errorf("validator %q (webhook) requires http:// or https:// url", rule.Name)
+			}
 		default:
 			return fmt.Errorf("validator %q has unsupported type %q", rule.Name, rule.Type)
 		}
 	}
 	for i, trig := range c.Routing.RequireReviewIf {
+		if strings.TrimSpace(trig.Expr) != "" {
+			if _, err := expr.Compile(trig.Expr); err != nil {
+				return fmt.Errorf("routing.require_review_if[%d] invalid cel expr: %w", i, err)
+			}
+			continue
+		}
 		if strings.TrimSpace(trig.Field) == "" {
-			return fmt.Errorf("routing.require_review_if[%d] requires field", i)
+			return fmt.Errorf("routing.require_review_if[%d] requires field or expr", i)
 		}
 		switch trig.Op {
 		case "gt", "gte", "lt", "lte", "eq":
