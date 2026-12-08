@@ -12,6 +12,7 @@ extractor:
   model: gemini-2.5-flash
   fallback_model: gemini-2.5-pro
   use_vendor_memory: true
+  memory_key_field: carrier_name
 
 schema:
   bl_number:

@@ -61,6 +61,18 @@ export interface TemplateSummary {
   raw_yaml: string;
 }
 
+export interface ValidatorRule {
+  name: string;
+  type: string;
+  field?: string;
+  array_field?: string;
+  item_field?: string;
+  left_fields?: string[];
+  target_field?: string;
+  tolerance?: number;
+  message?: string;
+}
+
 export interface PipelineConfig {
   pipeline: string;
   version: number;
@@ -69,6 +81,7 @@ export interface PipelineConfig {
   source?: { type?: string; path?: string };
   sink?: { type?: string; path?: string; table?: string; url?: string };
   schema: Record<string, FieldSpec>;
+  validators?: ValidatorRule[];
 }
 
 export interface RuntimeSettingsView {

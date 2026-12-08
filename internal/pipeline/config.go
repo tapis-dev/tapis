@@ -58,6 +58,7 @@ type ExtractorConfig struct {
 	Model           string `yaml:"model" json:"model"`
 	FallbackModel   string `yaml:"fallback_model,omitempty" json:"fallback_model,omitempty"`
 	UseVendorMemory bool   `yaml:"use_vendor_memory" json:"use_vendor_memory"`
+	MemoryKeyField  string `yaml:"memory_key_field,omitempty" json:"memory_key_field,omitempty"`
 	Instructions    string `yaml:"instructions,omitempty" json:"instructions,omitempty"`
 }
 
@@ -258,6 +259,11 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("unsupported extractor provider %q", c.Extractor.Provider)
 	}
+	if mk := strings.TrimSpace(c.Extractor.MemoryKeyField); mk != "" {
+		if _, exists := c.Schema[mk]; !exists {
+			return fmt.Errorf("extractor.memory_key_field %q is not declared in schema", mk)
+		}
+	}
 	for i, rule := range c.Validators {
 		if strings.TrimSpace(rule.Name) == "" {
 			return fmt.Errorf("validator[%d] missing name", i)
@@ -442,6 +448,26 @@ func (c *Config) SchemaAsMap() map[string]any {
 		out["_instructions"] = strings.TrimSpace(c.Extractor.Instructions)
 	}
 	return out
+}
+
+// PrimaryKeyField extracts the primary document identifier field from sink.idempotency_key
+// (for example "{{ vendor_name }}::{{ invoice_number }}" -> "invoice_number",
+// "{{ bl_number }}" -> "bl_number"), falling back to "idempotency_key" when unset.
+func (c *Config) PrimaryKeyField() string {
+	if c == nil {
+		return "idempotency_key"
+	}
+	matches := templateTokenRe.FindAllStringSubmatch(c.Sink.IdempotencyKey, -1)
+	if len(matches) == 0 {
+		return "idempotency_key"
+	}
+	// Prefer the last token in composite keys (typically the document number, e.g. vendor::doc_no).
+	for i := len(matches) - 1; i >= 0; i-- {
+		if len(matches[i]) >= 2 && strings.TrimSpace(matches[i][1]) != "" {
+			return strings.TrimSpace(matches[i][1])
+		}
+	}
+	return "idempotency_key"
 }
 
 // RenderIdempotencyKey computes a normalized deterministic business key from extracted data.

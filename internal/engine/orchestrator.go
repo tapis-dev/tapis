@@ -32,6 +32,7 @@ import (
 // Options configures the Tapis orchestrator runtime.
 type Options struct {
 	DataDir         string
+	Blobs           store.BlobStore // optional; defaults to store.NewLocalBlobStore(DataDir)
 	APIBase         string
 	APIKey          string
 	APIModel        string
@@ -67,7 +68,8 @@ type ApproveOptions struct {
 // Engine coordinates ingestion, extraction, deterministic validation, HITL review,
 // vendor correction memory, and idempotent delivery.
 type Engine struct {
-	store     *store.Store
+	store     store.Repository
+	blobs     store.BlobStore
 	opts      Options
 	mu        sync.RWMutex
 	pipelines map[string]*pipeline.Config
@@ -90,15 +92,25 @@ func (e *Engine) emitEvent(eventType, pipelineName, docID string) {
 	}
 }
 
-func New(st *store.Store, opts Options) *Engine {
+func New(st store.Repository, opts Options) *Engine {
 	if strings.TrimSpace(opts.DataDir) == "" {
 		opts.DataDir = "./data"
 	}
+	blobs := opts.Blobs
+	if blobs == nil {
+		blobs = store.NewLocalBlobStore(opts.DataDir)
+	}
 	return &Engine{
 		store:     st,
+		blobs:     blobs,
 		opts:      opts,
 		pipelines: make(map[string]*pipeline.Config),
 	}
+}
+
+// ReadBlob loads raw document bytes via the configured BlobStore.
+func (e *Engine) ReadBlob(ctx context.Context, locator string) ([]byte, error) {
+	return e.blobs.Read(ctx, locator)
 }
 
 func (e *Engine) RegisterPipeline(ctx context.Context, cfg *pipeline.Config) error {
@@ -318,14 +330,10 @@ func (e *Engine) Ingest(ctx context.Context, pipelineName, filename, contentType
 	}
 
 	docID := newID("doc")
-	blobDir := filepath.Join(e.opts.DataDir, "blobs", pipelineName)
-	if err := os.MkdirAll(blobDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create blob dir: %w", err)
-	}
 	extName := safeBlobExt(filename)
-	blobPath := filepath.Join(blobDir, docID+extName)
-	if err := os.WriteFile(blobPath, raw, 0o644); err != nil {
-		return nil, fmt.Errorf("write blob: %w", err)
+	blobPath, err := e.blobs.Put(ctx, pipelineName, docID+extName, raw)
+	if err != nil {
+		return nil, fmt.Errorf("store blob: %w", err)
 	}
 
 	doc := store.DocumentRecord{
@@ -394,7 +402,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		res.Data["_qr_first"] = qrCodes[0]
 	}
 
-	vendorKey := deriveVendorKey(res.Data)
+	vendorKey := deriveVendorKey(cfg, res.Data)
 	idemKey := cfg.RenderIdempotencyKey(res.Data, doc.ID)
 
 	// Run deterministic validators (including cross-document 2-way/3-way lookups).
@@ -409,7 +417,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	if dup, err := e.store.HasOtherDocumentWithIdempotencyKey(ctx, cfg.Pipeline, idemKey, doc.ID); err == nil && dup {
 		valErrs = append(valErrs, plugin.ValidationError{
 			Rule:    "duplicate_business_key",
-			Field:   "invoice_no",
+			Field:   cfg.PrimaryKeyField(),
 			Message: fmt.Sprintf("Duplicate business key %q already exists in this pipeline", idemKey),
 		})
 	}
@@ -527,7 +535,7 @@ func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts
 	if dup, err := e.store.HasOtherDocumentWithIdempotencyKey(ctx, cfg.Pipeline, idemKey, doc.ID); err == nil && dup {
 		valErrs = append(valErrs, plugin.ValidationError{
 			Rule:    "duplicate_business_key",
-			Field:   "invoice_no",
+			Field:   cfg.PrimaryKeyField(),
 			Message: fmt.Sprintf("Duplicate business key %q already exists in this pipeline", idemKey),
 		})
 	}
@@ -535,7 +543,7 @@ func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts
 		return nil, &ValidationFailedError{Errors: valErrs}
 	}
 
-	vendorKey := deriveVendorKey(editedData)
+	vendorKey := deriveVendorKey(cfg, editedData)
 
 	// Record vendor learning rule only when SaveMemory is enabled and human modified fields or added a note.
 	// Mask PII fields before saving corrections so sensitive PII is never echoed into external AI prompts.
@@ -610,7 +618,7 @@ func (e *Engine) Reextract(ctx context.Context, docID, overrideModel string) (*D
 	if !ok {
 		return nil, fmt.Errorf("pipeline %q not registered", doc.PipelineName)
 	}
-	raw, err := os.ReadFile(doc.BlobPath)
+	raw, err := e.blobs.Read(ctx, doc.BlobPath)
 	if err != nil {
 		return nil, fmt.Errorf("read stored blob: %w", err)
 	}
@@ -807,8 +815,21 @@ func (v *ValidationFailedError) Error() string {
 	return fmt.Sprintf("validation failed with %d error(s)", len(v.Errors))
 }
 
-func deriveVendorKey(data map[string]any) string {
-	for _, key := range []string{"vendor_name", "supplier_name", "merchant", "company"} {
+func deriveVendorKey(cfg *pipeline.Config, data map[string]any) string {
+	// Honor explicit schema-declared memory_key_field first so any domain
+	// (logistics carrier_name, healthcare hospital_name, insurance insurer, etc.)
+	// gets clean, isolated learning memory without hardcoded invoice assumptions.
+	if cfg != nil {
+		if field := strings.TrimSpace(cfg.Extractor.MemoryKeyField); field != "" {
+			if raw, ok := data[field]; ok && raw != nil {
+				s := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
+				if s != "" {
+					return strings.Join(strings.Fields(s), "_")
+				}
+			}
+		}
+	}
+	for _, key := range []string{"vendor_name", "supplier_name", "merchant_name", "merchant", "carrier_name", "company"} {
 		if raw, ok := data[key]; ok && raw != nil {
 			s := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
 			if s != "" {

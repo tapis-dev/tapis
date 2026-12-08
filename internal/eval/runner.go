@@ -24,7 +24,7 @@ const evalPerDocTimeout = 90 * time.Second
 // RunGolden evaluates a candidate ExtractorPlugin against all approved/delivered
 // golden documents stored for a pipeline, computing exact field-level accuracy,
 // deterministic validator pass rate, token spend, and average latency.
-func RunGolden(ctx context.Context, st *store.Store, cfg *pipeline.Config, ext plugin.ExtractorPlugin, modelLabel string, limit int) (*store.EvalRunRecord, error) {
+func RunGolden(ctx context.Context, st store.Repository, cfg *pipeline.Config, ext plugin.ExtractorPlugin, modelLabel string, limit int) (*store.EvalRunRecord, error) {
 	docs, err := st.ListGoldenDocuments(ctx, cfg.Pipeline, limit)
 	if err != nil {
 		return nil, err

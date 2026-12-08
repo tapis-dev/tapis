@@ -11,6 +11,7 @@ extractor:
   provider: auto
   model: gemini-2.5-flash
   use_vendor_memory: true
+  memory_key_field: merchant_name
   instructions: |
     Extract merchant receipt details (F&B, Petrol, Toll/TNG, Parking, Grab, Retail).
     Look closely for 'Rounding Adjustment' (e.g. -0.02 or +0.02 for Malaysian 5-sen cash rounding)

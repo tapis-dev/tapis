@@ -1,26 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
-  ArrowRight,
   Brain,
   CheckCircle2,
   Clock,
-  Coins,
   Database,
-  Download,
-  FileCheck2,
   FileCode2,
   FlaskConical,
   Inbox,
   Keyboard,
-  Lock,
   LogOut,
   Plus,
   RefreshCw,
   RotateCw,
   ScanEye,
-  Search,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -28,14 +20,26 @@ import {
   Trash2,
   Upload,
   XCircle,
-  Zap,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { AuthLockScreen } from "./components/AuthLockScreen";
+import { CorrectionsView } from "./components/CorrectionsView";
+import { DeliveriesView } from "./components/DeliveriesView";
+import { DocumentQueuePanel } from "./components/DocumentQueuePanel";
+import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
+import { KpiStrip } from "./components/KpiStrip";
 import { LoadingIndicator } from "./components/LoadingIndicator";
 import { ModalDialog } from "./components/ModalDialog";
-import { PasswordInput } from "./components/PasswordInput";
 import { MESSAGES, readSavedLocale, saveLocale } from "./i18n";
+import {
+  ORDERED_FIELDS,
+  computeMathProof,
+  humanizeField,
+  orderedItemColumns,
+  toBool,
+  toNum,
+} from "./lib/workbenchUtils";
 
 const PDFCanvasViewer = lazy(() =>
   import("./components/PDFCanvasViewer").then((m) => ({ default: m.PDFCanvasViewer }))
@@ -72,99 +76,6 @@ type PendingNavAction =
   | { type: "filter"; filter: string };
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-
-const ORDERED_FIELDS = [
-  "vendor_name",
-  "invoice_no",
-  "do_number",
-  "po_number",
-  "receipt_no",
-  "invoice_date",
-  "delivery_date",
-  "receipt_date",
-  "currency",
-  "subtotal",
-  "tax",
-  "total",
-  "total_qty",
-];
-
-const ORDERED_ARRAY_COLS = [
-  "tx_date",
-  "container_no",
-  "seal_no",
-  "size_type",
-  "classification_code",
-  "sku",
-  "reference",
-  "description",
-  "packages",
-  "qty",
-  "unit_price",
-  "weight_kg",
-  "amount",
-  "running_balance",
-];
-
-function orderedItemColumns(items?: Record<string, FieldSpec>): Array<[string, FieldSpec]> {
-  if (!items) return [];
-  const keys = Object.keys(items);
-  const sorted = [
-    ...ORDERED_ARRAY_COLS.filter((k) => keys.includes(k)),
-    ...keys.filter((k) => !ORDERED_ARRAY_COLS.includes(k)).sort(),
-  ];
-  return sorted.map((k) => [k, items[k]]);
-}
-
-function toBool(v: unknown): boolean {
-  if (typeof v === "boolean") return v;
-  if (typeof v === "string") return v.trim().toLowerCase() === "true" || v.trim() === "1";
-  if (typeof v === "number") return v !== 0;
-  return false;
-}
-
-const ACRONYM_MAP: Record<string, string> = {
-  tin: "TIN",
-  brn: "BRN",
-  uen: "UEN",
-  vat: "VAT",
-  iban: "IBAN",
-  sst: "SST",
-  gst: "GST",
-  po: "PO",
-  do: "DO",
-  bl: "B/L",
-  uuid: "UUID",
-  id: "ID",
-  sku: "SKU",
-  acv: "ACV",
-  qr: "QR",
-  einvoice: "e-Invoice",
-  no: "No.",
-  qty: "Qty",
-  kg: "(kg)",
-};
-
-function humanizeField(name: string): string {
-  return name
-    .split("_")
-    .filter(Boolean)
-    .map((part) => {
-      const lower = part.toLowerCase();
-      if (ACRONYM_MAP[lower]) return ACRONYM_MAP[lower];
-      return lower.charAt(0).toUpperCase() + lower.slice(1);
-    })
-    .join(" ");
-}
-
-function toNum(v: unknown): number {
-  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
-  if (typeof v === "string") {
-    const n = Number(v.replace(/,/g, "").trim());
-    return Number.isFinite(n) ? n : 0;
-  }
-  return 0;
-}
 
 function TapisMark() {
   return (
@@ -603,46 +514,10 @@ export default function App() {
       .sort(([a], [b]) => a.localeCompare(b));
   }, [detail]);
 
-  const mathProof = useMemo(() => {
-    const schema = detail?.pipeline?.schema ?? {};
-    const rawLines = Array.isArray(formData.line_items)
-      ? (formData.line_items as Array<Record<string, unknown>>)
-      : [];
-    const taxKey = "tax" in schema ? "tax" : "sst_amount" in schema ? "sst_amount" : "gst_amount" in schema ? "gst_amount" : "vat_amount" in schema ? "vat_amount" : null;
-    const subKey = "subtotal" in schema ? "subtotal" : "net_amount" in schema ? "net_amount" : null;
-    const totKey = "total" in schema ? "total" : "gross_total" in schema ? "gross_total" : null;
-
-    if (subKey && totKey && taxKey) {
-      const sub = toNum(formData[subKey]);
-      const tax = toNum(formData[taxKey]);
-      const tot = toNum(formData[totKey]);
-      const lineSum = rawLines.reduce((acc, r) => acc + toNum(r.amount), 0);
-      const expected = +(sub + tax).toFixed(2);
-      const diff = +(tot - expected).toFixed(2);
-      const lineDiff = rawLines.length > 0 ? +(sub - lineSum).toFixed(2) : 0;
-      const matched = Math.abs(diff) <= 0.02 && Math.abs(lineDiff) <= 0.02;
-      return {
-        kind: "money" as const,
-        taxKey,
-        matched,
-        summary: `${t.inspector.subtotalLabel} ${sub.toFixed(2)} + ${t.inspector.taxLabel} ${tax.toFixed(2)} = ${expected.toFixed(2)} vs ${t.inspector.totalLabel} ${tot.toFixed(2)}`,
-        suggestedTax: +(tot - sub).toFixed(2),
-      };
-    }
-    if ("total_qty" in schema && rawLines.length > 0) {
-      const qtySum = rawLines.reduce((acc, r) => acc + toNum(r.qty), 0);
-      const totQty = toNum(formData.total_qty);
-      const diff = +(qtySum - totQty).toFixed(2);
-      return {
-        kind: "qty" as const,
-        taxKey: "total_qty",
-        matched: Math.abs(diff) <= 0.001,
-        summary: `${t.inspector.qtySumLabel} ${qtySum} vs ${t.inspector.totalQtyLabel} ${totQty}`,
-        suggestedQty: qtySum,
-      };
-    }
-    return null;
-  }, [detail, formData, t.inspector]);
+  const mathProof = useMemo(
+    () => computeMathProof(detail?.pipeline, formData),
+    [detail?.pipeline, formData]
+  );
 
   const handleLoadSample = async () => {
     setBusy(true);
@@ -934,13 +809,6 @@ export default function App() {
     }
   };
 
-  const formatDiffValue = (v: unknown) => {
-    if (v === undefined || v === null || v === "") return t.memory.emptyVal;
-    if (Array.isArray(v)) return `[${v.length} items]`;
-    if (typeof v === "object") return JSON.stringify(v);
-    return String(v);
-  };
-
   const updateArrayCell = (
     fieldName: string,
     rowIdx: number,
@@ -1101,57 +969,21 @@ export default function App() {
 
   if (authRequired && !authenticated) {
     return (
-      <main className="auth-shell dot-canvas">
-        <form className="auth-card" onSubmit={(e) => void handleAuthUnlock(e)}>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-            <TapisMark />
-            <div>
-              <h1>{t.auth.title}</h1>
-              <p>{t.auth.subtitle}</p>
-            </div>
-          </div>
-          {authError && (
-            <div id={`${authInputId}-err`} role="alert" className="validation-banner">
-              {authError}
-            </div>
-          )}
-          {multiUser && (
-            <div className="field-card">
-              <label htmlFor={authUserId}>{t.auth.usernameLabel}</label>
-              <input
-                id={authUserId}
-                type="text"
-                autoComplete="username"
-                required
-                aria-invalid={Boolean(authError) || undefined}
-                aria-describedby={authError ? `${authInputId}-err` : undefined}
-                placeholder="alice"
-                value={authUsernameInput}
-                onChange={(e) => setAuthUsernameInput(e.target.value)}
-              />
-            </div>
-          )}
-          <div className="field-card">
-            <label htmlFor={authInputId}>{multiUser ? t.auth.passwordLabel : t.auth.tokenLabel}</label>
-            <PasswordInput
-              id={authInputId}
-              autoComplete="current-password"
-              required
-              aria-invalid={Boolean(authError) || undefined}
-              aria-describedby={authError ? `${authInputId}-err` : undefined}
-              showLabel={t.a11y.showSecret}
-              hideLabel={t.a11y.hideSecret}
-              placeholder={multiUser ? t.auth.passwordLabel : t.auth.tokenLabel}
-              value={authInput}
-              onValueChange={setAuthInput}
-            />
-          </div>
-          <button type="submit" className="btn btn-neon" disabled={authBusy}>
-            <Lock size={15} aria-hidden="true" />
-            {authBusy ? t.auth.verifying : t.auth.unlockBtn}
-          </button>
-        </form>
-      </main>
+      <AuthLockScreen
+        brandMark={<TapisMark />}
+        multiUser={multiUser}
+        authUserId={authUserId}
+        authInputId={authInputId}
+        authUsernameInput={authUsernameInput}
+        authInput={authInput}
+        authError={authError}
+        authBusy={authBusy}
+        t={t.auth}
+        a11y={t.a11y}
+        onUsernameChange={setAuthUsernameInput}
+        onPasswordChange={setAuthInput}
+        onSubmit={(e) => void handleAuthUnlock(e)}
+      />
     );
   }
 
@@ -1398,56 +1230,7 @@ export default function App() {
 
         {/* 4-Card Bento KPI Strip (shown on Review Inbox to maximize workspace height on secondary tabs) */}
         {metrics && activeTab === "workbench" && (
-          <section className="kpi-grid" aria-label={t.a11y.workflowSummary}>
-            <div className="kpi-card accent-neon">
-              <div className="kpi-head">
-                <span>{t.kpi.autoRate}</span>
-                <span className="kpi-icon-well">
-                  <Zap size={15} aria-hidden="true" />
-                </span>
-              </div>
-              <div className="kpi-value">{Math.round(metrics.stp_rate * 100)}%</div>
-              <div className="kpi-sub">
-                {metrics.auto_approved} / {metrics.total_documents} {t.kpi.autoSub}
-              </div>
-            </div>
-
-            <div className="kpi-card">
-              <div className="kpi-head">
-                <span>{t.kpi.needsReview}</span>
-                <span className="kpi-icon-well">
-                  <AlertTriangle size={15} aria-hidden="true" />
-                </span>
-              </div>
-              <div className="kpi-value">{metrics.needs_review}</div>
-              <div className="kpi-sub">{t.kpi.interceptedSub}</div>
-            </div>
-
-            <div className="kpi-card">
-              <div className="kpi-head">
-                <span>{t.kpi.synced}</span>
-                <span className="kpi-icon-well">
-                  <FileCheck2 size={15} aria-hidden="true" />
-                </span>
-              </div>
-              <div className="kpi-value">{metrics.delivered}</div>
-              <div className="kpi-sub">
-                <Coins size={12} style={{ verticalAlign: "-2px", marginRight: "4px" }} aria-hidden="true" />
-                {t.kpi.spendPrefix} ${metrics.total_cost_usd.toFixed(4)}
-              </div>
-            </div>
-
-            <div className="kpi-card">
-              <div className="kpi-head">
-                <span>{t.kpi.learningRules}</span>
-                <span className="kpi-icon-well">
-                  <Activity size={15} aria-hidden="true" />
-                </span>
-              </div>
-              <div className="kpi-value">{metrics.total_corrections}</div>
-              <div className="kpi-sub">{t.kpi.learningSub}</div>
-            </div>
-          </section>
+          <KpiStrip metrics={metrics} t={t.kpi} ariaLabel={t.a11y.workflowSummary} />
         )}
 
         {busy && busyLabel && <LoadingIndicator message={busyLabel} t={t.loading} />}
@@ -1473,90 +1256,23 @@ export default function App() {
         {activeTab === "workbench" ? (
           <main key="workbench" id="main-workspace" tabIndex={-1} className="split-workspace view-enter">
             {/* Queue Column */}
-            <section className="queue-column" aria-label={t.a11y.documentQueue}>
-              <div className="queue-controls">
-                <div className="queue-controls-title">
-                  <h2 className="queue-heading-inline">
-                    <span>{t.queue.title}</span>
-                    <span className="badge badge-neutral mono">{visibleDocs.length}</span>
-                  </h2>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    title={t.a11y.toggleSort}
-                    onClick={() => setQueueSort((s) => (s === "newest" ? "name" : "newest"))}
-                  >
-                    {queueSort === "newest" ? t.queue.sortNewest : t.queue.sortFilename}
-                  </button>
-                </div>
-                <div className="queue-search-row">
-                  <div className="queue-search-wrap">
-                    <Search size={13} className="queue-search-icon" aria-hidden="true" />
-                    <input
-                      type="search"
-                      className="queue-search-input"
-                      aria-label={t.a11y.searchDocuments}
-                      placeholder={t.queue.searchPlaceholder}
-                      value={queueQuery}
-                      onChange={(e) => setQueueQuery(e.target.value)}
-                    />
-                  </div>
-                </div>
-                <div className="segmented-bar" role="group" aria-label={t.a11y.filterStatus}>
-                  {[
-                    { key: "NEEDS_REVIEW", label: t.queue.review },
-                    { key: "DELIVERED", label: t.queue.synced },
-                    { key: "REJECTED", label: t.queue.rejected },
-                    { key: "", label: t.queue.all },
-                  ].map((tab) => (
-                    <button
-                      key={tab.key || "all"}
-                      type="button"
-                      className={`seg-btn ${statusFilter === tab.key ? "active" : ""}`}
-                      aria-pressed={statusFilter === tab.key}
-                      onClick={() => requestNav({ type: "filter", filter: tab.key })}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <ul className="queue-list" role="list">
-                {visibleDocs.map((doc) => (
-                  <li key={doc.id}>
-                    <button
-                      type="button"
-                      aria-current={selectedId === doc.id ? "true" : undefined}
-                      className={`queue-card ${queueTone(doc.status)} ${
-                        selectedId === doc.id ? "selected" : ""
-                      } ${freshDocIds[doc.id] ? "sse-fresh" : ""}`}
-                      onClick={() => requestSelectDoc(doc.id)}
-                    >
-                      <span className="queue-card-title">{doc.filename}</span>
-                      <span className="meta-row">
-                        <span>{doc.vendor_key || t.queue.unclassified}</span>
-                        <DocStatusBadge status={doc.status} labels={t.statuses} />
-                      </span>
-                    </button>
-                  </li>
-                ))}
-                {visibleDocs.length === 0 && (
-                  <li className="panel-card" style={{ padding: "1rem", fontSize: "0.84rem", color: "var(--ink-muted)" }}>
-                    {queueQuery.trim() ? (
-                      <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem", alignItems: "flex-start" }}>
-                        <span>{t.a11y.noSearchMatch}</span>
-                        <button type="button" className="btn btn-sm" onClick={() => setQueueQuery("")}>
-                          {t.a11y.clearSearchBtn}
-                        </button>
-                      </div>
-                    ) : (
-                      t.queue.empty
-                    )}
-                  </li>
-                )}
-              </ul>
-            </section>
+            <DocumentQueuePanel
+              visibleDocs={visibleDocs}
+              selectedId={selectedId}
+              freshDocIds={freshDocIds}
+              queueSort={queueSort}
+              queueQuery={queueQuery}
+              statusFilter={statusFilter}
+              t={t.queue}
+              a11y={t.a11y}
+              statusLabels={t.statuses}
+              queueTone={queueTone}
+              renderStatusBadge={(status, labels) => <DocStatusBadge status={status} labels={labels} />}
+              onToggleSort={() => setQueueSort((s) => (s === "newest" ? "name" : "newest"))}
+              onQueryChange={setQueueQuery}
+              onFilterChange={(filter) => requestNav({ type: "filter", filter })}
+              onSelectDoc={requestSelectDoc}
+            />
 
             {/* Detail Inspector Column */}
             <section ref={inspectorRef} aria-label={t.a11y.documentInspector} style={{ minWidth: 0 }}>
@@ -1852,42 +1568,23 @@ export default function App() {
                             {mathProof.matched ? t.inspector.mathVerified : t.inspector.mathMismatch}
                             {mathProof.summary}
                           </span>
-                          {!mathProof.matched && mathProof.kind === "money" && detail.document.status !== "DELIVERED" && (
+                          {!mathProof.matched && detail.document.status !== "DELIVERED" && (
                             <button
                               type="button"
                               className="btn btn-sm btn-ink"
                               onClick={() => {
                                 setFormData((prev) => ({
                                   ...prev,
-                                  [mathProof.taxKey]: mathProof.suggestedTax,
+                                  [mathProof.fixField]: mathProof.suggestedValue,
                                 }));
                                 setValidationErrors((prev) =>
-                                  prev.filter((e) => e.rule !== "grand_total_math")
+                                  prev.filter((e) => e.rule !== mathProof.ruleName)
                                 );
-                                setActiveField(mathProof.taxKey);
-                                triggerFieldFlash(mathProof.taxKey);
+                                setActiveField(mathProof.fixField);
+                                triggerFieldFlash(mathProof.fixField);
                               }}
                             >
-                              {t.inspector.setFieldPrefix} {humanizeField(mathProof.taxKey)} = {mathProof.suggestedTax.toFixed(2)}
-                            </button>
-                          )}
-                          {!mathProof.matched && mathProof.kind === "qty" && detail.document.status !== "DELIVERED" && (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ink"
-                              onClick={() => {
-                                setFormData((prev) => ({
-                                  ...prev,
-                                  total_qty: mathProof.suggestedQty,
-                                }));
-                                setValidationErrors((prev) =>
-                                  prev.filter((e) => e.rule !== "qty_sum_match")
-                                );
-                                setActiveField("total_qty");
-                                triggerFieldFlash("total_qty");
-                              }}
-                            >
-                              {t.inspector.setFieldPrefix} {t.inspector.totalQtyLabel} = {mathProof.suggestedQty}
+                              {t.inspector.setFieldPrefix} {humanizeField(mathProof.fixField)} = {mathProof.formattedSuggested}
                             </button>
                           )}
                         </div>
@@ -2244,55 +1941,12 @@ export default function App() {
             </section>
           </main>
         ) : activeTab === "memory" ? (
-          <main key="memory" id="main-workspace" tabIndex={-1} className="page-main view-enter">
-            <div className="panel-card">
-              <div className="panel-heading">
-                <h2>
-                  <Brain size={17} aria-hidden="true" />
-                  {t.memory.title} ({corrections.length})
-                </h2>
-                <span className="badge badge-ink">{t.memory.badge}</span>
-              </div>
-              {corrections.length === 0 ? (
-                <p style={{ color: "var(--ink-muted)", margin: 0 }}>{t.memory.empty}</p>
-              ) : (
-                <div className="surface-grid">
-                  {corrections.map((c) => (
-                    <article className="memory-card" key={c.id}>
-                      <div className="field-head">
-                        <span className="hash-chip">{c.vendor_key}</span>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger-outline"
-                          disabled={deletingCorrection}
-                          onClick={() => setDeleteCorrectionTarget(c)}
-                        >
-                          <Trash2 size={13} aria-hidden="true" />
-                          {t.memory.deleteBtn}
-                        </button>
-                      </div>
-                      {c.diff_fields.map((f) => (
-                        <div className="diff-chip" key={f}>
-                          <strong>{humanizeField(f)}:</strong>
-                          <span className="diff-old">{formatDiffValue(c.before_data?.[f])}</span>
-                          <ArrowRight size={12} aria-hidden="true" />
-                          <span className="diff-new">{formatDiffValue(c.after_data?.[f])}</span>
-                        </div>
-                      ))}
-                      {c.note && (
-                        <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--ink-secondary)" }}>
-                          {t.memory.notePrefix} {c.note}
-                        </p>
-                      )}
-                      <span className="conf-pill">
-                        {c.document_id} | {t.memory.byPrefix} {c.reviewer}
-                      </span>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </div>
-          </main>
+          <CorrectionsView
+            corrections={corrections}
+            deleting={deletingCorrection}
+            t={t.memory}
+            onRequestDelete={setDeleteCorrectionTarget}
+          />
         ) : activeTab === "pipelines" ? (
           <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.pipelines} t={t.loading} /></main>}>
             <PipelinesView
@@ -2317,102 +1971,20 @@ export default function App() {
             <SettingsView activePipeline={activePipeline} t={t.settings} a11y={t.a11y} onNotify={notify} />
           </Suspense>
         ) : (
-          <main key="deliveries" id="main-workspace" tabIndex={-1} className="page-main view-enter">
-            <div className="panel-card">
-              <div className="panel-heading">
-                <h2>
-                  <Database size={17} aria-hidden="true" />
-                  {t.deliveries.title} ({deliveries.length})
-                </h2>
-                <div className="toolbar-group">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => void handleExportDownload("jsonl")}
-                  >
-                    <Download size={13} aria-hidden="true" />
-                    {t.deliveries.exportJsonl}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-neon"
-                    onClick={() => void handleExportDownload("csv_flat")}
-                  >
-                    <Download size={13} aria-hidden="true" />
-                    {t.deliveries.exportCsv}
-                  </button>
-                </div>
-              </div>
-              <div className="table-wrapper">
-                <table>
-                  <caption className="visually-hidden">{t.deliveries.title}</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">{t.deliveries.colDoc}</th>
-                      <th scope="col">{t.deliveries.colKey}</th>
-                      <th scope="col">{t.deliveries.colDest}</th>
-                      <th scope="col">{t.deliveries.colStatus}</th>
-                      <th scope="col">{t.deliveries.colAttempts}</th>
-                      <th scope="col">{t.deliveries.colDetail}</th>
-                      <th scope="col">{t.deliveries.colAction}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {deliveries.map((d) => (
-                      <tr key={d.id}>
-                        <td className="mono">
-                          <button
-                            type="button"
-                            className="doc-id-link mono"
-                            onClick={() => {
-                              setActiveTab("workbench");
-                              setStatusFilter("");
-                              setSelectedId(d.document_id);
-                            }}
-                          >
-                            {d.document_id}
-                          </button>
-                        </td>
-                        <td>
-                          <span className="hash-chip key-chip" title={d.idempotency_key}>
-                            {d.idempotency_key}
-                          </span>
-                        </td>
-                        <td>
-                          <span className="badge badge-neutral mono">{d.sink_type}</span>
-                        </td>
-                        <td>
-                          <DocStatusBadge status={d.status} labels={t.statuses} />
-                        </td>
-                        <td className="mono">{d.attempts}</td>
-                        <td>
-                          {d.last_error || d.detail || (d.status_code > 0 ? `HTTP ${d.status_code}` : "-")}
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busy}
-                            onClick={() => void handleRetryDelivery(d.document_id)}
-                          >
-                            <RefreshCw size={12} aria-hidden="true" />
-                            {d.status === "DELIVERED" ? t.deliveries.replayBtn : t.deliveries.retryBtn}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                    {deliveries.length === 0 && (
-                      <tr>
-                        <td colSpan={7} style={{ color: "var(--ink-muted)", padding: "1.2rem" }}>
-                          {t.deliveries.empty}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </main>
+          <DeliveriesView
+            deliveries={deliveries}
+            busy={busy}
+            t={t.deliveries}
+            statusLabels={t.statuses}
+            renderStatusBadge={(status, labels) => <DocStatusBadge status={status} labels={labels} />}
+            onExportDownload={(format) => void handleExportDownload(format)}
+            onSelectDocument={(docID) => {
+              setActiveTab("workbench");
+              setStatusFilter("");
+              setSelectedId(docID);
+            }}
+            onRetryDelivery={(docID) => void handleRetryDelivery(docID)}
+          />
         )}
       </div>
 
@@ -2521,31 +2093,12 @@ export default function App() {
         </div>
       </ModalDialog>
 
-      <ModalDialog
+      <KeyboardShortcutsModal
         open={shortcutsOpen}
-        title={t.shortcuts.modalTitle}
+        isMac={IS_MAC}
+        t={t.shortcuts}
         onClose={() => setShortcutsOpen(false)}
-      >
-        <p>{t.shortcuts.modalDesc}</p>
-        <ul className="shortcuts-list">
-          <li><span>{t.shortcuts.nextPrevDoc}</span><span><kbd>J</kbd> / <kbd>K</kbd></span></li>
-          <li><span>{t.shortcuts.toggleHighlights}</span><kbd>X</kbd></li>
-          <li><span>{t.shortcuts.approveSync}</span><kbd>{IS_MAC ? "⌘ + Enter" : "Ctrl + Enter"}</kbd></li>
-          <li><span>{t.shortcuts.focusFields}</span><kbd>Tab</kbd></li>
-          <li><span>{t.shortcuts.zoomCanvas}</span><kbd>{IS_MAC ? "⌘ + Scroll" : "Ctrl + Scroll"}</kbd></li>
-          <li><span>{t.shortcuts.closeDialog}</span><kbd>Esc</kbd></li>
-        </ul>
-        <div className="modal-actions">
-          <button
-            type="button"
-            className="btn btn-sm btn-ink"
-            autoFocus
-            onClick={() => setShortcutsOpen(false)}
-          >
-            {t.shortcuts.closeBtn}
-          </button>
-        </div>
-      </ModalDialog>
+      />
     </div>
   );
 }

@@ -135,7 +135,7 @@ func RenderVendorRulesMarkdown(pipelineName string, rules []store.CorrectionReco
 
 // Export writes Tapis pipelines, vendor learning rules (JSON + Markdown), an agent-ready CONTEXT.md,
 // manifest.json, and optional DELIVERED JSONL records into a plain-text sovereign directory.
-func Export(ctx context.Context, st *store.Store, eng *engine.Engine, opts ExportOptions) (*ExportResult, error) {
+func Export(ctx context.Context, st store.Repository, eng *engine.Engine, opts ExportOptions) (*ExportResult, error) {
 	outDir := filepath.Clean(strings.TrimSpace(opts.OutDir))
 	if outDir == "" || outDir == "." {
 		return nil, errors.New("output directory (--out) is required")
@@ -281,7 +281,7 @@ func Export(ctx context.Context, st *store.Store, eng *engine.Engine, opts Expor
 }
 
 // Import validates and idempotently imports pipelines and vendor learning rules from an open context bundle.
-func Import(ctx context.Context, st *store.Store, opts ImportOptions) (*ImportResult, error) {
+func Import(ctx context.Context, st store.Repository, opts ImportOptions) (*ImportResult, error) {
 	dir := filepath.Clean(strings.TrimSpace(opts.Dir))
 	if dir == "" || dir == "." {
 		return nil, errors.New("bundle directory (--dir) is required")

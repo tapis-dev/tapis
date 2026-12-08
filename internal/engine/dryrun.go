@@ -2,10 +2,8 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"time"
 
@@ -126,7 +124,7 @@ func (e *Engine) PurgeExpiredBlobs(ctx context.Context) (int, error) {
 			batchPurged := 0
 			for _, doc := range docs {
 				if strings.TrimSpace(doc.BlobPath) != "" {
-					if err := os.Remove(doc.BlobPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+					if err := e.blobs.Delete(ctx, doc.BlobPath); err != nil {
 						slog.Warn("purge_expired_blob_failed", "doc_id", doc.ID, "path", doc.BlobPath, "error", err)
 						if firstErr == nil {
 							firstErr = err

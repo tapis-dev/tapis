@@ -20,7 +20,6 @@ import (
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/sink"
 	"github.com/tapis-dev/tapis/internal/store"
-	"github.com/tapis-dev/tapis/internal/validator"
 	"github.com/tapis-dev/tapis/templates"
 )
 
@@ -39,14 +38,14 @@ type Options struct {
 
 // Server exposes Tapis workflows and deterministic HITL guardrails over Model Context Protocol (stdio JSON-RPC 2.0).
 type Server struct {
-	store  *store.Store
+	store  store.Repository
 	engine *engine.Engine
 	opts   Options
 	outMu  sync.Mutex
 }
 
-// NewServer constructs a zero-dependency Tapis MCP server backed directly by Store and Engine.
-func NewServer(st *store.Store, eng *engine.Engine, opts Options) *Server {
+// NewServer constructs a zero-dependency Tapis MCP server backed directly by Repository and Engine.
+func NewServer(st store.Repository, eng *engine.Engine, opts Options) *Server {
 	if strings.TrimSpace(opts.Version) == "" {
 		opts.Version = "dev"
 	}
@@ -725,10 +724,13 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		if !ok {
 			return errResult(fmt.Errorf("pipeline %q not found", doc.PipelineName))
 		}
-		if !s.opts.AllowPolicyApproval && len(cfg.Routing.RequireReviewIf) > 0 {
-			if triggers := validator.EvaluateReviewTriggers(cfg, args.Data); len(triggers) > 0 {
-				return errResult(fmt.Errorf("policy approval guardrail: document triggers require_review_if (%s); approve in Tapis Studio or start with --allow-policy-approval", triggers[0].Message))
-			}
+		decision := engine.EvaluateApprovalPolicy(cfg, args.Data, false, engine.PolicyActor{
+			Channel:             "mcp",
+			Role:                "agent",
+			AllowPolicyApproval: s.opts.AllowPolicyApproval,
+		})
+		if !decision.Allowed {
+			return errResult(errors.New(decision.Reason))
 		}
 		reviewer := strings.TrimSpace(args.Reviewer)
 		if reviewer == "" {
@@ -800,20 +802,7 @@ func readLocalRegularFile(path string) ([]byte, string, string, error) {
 }
 
 func redactDetail(d *engine.DocumentDetail) {
-	if d == nil {
-		return
-	}
-	if d.Pipeline != nil {
-		if len(d.Pipeline.Compliance.PIIFields) > 0 {
-			if d.Document != nil {
-				d.Document.FinalData = engine.MaskPII(d.Pipeline, d.Document.FinalData)
-			}
-			if d.Extraction != nil {
-				d.Extraction.Data = engine.MaskPII(d.Pipeline, d.Extraction.Data)
-			}
-		}
-		d.Pipeline = d.Pipeline.Redacted()
-	}
+	engine.SanitizeDocumentDetail(d, false, false)
 }
 
 func redactRouteResult(r *engine.RouteResult) *engine.RouteResult {

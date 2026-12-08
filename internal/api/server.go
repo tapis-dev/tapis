@@ -21,7 +21,6 @@ import (
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/sink"
 	"github.com/tapis-dev/tapis/internal/store"
-	"github.com/tapis-dev/tapis/internal/validator"
 	"github.com/tapis-dev/tapis/internal/webui"
 	"github.com/tapis-dev/tapis/templates"
 )
@@ -30,7 +29,7 @@ const maxUploadBytes = 25 << 20 // 25 MiB
 
 // Server exposes the Tapis REST API and embedded Visual HITL Review UI.
 type Server struct {
-	store        *store.Store
+	store        store.Repository
 	engine       *engine.Engine
 	version      string
 	authToken    string
@@ -40,7 +39,7 @@ type Server struct {
 	mux          *http.ServeMux
 }
 
-func NewServer(st *store.Store, eng *engine.Engine, version string) *Server {
+func NewServer(st store.Repository, eng *engine.Engine, version string) *Server {
 	s := &Server{
 		store:        st,
 		engine:       eng,
@@ -331,7 +330,7 @@ func (s *Server) handleGetDocumentFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	raw, err := os.ReadFile(doc.BlobPath)
+	raw, err := s.engine.ReadBlob(r.Context(), doc.BlobPath)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "document blob missing")
 		return
@@ -372,29 +371,32 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal := s.resolvePrincipal(r)
-	if s.authEnabled() && principal.Role == "clerk" {
-		if req.Force {
-			writeError(w, http.StatusForbidden, "manager or admin role required for exception approval")
-			return
-		}
-		if latest, err := s.store.GetLatestExtraction(r.Context(), docID); err == nil {
-			for _, ve := range latest.ValidationErrors {
-				if ve.Rule == "require_review_if" {
-					writeError(w, http.StatusForbidden, "manager or admin role required to approve policy-flagged documents")
-					return
-				}
+	if s.authEnabled() {
+		// Check both previously recorded triggers and live edited payload through the unified PolicyGuard.
+		var cfg *pipeline.Config
+		var effectiveData map[string]any
+		if doc, err := s.store.GetDocument(r.Context(), docID); err == nil {
+			cfg, _ = s.engine.GetPipeline(doc.PipelineName)
+			effectiveData = req.Data
+			if effectiveData == nil {
+				effectiveData = doc.FinalData
 			}
 		}
-		// Re-evaluate review triggers on the submitted edited data so a clerk cannot edit values above policy threshold.
-		if doc, err := s.store.GetDocument(r.Context(), docID); err == nil {
-			if cfg, ok := s.engine.GetPipeline(doc.PipelineName); ok {
-				effectiveData := req.Data
-				if effectiveData == nil {
-					effectiveData = doc.FinalData
-				}
-				if triggers := validator.EvaluateReviewTriggers(cfg, effectiveData); len(triggers) > 0 {
-					writeError(w, http.StatusForbidden, "manager or admin role required to approve policy-flagged documents")
-					return
+		decision := engine.EvaluateApprovalPolicy(cfg, effectiveData, req.Force, engine.PolicyActor{
+			Channel: "api",
+			Role:    principal.Role,
+		})
+		if !decision.Allowed {
+			writeError(w, http.StatusForbidden, decision.Reason)
+			return
+		}
+		if principal.Role == "clerk" {
+			if latest, err := s.store.GetLatestExtraction(r.Context(), docID); err == nil {
+				for _, ve := range latest.ValidationErrors {
+					if ve.Rule == "require_review_if" {
+						writeError(w, http.StatusForbidden, "manager or admin role required to approve policy-flagged documents")
+						return
+					}
 				}
 			}
 		}

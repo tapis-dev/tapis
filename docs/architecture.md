@@ -50,11 +50,17 @@ All state lives in SQLite (`WAL` mode, `busy_timeout=5000`, foreign keys enforce
 
 Workflow templates live under `templates/{global,apac,eu,logistics}/*.yaml` (linked to `schemas/pipeline.schema.json` for IDE intellisense) and are embedded directly into the Go binary via `//go:embed`. Pass/fail regression suites under `templates/fixtures/*.json` cover 100% of embedded templates (enforced by `templates/registry_test.go`) and are executed automatically during `go test ./...`, `tapis test --fixture`, and GitHub Actions CI.
 
-## Plugin Extension Boundaries
+## Plugin & Storage Extension Boundaries
 
-Keep core orchestration vendor-agnostic by implementing the 4 interfaces in `internal/plugin/interfaces.go`:
+Keep core orchestration vendor- and domain-agnostic through clean internal interfaces:
 
-- `SourcePlugin`: Watch external inputs (local folders, S3, IMAP, webhooks, messaging channels).
-- `ExtractorPlugin`: Plug in cloud VLMs, local Ollama/vLLM models, or dedicated OCR/layout parsers.
-- `ValidatorPlugin`: Add domain-specific deterministic or compliance rules.
-- `SinkPlugin`: Deliver idempotently to PostgreSQL (JSONB or Parent/Child ACID), HMAC-signed webhooks, CSV, JSONL, or ERP/accounting APIs.
+- **Plugin Interfaces (`internal/plugin/interfaces.go`)**:
+  - `SourcePlugin`: Watch external inputs (local folders, S3, IMAP, webhooks, messaging channels).
+  - `ExtractorPlugin`: Plug in cloud VLMs, local Ollama/vLLM models, or dedicated OCR/layout parsers.
+  - `ValidatorPlugin`: Add domain-specific deterministic or compliance rules.
+  - `SinkPlugin`: Deliver idempotently to PostgreSQL (JSONB or Parent/Child ACID), HMAC-signed webhooks, CSV, JSONL, or ERP/accounting APIs.
+- **Storage Interfaces (`internal/store/repository.go`, `internal/store/blob.go`)**:
+  - `store.Repository`: Persistence interface backed by single-binary SQLite WAL by default, keeping `Engine`, `API`, `MCP`, `Eval`, and `CtxBundle` decoupled from concrete database drivers.
+  - `store.BlobStore`: Raw document binary storage interface backed by `LocalBlobStore` by default.
+- **Unified Policy Guard (`internal/engine/policy.go`)**:
+  - Centralizes approval governance (`EvaluateApprovalPolicy` for `require_review_if` triggers, RBAC roles, and `force` override restrictions) plus PII masking and sink secret redaction (`SanitizeDocumentDetail`, `SanitizeDocumentRecord`, `SanitizeCorrectionRecord`) across REST API and MCP.

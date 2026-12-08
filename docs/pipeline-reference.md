@@ -41,7 +41,8 @@ extractor:
   provider: auto                 # auto | demo | gemini | anthropic | openai_compat
   model: gemini-2.5-flash        # Primary model identifier
   fallback_model: gemini-2.5-pro # Optional escalation model if primary fails validation/confidence
-  use_vendor_memory: true        # Inject vendor-isolated historical corrections as few-shot hints
+  use_vendor_memory: true        # Inject entity-isolated historical corrections as few-shot hints
+  memory_key_field: carrier_name # Optional schema field used to group learned rules (any domain)
   instructions: |                # Optional domain prompt guidance passed to the extractor
     Extract totals strictly excluding deposits. Preserve exact supplier TIN formatting.
 ```

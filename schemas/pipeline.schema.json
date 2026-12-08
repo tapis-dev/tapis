@@ -75,7 +75,11 @@
         "use_vendor_memory": {
           "type": "boolean",
           "default": true,
-          "description": "Inject past human corrections for the same vendor fingerprint as few-shot hints."
+          "description": "Inject past human corrections for the same entity fingerprint as few-shot hints."
+        },
+        "memory_key_field": {
+          "type": "string",
+          "description": "Optional schema field used to isolate learned memory rules (e.g. carrier_name, merchant_name, hospital_name). Defaults to vendor/supplier/merchant/company heuristics when omitted."
         },
         "instructions": {
           "type": "string",
