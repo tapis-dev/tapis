@@ -1,0 +1,60 @@
+{
+  "template_id": "jp/qualified-invoice",
+  "cases": [
+    {
+      "name": "valid Japanese Qualified Invoice with Wareki date, fullwidth T-number, and mixed 10%/8% tax passes",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "issuer_name": "　株式会社東京精密機器　",
+        "registration_number": "Ｔ３０００　０１２０１０００１",
+        "invoice_number": "ＩＮＶ－２０２６－００８８",
+        "issue_date": "令和8年12月8日",
+        "currency": "円",
+        "subtotal_10": "￥１００，０００円",
+        "tax_10": "￥１０，０００円",
+        "subtotal_8": "￥５０，０００円",
+        "tax_8": "￥４，０００円",
+        "total": "￥１６４，０００円",
+        "line_items": [
+          { "description": "精密センサー", "tax_rate": 10, "qty": 1, "unit_price": 100000, "amount": 100000 },
+          { "description": "会議用飲料（軽減税率）", "tax_rate": 8, "qty": 1, "unit_price": 50000, "amount": 50000 }
+        ]
+      }
+    },
+    {
+      "name": "invalid NTA Mod-9 check digit and wrong 8% tax intercepted by CEL",
+      "expect_pass": false,
+      "expect_rules": ["jp_corporate_number_mod9", "jp_mixed_consumption_tax_check"],
+      "data": {
+        "issuer_name": "偽装テスト株式会社",
+        "registration_number": "T9000012010001",
+        "invoice_number": "INV-JP-BAD",
+        "issue_date": "2026年12月8日",
+        "currency": "JPY",
+        "subtotal_10": 100000,
+        "tax_10": 10000,
+        "subtotal_8": 50000,
+        "tax_8": 5000,
+        "total": 165000
+      }
+    },
+    {
+      "name": "high-value 1,100,000 JPY invoice passes math but triggers manager sign-off",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "issuer_name": "株式会社東京精密機器",
+        "registration_number": "T3000012010001",
+        "invoice_number": "INV-JP-BIG",
+        "issue_date": "R8.12.8",
+        "currency": "JPY",
+        "subtotal_10": 1000000,
+        "tax_10": 100000,
+        "subtotal_8": 0,
+        "tax_8": 0,
+        "total": 1100000
+      }
+    }
+  ]
+}

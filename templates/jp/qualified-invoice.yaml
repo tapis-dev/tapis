@@ -1,0 +1,143 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: jp_qualified_invoice
+version: 1
+description: "Japan NTA Qualified Invoice (適格請求書 / インボイス制度) with T-number Mod-9 check, Wareki/CJK date normalization, and mixed 8%/10% consumption tax verification."
+
+meta:
+  title: "Japan Qualified Invoice (適格請求書)"
+  region: "JP"
+  industry: "finance"
+  tags: ["invoice", "jp-invoice", "consumption-tax", "wareki", "einvoice"]
+  languages: ["ja", "en"]
+  author: "tapis-community"
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+  memory_key_field: issuer_name
+  instructions: |
+    Extract Japanese Qualified Invoice (適格請求書) fields.
+    Capture the T+13-digit registration number (登録番号), Japanese Era or Gregorian issue date,
+    separate 10% standard-rate subtotal/tax and 8% reduced-rate (軽減税率) subtotal/tax, and grand total in JPY.
+
+schema:
+  issuer_name:
+    type: string
+    required: true
+    normalize: [nfkc, trim]
+  registration_number:
+    type: string
+    required: true
+    description: "NTA Qualified Invoice Issuer Number (T + 13 digits)"
+    normalize: [nfkc, strip_spaces, uppercase]
+  invoice_number:
+    type: string
+    required: true
+    normalize: [nfkc, trim, uppercase]
+  issue_date:
+    type: date
+    required: true
+    description: "Supports Gregorian, 2026年12月8日, and Wareki (令和8年12月8日 / R8.12.8)"
+    normalize: [date_to_iso]
+  currency:
+    type: string
+    required: true
+    default: "JPY"
+    enum: ["JPY", "USD"]
+    normalize: [currency_code]
+  subtotal_10:
+    type: number
+    default: 0
+    description: "Taxable base subject to 10% standard consumption tax"
+    normalize: [number_clean]
+  tax_10:
+    type: number
+    default: 0
+    description: "10% standard consumption tax amount"
+    normalize: [number_clean]
+  subtotal_8:
+    type: number
+    default: 0
+    description: "Taxable base subject to 8% reduced consumption tax (軽減税率)"
+    normalize: [number_clean]
+  tax_8:
+    type: number
+    default: 0
+    description: "8% reduced consumption tax amount"
+    normalize: [number_clean]
+  total:
+    type: number
+    required: true
+    normalize: [number_clean]
+  line_items:
+    type: array
+    items:
+      description: { type: string, normalize: [nfkc, trim] }
+      tax_rate: { type: number, normalize: [number_clean] }
+      qty: { type: number, normalize: [number_clean] }
+      unit_price: { type: number, normalize: [number_clean] }
+      amount: { type: number, normalize: [number_clean] }
+
+validators:
+  - name: jp_t_number_format
+    type: regex
+    field: registration_number
+    pattern: "^T[0-9]{13}$"
+    message: "Qualified Invoice Issuer Number must match T + 13 digits (e.g. T3000012010001)"
+
+  - name: jp_corporate_number_mod9
+    type: expr
+    field: registration_number
+    expr: >-
+      digit_at(get_str(doc, "registration_number"), 0) ==
+      9 - ((
+        digit_at(get_str(doc, "registration_number"), 1)*2 +
+        digit_at(get_str(doc, "registration_number"), 2)*1 +
+        digit_at(get_str(doc, "registration_number"), 3)*2 +
+        digit_at(get_str(doc, "registration_number"), 4)*1 +
+        digit_at(get_str(doc, "registration_number"), 5)*2 +
+        digit_at(get_str(doc, "registration_number"), 6)*1 +
+        digit_at(get_str(doc, "registration_number"), 7)*2 +
+        digit_at(get_str(doc, "registration_number"), 8)*1 +
+        digit_at(get_str(doc, "registration_number"), 9)*2 +
+        digit_at(get_str(doc, "registration_number"), 10)*1 +
+        digit_at(get_str(doc, "registration_number"), 11)*2 +
+        digit_at(get_str(doc, "registration_number"), 12)*1
+      ) % 9)
+    message: "Japanese Corporate Number failed NTA Mod-9 check digit verification"
+
+  - name: jp_mixed_consumption_tax_check
+    type: expr
+    field: total
+    expr: >-
+      abs(get_num(doc, "tax_10") - get_num(doc, "subtotal_10") * 0.10) <= 1.0 &&
+      abs(get_num(doc, "tax_8") - get_num(doc, "subtotal_8") * 0.08) <= 1.0
+    message: "10% standard or 8% reduced consumption tax does not match taxable base"
+
+  - name: jp_grand_total_math
+    type: add_match
+    left_fields: [subtotal_10, tax_10, subtotal_8, tax_8]
+    target_field: total
+    tolerance: 1.0
+    message: "Sum of 10%/8% subtotals and taxes must equal grand total"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["適格請求書", "登録番号", "軽減税率", "消費税", "請求書", "インボイス"]
+  require_review_if:
+    - field: total
+      op: gte
+      value: 1000000
+      message: "Invoices >= 1,000,000 JPY require finance manager approval"
+
+sink:
+  type: csv_flat
+  path: ./data/jp_qualified_invoice.csv
+  idempotency_key: "{{ registration_number }}::{{ invoice_number }}"

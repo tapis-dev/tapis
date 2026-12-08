@@ -3,6 +3,13 @@ pipeline: contract_summary
 version: 1
 description: "Commercial & SaaS contract metadata extraction with renewal traps, jurisdiction enum, and legal review triggers."
 
+meta:
+  title: "Commercial Contract Summary"
+  region: "GLOBAL"
+  industry: "legal"
+  tags: ["contract", "msa", "saas", "legal"]
+  languages: ["en"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg"]

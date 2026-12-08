@@ -208,6 +208,28 @@ func getEnv() (*cel.Env, error) {
 					}),
 				),
 			),
+			cel.Function("digit_at",
+				cel.Overload("digit_at_str_int",
+					[]*cel.Type{cel.StringType, cel.IntType}, cel.IntType,
+					cel.BinaryBinding(func(sVal, idxVal ref.Val) ref.Val {
+						s := anyToString(sVal.Value())
+						idx, ok := idxVal.Value().(int64)
+						if !ok || idx < 0 {
+							return types.Int(-1)
+						}
+						var digits []byte
+						for i := 0; i < len(s); i++ {
+							if s[i] >= '0' && s[i] <= '9' {
+								digits = append(digits, s[i]-'0')
+							}
+						}
+						if int(idx) >= len(digits) {
+							return types.Int(-1)
+						}
+						return types.Int(digits[idx])
+					}),
+				),
+			),
 		)
 	})
 	return sharedEnv, sharedEnvErr

@@ -175,6 +175,11 @@ export interface UIStrings {
     listTitle: string;
     newTemplate: string;
     galleryTitle: string;
+    searchPlaceholder: string;
+    allIndustries: string;
+    industryFilterAria: string;
+    noTemplateMatch: string;
+    clearFiltersBtn: string;
     catAll: string;
     catGlobal: string;
     catApac: string;
@@ -525,6 +530,11 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       listTitle: "Workflows",
       newTemplate: "New YAML",
       galleryTitle: "Workflow Template Gallery",
+      searchPlaceholder: "Search country, industry, tag...",
+      allIndustries: "All industries",
+      industryFilterAria: "Filter templates by industry",
+      noTemplateMatch: "No templates match the current search or filter.",
+      clearFiltersBtn: "Clear filters",
       catAll: "All",
       catGlobal: "Global",
       catApac: "APAC",
@@ -879,6 +889,11 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       listTitle: "已启用工作流",
       newTemplate: "新建 YAML",
       galleryTitle: "全球与行业模板画廊",
+      searchPlaceholder: "搜索国家、行业或标签...",
+      allIndustries: "全部行业",
+      industryFilterAria: "按行业筛选模板",
+      noTemplateMatch: "没有符合当前筛选条件的模板。",
+      clearFiltersBtn: "清除筛选",
       catAll: "全部",
       catGlobal: "通用",
       catApac: "亚太",
@@ -1233,6 +1248,11 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       listTitle: "Aliran Kerja",
       newTemplate: "YAML Baharu",
       galleryTitle: "Galeri Templat Aliran Kerja",
+      searchPlaceholder: "Cari negara, industri, tag...",
+      allIndustries: "Semua industri",
+      industryFilterAria: "Tapis templat mengikut industri",
+      noTemplateMatch: "Tiada templat sepadan dengan carian atau tapisan semasa.",
+      clearFiltersBtn: "Kosongkan tapisan",
       catAll: "Semua",
       catGlobal: "Global",
       catApac: "APAC",

@@ -119,7 +119,11 @@ Built-in templates (also installable with 1 click in **YAML Pipeline Studio -> W
 | `apac/my-expense-receipt` | APAC | MY/SG staff expense receipt with 5-sen cash rounding & service charge CEL math |
 | `apac/my-sg-3way-invoice` | APAC | 3-Way Match AP Invoice demonstrating cross-document `lookup` against PO & DO |
 | `eu/eu-vat-invoice` | EU | EU VAT ID regex, `reverse_charge` boolean, standard EU VAT band `ratio_in` check |
-| `logistics/bill-of-lading` | Logistics | Ocean B/L with dynamic `containers` table, `freight_terms` enum, hazmat review trigger |
+| `jp/qualified-invoice` | JP | Japan NTA Qualified Invoice (適格請求書): fullwidth `nfkc`, Wareki (`令和`) date, T-number Mod-9 CEL, mixed 8%/10% tax |
+| `kr/tax-invoice` | KR | Korea NTS Electronic Tax Invoice (전자세금계산서): Korean date/KRW, 10-digit BRN weighted CEL checksum, 10% VAT |
+| `logistics/bill-of-lading` | Global | Ocean B/L with dynamic `containers` table, `freight_terms` enum, `memory_key_field: carrier_name`, hazmat review trigger |
+
+Community templates are auto-discovered from any `templates/<region-or-industry>/*.yaml` directory with zero Go/UI edits, and external community packs can be loaded via `TAPIS_TEMPLATE_DIRS` or installed directly via `tapis init --from https://.../pipeline.yaml`.
 
 ### Option 4: Enable a Real VLM (BYOK) & Optional Self-Hosted Auth Lock
 
@@ -151,8 +155,9 @@ export TAPIS_AUTH_TOKEN="replace-with-strong-random-token"
 
 ```bash
 tapis up [--addr :8080] [--db ./data/tapis.db] [--auth-token ...] [--users "alice:pass:admin,..."] [--pipeline ./pipeline.yaml]
-tapis templates [--category global|apac|eu|logistics]
-tapis init --template apac/my-myinvois-full [--out ./my_invoice.yaml] [--force]
+tapis templates [--region JP] [--industry finance] [--query invoice]
+tapis init --template jp/qualified-invoice [--out ./my_invoice.yaml] [--force]
+tapis init --from https://raw.githubusercontent.com/.../pipeline.yaml [--out ./custom.yaml]
 tapis validate examples/pipelines/*.yaml templates/*/*.yaml
 tapis test --fixture templates/fixtures/eu-vat-invoice.json [--pipeline ./custom.yaml]
 tapis ingest --auto --split --dir ./scans --concurrency 4 [--server http://localhost:8080] [--token ...] [--user ...]

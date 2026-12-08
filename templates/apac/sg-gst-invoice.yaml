@@ -3,6 +3,13 @@ pipeline: sg_gst_invoice
 version: 1
 description: "Singapore IRAS GST tax invoice with UEN format validation and conditional 9% GST ratio check."
 
+meta:
+  title: "Singapore IRAS GST Invoice"
+  region: "SG"
+  industry: "finance"
+  tags: ["gst", "iras", "uen", "invoice"]
+  languages: ["en"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg"]

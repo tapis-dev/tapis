@@ -51,6 +51,12 @@ export interface FieldSpec {
 export interface TemplateSummary {
   id: string;
   category: string;
+  region?: string;
+  industry?: string;
+  tags?: string[];
+  languages?: string[];
+  author?: string;
+  source?: string;
   pipeline: string;
   title: string;
   description: string;

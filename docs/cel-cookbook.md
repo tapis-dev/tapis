@@ -31,6 +31,7 @@ Every expression receives a single root variable: `doc` (`map<string, dyn>` cont
 | `iban_valid(iban)` | `(string) -> bool` | Validates ISO 13616 Mod-97 IBAN checksum and length |
 | `luhn_valid(digits)` | `(string) -> bool` | Validates Luhn check digit (cards, national/payment IDs) |
 | `qr_contains(doc, substr)` | `(map, string) -> bool` | Case-insensitive substring check across decoded `_qr_codes` |
+| `digit_at(str, idx)` | `(string, int) -> int` | Extracts the `idx`-th ASCII digit (`0`–`9`, `-1` if out of range) for any country's weighted national/tax ID checksum (e.g. Japan NTA Mod-9, Korea NTS 10-digit BRN) |
 
 ---
 

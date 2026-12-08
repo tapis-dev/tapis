@@ -2,7 +2,10 @@ package templates
 
 import (
 	"context"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tapis-dev/tapis/internal/pipeline"
@@ -14,8 +17,8 @@ func TestAllEmbeddedTemplatesParseAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() failed: %v", err)
 	}
-	if len(all) < 8 {
-		t.Fatalf("expected at least 8 embedded templates, got %d", len(all))
+	if len(all) < 14 {
+		t.Fatalf("expected at least 14 auto-discovered embedded templates, got %d", len(all))
 	}
 	seen := make(map[string]bool)
 	for _, tmpl := range all {
@@ -23,14 +26,19 @@ func TestAllEmbeddedTemplatesParseAndValidate(t *testing.T) {
 			t.Fatalf("duplicate pipeline name %q across templates", tmpl.Pipeline)
 		}
 		seen[tmpl.Pipeline] = true
+		if strings.TrimSpace(tmpl.Title) == "" || strings.TrimSpace(tmpl.Region) == "" || strings.TrimSpace(tmpl.Industry) == "" {
+			t.Fatalf("template %s missing self-describing metadata: title=%q region=%q industry=%q",
+				tmpl.ID, tmpl.Title, tmpl.Region, tmpl.Industry)
+		}
 		if _, err := pipeline.Parse([]byte(tmpl.RawYAML)); err != nil {
 			t.Fatalf("template %s failed pipeline.Parse: %v", tmpl.ID, err)
 		}
 	}
 
-	got, ok, err := Get("apac/my-sst-einvoice")
-	if err != nil || !ok || got.Pipeline != "my_sst_einvoice" {
-		t.Fatalf("expected to resolve apac/my-sst-einvoice, got ok=%v err=%v pipeline=%q", ok, err, got.Pipeline)
+	for _, id := range []string{"apac/my-sst-einvoice", "jp/qualified-invoice", "kr/tax-invoice"} {
+		if _, ok, err := Get(id); err != nil || !ok {
+			t.Fatalf("expected to resolve %s, got ok=%v err=%v", id, ok, err)
+		}
 	}
 }
 
@@ -39,23 +47,32 @@ func TestTemplateVerificationFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List(): %v", err)
 	}
-	matches, err := filepath.Glob(filepath.Join("fixtures", "*.json"))
+	var fixtureFiles []string
+	err = filepath.WalkDir("fixtures", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
+			fixtureFiles = append(fixtureFiles, p)
+		}
+		return nil
+	})
 	if err != nil {
-		t.Fatalf("glob fixtures: %v", err)
+		t.Fatalf("walk fixtures: %v", err)
 	}
-	if len(matches) < len(allTemplates) {
-		t.Fatalf("expected every embedded template (%d) to have a fixture suite, found %d", len(allTemplates), len(matches))
+	if len(fixtureFiles) < len(allTemplates) {
+		t.Fatalf("expected every embedded template (%d) to have a fixture suite, found %d", len(allTemplates), len(fixtureFiles))
 	}
 
-	covered := make(map[string]bool, len(matches))
-	for _, path := range matches {
-		suite, err := validator.LoadFixtureSuite(path)
+	covered := make(map[string]bool, len(fixtureFiles))
+	for _, fpath := range fixtureFiles {
+		suite, err := validator.LoadFixtureSuite(fpath)
 		if err != nil {
-			t.Fatalf("load fixture %s: %v", path, err)
+			t.Fatalf("load fixture %s: %v", fpath, err)
 		}
 		tmpl, ok, err := Get(suite.TemplateID)
 		if err != nil || !ok {
-			t.Fatalf("fixture %s references unknown template %q", path, suite.TemplateID)
+			t.Fatalf("fixture %s references unknown template %q", fpath, suite.TemplateID)
 		}
 		covered[tmpl.ID] = true
 		cfg, err := pipeline.Parse([]byte(tmpl.RawYAML))
@@ -73,5 +90,62 @@ func TestTemplateVerificationFixtures(t *testing.T) {
 		if !covered[tmpl.ID] {
 			t.Errorf("embedded template %q is missing a verification fixture under templates/fixtures/", tmpl.ID)
 		}
+	}
+}
+
+func TestExternalTemplateDirAndLoadFromSource(t *testing.T) {
+	extDir := t.TempDir()
+	healthDir := filepath.Join(extDir, "healthcare")
+	if err := os.MkdirAll(healthDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yamlPath := filepath.Join(healthDir, "clinic-claim.yaml")
+	raw := `
+pipeline: clinic_claim
+version: 1
+description: "Community healthcare claim template"
+meta:
+  title: "Clinic Insurance Claim"
+  region: "US"
+  industry: "healthcare"
+  tags: ["claim", "medical"]
+  languages: ["en"]
+extractor:
+  provider: demo
+  model: tapis-demo-v1
+  memory_key_field: clinic_name
+schema:
+  clinic_name: { type: string, required: true }
+  claim_id:    { type: string, required: true }
+  total:       { type: number, required: true }
+sink:
+  type: jsonl
+  path: ./data/clinic_claim.jsonl
+`
+	if err := os.WriteFile(yamlPath, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := ListWithExternalDirs([]string{extDir})
+	if err != nil {
+		t.Fatalf("ListWithExternalDirs failed: %v", err)
+	}
+	found := false
+	for _, item := range all {
+		if item.ID == "healthcare/clinic-claim" && item.Region == "US" && item.Industry == "healthcare" && item.Source == "external" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected external template healthcare/clinic-claim to be auto-discovered")
+	}
+
+	loaded, err := LoadFromSource(context.Background(), yamlPath)
+	if err != nil || loaded.Pipeline != "clinic_claim" || loaded.Region != "US" {
+		t.Fatalf("LoadFromSource local file failed: tmpl=%+v err=%v", loaded, err)
+	}
+	if _, err := LoadFromSource(context.Background(), "http://insecure.example.com/p.yaml"); err == nil {
+		t.Fatalf("expected plain http:// remote template to be rejected")
 	}
 }

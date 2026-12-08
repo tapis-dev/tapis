@@ -3,6 +3,13 @@ pipeline: ap_invoice
 version: 1
 description: "Global Accounts Payable supplier invoice with line-item reconciliation, currency enum, and high-value approval policy."
 
+meta:
+  title: "Global AP Invoice"
+  region: "GLOBAL"
+  industry: "finance"
+  tags: ["invoice", "ap", "accounting"]
+  languages: ["en"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]

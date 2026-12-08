@@ -3,6 +3,13 @@ pipeline: my_sst_einvoice
 version: 1
 description: "Malaysia LHDN MyInvois / SST supplier tax invoice with TIN regex, conditional 6%/8% SST ratio check, and RM10k sign-off trigger."
 
+meta:
+  title: "Malaysia LHDN SST e-Invoice"
+  region: "MY"
+  industry: "finance"
+  tags: ["sst", "lhdn", "einvoice", "invoice"]
+  languages: ["en", "ms"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg"]

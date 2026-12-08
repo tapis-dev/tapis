@@ -3,6 +3,13 @@ pipeline: bank_statement
 version: 1
 description: "Corporate bank statement extraction with dynamic transactions ledger table and balance verification."
 
+meta:
+  title: "Corporate Bank Statement"
+  region: "GLOBAL"
+  industry: "finance"
+  tags: ["banking", "reconciliation", "ledger"]
+  languages: ["en"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg"]

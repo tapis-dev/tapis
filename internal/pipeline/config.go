@@ -10,11 +10,23 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// MetadataConfig carries optional self-describing catalog metadata inside a pipeline YAML
+// so community templates are auto-discovered across regions and industries with zero Go code edits.
+type MetadataConfig struct {
+	Title     string   `yaml:"title,omitempty" json:"title,omitempty"`
+	Region    string   `yaml:"region,omitempty" json:"region,omitempty"`       // e.g. GLOBAL, MY, SG, JP, KR, EU, US
+	Industry  string   `yaml:"industry,omitempty" json:"industry,omitempty"`   // e.g. finance, logistics, healthcare, retail, legal
+	Tags      []string `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Languages []string `yaml:"languages,omitempty" json:"languages,omitempty"` // BCP-47: en, ja, ko, ms, zh, de
+	Author    string   `yaml:"author,omitempty" json:"author,omitempty"`
+}
+
 // Config defines a declarative Tapis document-to-database pipeline.
 type Config struct {
 	Pipeline    string               `yaml:"pipeline" json:"pipeline"`
 	Version     int                  `yaml:"version" json:"version"`
 	Description string               `yaml:"description,omitempty" json:"description,omitempty"`
+	Meta        MetadataConfig       `yaml:"meta,omitempty" json:"meta,omitempty"`
 	Source      SourceConfig         `yaml:"source,omitempty" json:"source,omitempty"`
 	Extractor   ExtractorConfig      `yaml:"extractor" json:"extractor"`
 	Schema      map[string]FieldSpec `yaml:"schema" json:"schema"`

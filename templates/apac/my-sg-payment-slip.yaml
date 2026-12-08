@@ -3,6 +3,13 @@ pipeline: my_sg_payment_slip
 version: 1
 description: "Malaysia DuitNow / IBG & Singapore PayNow / FAST bank transfer receipt for AR payment reconciliation."
 
+meta:
+  title: "MY/SG DuitNow & PayNow Payment Slip"
+  region: "MY"
+  industry: "finance"
+  tags: ["duitnow", "paynow", "payment", "banking"]
+  languages: ["en", "ms"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]

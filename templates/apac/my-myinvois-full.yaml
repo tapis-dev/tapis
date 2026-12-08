@@ -3,6 +3,13 @@ pipeline: my_myinvois_full
 version: 1
 description: "Malaysia LHDN MyInvois e-Invoice with Supplier/Buyer TIN, 12-digit SSM/BRN, Classification Code, DMY date normalizer, QR check, and AutoCount/SQL-Accounting flat CSV export."
 
+meta:
+  title: "Malaysia LHDN MyInvois (Full + AutoCount CSV)"
+  region: "MY"
+  industry: "finance"
+  tags: ["myinvois", "lhdn", "sst", "qr", "einvoice"]
+  languages: ["en", "ms"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg"]

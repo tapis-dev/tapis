@@ -190,6 +190,19 @@
         "required": { "type": "boolean" },
         "default": {},
         "description": { "type": "string" },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional self-describing template metadata for automatic region/industry catalog discovery.",
+      "properties": {
+        "title": { "type": "string" },
+        "region": { "type": "string", "description": "ISO country or region code (e.g. GLOBAL, MY, SG, JP, KR, EU, US)." },
+        "industry": { "type": "string", "description": "Industry vertical (e.g. finance, logistics, healthcare, retail, legal, manufacturing)." },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "languages": { "type": "array", "items": { "type": "string" } },
+        "author": { "type": "string" }
+      }
+    },
         "enum": {
           "type": "array",
           "items": { "type": "string" },
@@ -203,9 +216,11 @@
               "trim",
               "uppercase",
               "lowercase",
+              "nfkc",
               "strip_spaces",
               "strip_non_alnum",
               "currency_code",
+              "date_to_iso",
               "date_dmy_to_iso",
               "number_clean",
               "round2",

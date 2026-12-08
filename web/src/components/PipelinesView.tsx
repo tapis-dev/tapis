@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { CheckCircle2, FileCode2, FlaskConical, Globe2, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { CheckCircle2, FileCode2, FlaskConical, Globe2, Plus, Search, Sparkles, Trash2, Upload } from "lucide-react";
 import type { UIStrings } from "../i18n";
 import { apiFetch } from "../lib/api";
 import type { DryRunResult, PipelineConfig, TemplateSummary } from "../types";
@@ -79,7 +79,9 @@ export function PipelinesView({
   const [yamlErr, setYamlErr] = useState<string>("");
   const [templateErr, setTemplateErr] = useState<string>("");
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
-  const [catFilter, setCatFilter] = useState<string>("all");
+  const [regionFilter, setRegionFilter] = useState<string>("all");
+  const [industryFilter, setIndustryFilter] = useState<string>("all");
+  const [templateQuery, setTemplateQuery] = useState<string>("");
   const [loadedTemplateTitle, setLoadedTemplateTitle] = useState<string>("");
   const [pendingAction, setPendingAction] = useState<PendingEditorAction | null>(null);
   const [confirmDeleteName, setConfirmDeleteName] = useState<string | null>(null);
@@ -89,13 +91,33 @@ export function PipelinesView({
 
   const isDirty = yamlText !== baselineYaml;
 
-  const categories = [
-    { key: "all", label: t.catAll },
-    { key: "global", label: t.catGlobal },
-    { key: "apac", label: t.catApac },
-    { key: "eu", label: t.catEu },
-    { key: "logistics", label: t.catLogistics },
-  ];
+  // Dynamically derive available regions & industries from live discovered templates
+  // so community PRs adding JP/KR/EU/healthcare/legal work with zero frontend edits.
+  const regions = useMemo(() => {
+    const seen = new Set<string>();
+    for (const item of templates) {
+      const r = (item.region || item.category || "GLOBAL").toUpperCase();
+      seen.add(r);
+    }
+    const sorted = Array.from(seen).sort((a, b) => {
+      if (a === "GLOBAL") return -1;
+      if (b === "GLOBAL") return 1;
+      return a.localeCompare(b);
+    });
+    return [
+      { key: "all", label: t.catAll },
+      ...sorted.map((r) => ({ key: r, label: r === "GLOBAL" ? t.catGlobal : r })),
+    ];
+  }, [templates, t.catAll, t.catGlobal]);
+
+  const industries = useMemo(() => {
+    const seen = new Set<string>();
+    for (const item of templates) {
+      const ind = (item.industry || "general").toLowerCase();
+      seen.add(ind);
+    }
+    return Array.from(seen).sort((a, b) => a.localeCompare(b));
+  }, [templates]);
 
   useEffect(() => {
     let cancelled = false;
@@ -203,9 +225,29 @@ export function PipelinesView({
   };
 
   const visibleTemplates = useMemo(() => {
-    if (catFilter === "all") return templates;
-    return templates.filter((item) => item.category === catFilter);
-  }, [templates, catFilter]);
+    const q = templateQuery.trim().toLowerCase();
+    return templates.filter((item) => {
+      const r = (item.region || item.category || "GLOBAL").toUpperCase();
+      const ind = (item.industry || "general").toLowerCase();
+      if (regionFilter !== "all" && r !== regionFilter) return false;
+      if (industryFilter !== "all" && ind !== industryFilter) return false;
+      if (q) {
+        const hay = [
+          item.id,
+          item.title,
+          item.description,
+          r,
+          ind,
+          ...(item.tags ?? []),
+          ...(item.languages ?? []),
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [templates, regionFilter, industryFilter, templateQuery]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -348,55 +390,106 @@ export function PipelinesView({
                 <Globe2 size={17} aria-hidden="true" />
                 {t.galleryTitle} ({visibleTemplates.length})
               </h2>
-              <div className="toolbar-group" role="group" aria-label={t.filterAriaLabel}>
-                {categories.map((cat) => (
-                  <button
-                    key={cat.key}
-                    type="button"
-                    className={`cat-pill ${catFilter === cat.key ? "active" : ""}`}
-                    aria-pressed={catFilter === cat.key}
-                    onClick={() => setCatFilter(cat.key)}
+              <div className="toolbar-group template-filter-bar">
+                <div className="queue-search-wrap template-search-wrap">
+                  <Search size={13} className="queue-search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    className="queue-search-input"
+                    aria-label={t.searchPlaceholder}
+                    placeholder={t.searchPlaceholder}
+                    value={templateQuery}
+                    onChange={(e) => setTemplateQuery(e.target.value)}
+                  />
+                </div>
+                {industries.length > 1 && (
+                  <select
+                    className="pipeline-select template-industry-select"
+                    aria-label={t.industryFilterAria}
+                    value={industryFilter}
+                    onChange={(e) => setIndustryFilter(e.target.value)}
                   >
-                    {cat.label}
-                  </button>
-                ))}
+                    <option value="all">{t.allIndustries}</option>
+                    {industries.map((ind) => (
+                      <option key={ind} value={ind}>
+                        {ind.charAt(0).toUpperCase() + ind.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
 
-            <div className="template-grid">
-              {visibleTemplates.map((tmpl) => {
-                const alreadyInstalled = pipelines.some((p) => p.pipeline === tmpl.pipeline);
-                return (
-                  <article className="template-card" key={tmpl.id}>
-                    <div className="field-head">
-                      <span className="badge badge-ink mono">{tmpl.category.toUpperCase()}</span>
-                      {alreadyInstalled ? (
-                        <span className="badge badge-neon">{t.activeBadge}</span>
-                      ) : (
-                        <span className="badge badge-neutral mono">{tmpl.field_count} {t.fieldsSuffix}</span>
-                      )}
-                    </div>
-                    <h3 className="template-card-title">{tmpl.title}</h3>
-                    <p className="template-card-desc">{tmpl.description}</p>
-                    <div className="template-card-foot">
-                      <span className="mono" style={{ fontSize: "0.7rem", color: "var(--ink-muted)" }}>
-                        {tmpl.rule_count} {t.rulesSuffix}
-                        {tmpl.trigger_count > 0 ? ` | ${tmpl.trigger_count} ${t.policySuffix}` : ""}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={!canManage}
-                        onClick={() => handleLoadTemplate(tmpl)}
-                      >
-                        <Sparkles size={12} aria-hidden="true" />
-                        {t.loadTemplate}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+            <div className="toolbar-group" role="group" aria-label={t.filterAriaLabel} style={{ marginBottom: "0.75rem" }}>
+              {regions.map((reg) => (
+                <button
+                  key={reg.key}
+                  type="button"
+                  className={`cat-pill ${regionFilter === reg.key ? "active" : ""}`}
+                  aria-pressed={regionFilter === reg.key}
+                  onClick={() => setRegionFilter(reg.key)}
+                >
+                  {reg.label}
+                </button>
+              ))}
             </div>
+
+            {visibleTemplates.length === 0 ? (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", padding: "0.75rem 0", color: "var(--ink-muted)", fontSize: "0.84rem" }}>
+                <span>{t.noTemplateMatch}</span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setRegionFilter("all");
+                    setIndustryFilter("all");
+                    setTemplateQuery("");
+                  }}
+                >
+                  {t.clearFiltersBtn}
+                </button>
+              </div>
+            ) : (
+              <div className="template-grid">
+                {visibleTemplates.map((tmpl) => {
+                  const alreadyInstalled = pipelines.some((p) => p.pipeline === tmpl.pipeline);
+                  const regBadge = (tmpl.region || tmpl.category || "GLOBAL").toUpperCase();
+                  const indBadge = (tmpl.industry || "").toLowerCase();
+                  return (
+                    <article className="template-card" key={tmpl.id}>
+                      <div className="field-head">
+                        <div style={{ display: "inline-flex", gap: "0.3rem", flexWrap: "wrap" }}>
+                          <span className="badge badge-ink mono">{regBadge}</span>
+                          {indBadge && <span className="badge badge-neutral">{indBadge}</span>}
+                        </div>
+                        {alreadyInstalled ? (
+                          <span className="badge badge-neon">{t.activeBadge}</span>
+                        ) : (
+                          <span className="badge badge-neutral mono">{tmpl.field_count} {t.fieldsSuffix}</span>
+                        )}
+                      </div>
+                      <h3 className="template-card-title">{tmpl.title}</h3>
+                      <p className="template-card-desc">{tmpl.description}</p>
+                      <div className="template-card-foot">
+                        <span className="mono" style={{ fontSize: "0.7rem", color: "var(--ink-muted)" }}>
+                          {tmpl.rule_count} {t.rulesSuffix}
+                          {tmpl.trigger_count > 0 ? ` | ${tmpl.trigger_count} ${t.policySuffix}` : ""}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={!canManage}
+                          onClick={() => handleLoadTemplate(tmpl)}
+                        >
+                          <Sparkles size={12} aria-hidden="true" />
+                          {t.loadTemplate}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </section>
         )}
 

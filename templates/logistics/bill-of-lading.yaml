@@ -3,6 +3,13 @@ pipeline: bill_of_lading
 version: 1
 description: "Ocean freight Bill of Lading (B/L) with dynamic containers table, freight terms enum, and hazmat review trigger."
 
+meta:
+  title: "Ocean Bill of Lading (B/L)"
+  region: "GLOBAL"
+  industry: "logistics"
+  tags: ["shipping", "containers", "hazmat", "freight"]
+  languages: ["en"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg"]

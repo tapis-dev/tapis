@@ -3,6 +3,13 @@ pipeline: eu_vat_invoice
 version: 1
 description: "European Union VAT invoice with VIES-format VAT ID validation, reverse-charge flag, and standard EU VAT rate checks."
 
+meta:
+  title: "EU VAT Cross-Border Invoice"
+  region: "EU"
+  industry: "finance"
+  tags: ["vat", "iban", "sepa", "invoice"]
+  languages: ["en", "de", "fr"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg"]

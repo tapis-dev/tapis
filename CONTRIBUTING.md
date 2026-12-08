@@ -45,6 +45,15 @@ To keep Tapis clean, fast, and universally useful:
 4. **Tests required**: Every bug fix or new validator/sink must include table-driven unit tests passing under `go test -race ./...`.
 5. **Dual-audience plain-language UI**: All user-facing copy in `web/src/` must follow [docs/ux-copy-guidelines.md](docs/ux-copy-guidelines.md) (no backend or AI jargon on reviewer screens, humanized field labels with raw keys on hover, and 100% `EN / 中文 / BM` parity in `web/src/i18n.ts`).
 
+## Contributing a Country or Industry Workflow Template (Zero Go/TS Edits!)
+
+Adding a new regional or industry template requires **zero changes to Go or frontend code**:
+
+1. Create a self-describing YAML file under `templates/<region-or-industry>/<slug>.yaml` (for example `templates/jp/qualified-invoice.yaml` or `templates/healthcare/lab-report.yaml`) with a `meta:` block (`title`, `region`, `industry`, `tags`, `languages`).
+2. Express country-specific tax IDs, checksums, and rate rules declaratively using L1 validators and L2 sandboxed Google CEL (`digit_at`, `iban_valid`, `luhn_valid`, `sum_product`, `qr_contains`) rather than hardcoding country logic in Go.
+3. Add a matching pass/fail verification fixture under `templates/fixtures/<region-or-industry>/<slug>.json` referencing `"template_id": "<region-or-industry>/<slug>"`.
+4. Run `go test -race ./templates/...` and `tapis validate templates/*/*.yaml` — both the Go template registry and the Studio Template Gallery auto-discover your template, region, and industry automatically!
+
 ## Pull Request Workflow
 
 1. Fork the repo and create a descriptive branch (`feat/postgres-sink`, `fix/subtotal-tolerance`).

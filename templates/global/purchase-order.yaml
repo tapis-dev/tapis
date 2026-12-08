@@ -3,6 +3,13 @@ pipeline: purchase_order
 version: 1
 description: "Global procurement purchase order with Incoterms enum, urgency flag, and line-item sum validation."
 
+meta:
+  title: "Global Purchase Order"
+  region: "GLOBAL"
+  industry: "procurement"
+  tags: ["po", "procurement", "supply-chain"]
+  languages: ["en"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg"]

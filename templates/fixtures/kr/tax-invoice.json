@@ -1,0 +1,56 @@
+{
+  "template_id": "kr/tax-invoice",
+  "cases": [
+    {
+      "name": "valid Korean electronic tax invoice with Korean date, KRW symbol, and verified NTS BRN passes",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "supplier_name": "(주)서울반도체솔루션",
+        "supplier_brn": "124-81-00998",
+        "approval_number": "20261208-41000001-00012345",
+        "issue_date": "2026년 12월 8일",
+        "tax_type": "TAXABLE",
+        "currency": "원",
+        "supply_value": "₩2,000,000원",
+        "vat_amount": "₩200,000원",
+        "total": "₩2,200,000원",
+        "line_items": [
+          { "description": "산업용 제어 모듈", "qty": 2, "unit_price": 1000000, "amount": 2000000 }
+        ]
+      }
+    },
+    {
+      "name": "tampered Korean BRN check digit and wrong VAT rate intercepted",
+      "expect_pass": false,
+      "expect_rules": ["kr_brn_nts_checksum", "kr_vat_ten_percent"],
+      "data": {
+        "supplier_name": "오류테스트 주식회사",
+        "supplier_brn": "124-81-00999",
+        "approval_number": "20261208-BAD-001",
+        "issue_date": "2026-12-08",
+        "tax_type": "TAXABLE",
+        "currency": "KRW",
+        "supply_value": 1000000,
+        "vat_amount": 50000,
+        "total": 1050000
+      }
+    },
+    {
+      "name": "high-value 11,000,000 KRW invoice passes math but triggers manager sign-off",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "supplier_name": "(주)서울반도체솔루션",
+        "supplier_brn": "124-81-00998",
+        "approval_number": "20261208-BIG-001",
+        "issue_date": "2026년 12월 8일",
+        "tax_type": "TAXABLE",
+        "currency": "KRW",
+        "supply_value": 10000000,
+        "vat_amount": 1000000,
+        "total": 11000000
+      }
+    }
+  ]
+}

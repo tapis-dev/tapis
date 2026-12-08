@@ -3,6 +3,13 @@ pipeline: my_sg_3way_invoice
 version: 1
 description: "MY/SG 3-Way Match AP Invoice cross-checking approved Purchase Order (PO) and Delivery Order (DO) before ERP sync."
 
+meta:
+  title: "MY/SG 3-Way Match AP Invoice (PO + DO)"
+  region: "MY"
+  industry: "procurement"
+  tags: ["3-way-match", "po", "do", "invoice"]
+  languages: ["en", "ms"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg"]

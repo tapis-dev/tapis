@@ -567,7 +567,10 @@ func runEval(args []string) error {
 
 func runTemplates(args []string) error {
 	fs := flag.NewFlagSet("templates", flag.ContinueOnError)
-	category := fs.String("category", "", "Filter by category (global | apac | eu | logistics)")
+	category := fs.String("category", "", "Optional folder category filter")
+	region := fs.String("region", "", "Filter by region/country code (e.g. GLOBAL, MY, SG, JP, KR, EU)")
+	industry := fs.String("industry", "", "Filter by industry vertical (e.g. finance, logistics, legal)")
+	query := fs.String("query", "", "Optional keyword search across title, description, and tags")
 	if help, err := parseFlags(fs, args); err != nil {
 		return err
 	} else if help {
@@ -578,22 +581,40 @@ func runTemplates(args []string) error {
 		return err
 	}
 	catFilter := strings.ToLower(strings.TrimSpace(*category))
-	fmt.Printf("%-26s %-10s %-7s %-6s %s\n", "TEMPLATE ID", "CATEGORY", "FIELDS", "RULES", "TITLE")
-	fmt.Println(strings.Repeat("-", 84))
+	regFilter := strings.ToUpper(strings.TrimSpace(*region))
+	indFilter := strings.ToLower(strings.TrimSpace(*industry))
+	qFilter := strings.ToLower(strings.TrimSpace(*query))
+
+	fmt.Printf("%-26s %-8s %-11s %-7s %-6s %s\n", "TEMPLATE ID", "REGION", "INDUSTRY", "FIELDS", "RULES", "TITLE")
+	fmt.Println(strings.Repeat("-", 96))
 	for _, t := range list {
 		if catFilter != "" && strings.ToLower(t.Category) != catFilter {
 			continue
 		}
-		fmt.Printf("%-26s %-10s %-7d %-6d %s\n", t.ID, t.Category, t.FieldCount, t.RuleCount, t.Title)
+		if regFilter != "" && strings.ToUpper(t.Region) != regFilter {
+			continue
+		}
+		if indFilter != "" && strings.ToLower(t.Industry) != indFilter {
+			continue
+		}
+		if qFilter != "" {
+			haystack := strings.ToLower(t.ID + " " + t.Title + " " + t.Description + " " + strings.Join(t.Tags, " "))
+			if !strings.Contains(haystack, qFilter) {
+				continue
+			}
+		}
+		fmt.Printf("%-26s %-8s %-11s %-7d %-6d %s\n", t.ID, t.Region, t.Industry, t.FieldCount, t.RuleCount, t.Title)
 	}
-	fmt.Println("\nScaffold any template with:")
+	fmt.Println("\nScaffold any built-in or external community template:")
 	fmt.Println("  tapis init --template <TEMPLATE ID> --out ./pipeline.yaml")
+	fmt.Println("  tapis init --from https://raw.githubusercontent.com/.../pipeline.yaml --out ./pipeline.yaml")
 	return nil
 }
 
 func runInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	tmplID := fs.String("template", "global/ap-invoice", "Template ID or pipeline name (run `tapis templates` to list)")
+	tmplID := fs.String("template", "global/ap-invoice", "Built-in or external template ID / pipeline name (run `tapis templates` to list)")
+	fromSource := fs.String("from", "", "Optional local YAML file path or https:// raw YAML URL to install a community template")
 	outPath := fs.String("out", "", "Output YAML file path (defaults to ./<pipeline>.yaml)")
 	force := fs.Bool("force", false, "Overwrite output file if it already exists")
 	if help, err := parseFlags(fs, args); err != nil {
@@ -601,12 +622,24 @@ func runInit(args []string) error {
 	} else if help {
 		return nil
 	}
-	tmpl, ok, err := templates.Get(*tmplID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("unknown template %q (run `tapis templates` to list available templates)", *tmplID)
+	var (
+		tmpl templates.Template
+		err  error
+	)
+	if strings.TrimSpace(*fromSource) != "" {
+		tmpl, err = templates.LoadFromSource(context.Background(), *fromSource)
+		if err != nil {
+			return err
+		}
+	} else {
+		var ok bool
+		tmpl, ok, err = templates.Get(*tmplID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("unknown template %q (run `tapis templates` to list available templates)", *tmplID)
+		}
 	}
 	target := strings.TrimSpace(*outPath)
 	if target == "" {

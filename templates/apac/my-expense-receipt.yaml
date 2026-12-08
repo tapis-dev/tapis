@@ -3,6 +3,13 @@ pipeline: my_expense_receipt
 version: 1
 description: "Malaysia / Singapore staff expense claim receipt supporting Bank Negara 5-sen cash rounding, service charge, and DMY/Malay dates."
 
+meta:
+  title: "MY/SG Expense Receipt (5-Sen Rounding)"
+  region: "MY"
+  industry: "retail"
+  tags: ["receipt", "expense", "5-sen", "pos"]
+  languages: ["en", "ms", "zh"]
+
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]

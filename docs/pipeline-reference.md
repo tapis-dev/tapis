@@ -112,11 +112,12 @@ Normalizers execute in declared order after extraction and before validation (wo
 | `trim` | Trims leading and trailing whitespace |
 | `uppercase` | Trims and uppercases string (`inv-01` -> `INV-01`) |
 | `lowercase` | Trims and lowercases string |
-| `strip_spaces` | Removes all internal and surrounding whitespace |
-| `strip_non_alnum` | Strips everything except ASCII letters and digits |
-| `currency_code` | Maps symbols/aliases (`RM`, `MYR (RM)`, `S$`, `$`, `€`, `£`, `¥`, etc.) to ISO 4217 codes |
-| `date_dmy_to_iso` | Parses `DD/MM/YYYY`, `DD-MM-YY`, `YYYY/MM/DD`, English & Malay months (`07 Dis 2026`, `7th Dec 2026`, `Dec 7, 2026`), strips trailing timestamps, and validates calendar dates to `YYYY-MM-DD` |
-| `number_clean` | Parses formatted numbers (`RM 1,240.50`, `-RM 50.00`, `(1,240.50)`, `500.00 MYR`) to clean floats (rejects `NaN`/`Inf`) |
+| `nfkc` | Folds Unicode fullwidth ASCII digits/letters/punctuation, ideographic spaces, and fullwidth `￥`/`￦` into halfwidth forms (essential for JP/KR/ZH OCR) |
+| `strip_spaces` | Removes all internal and surrounding whitespace (after fullwidth folding) |
+| `strip_non_alnum` | Strips everything except letters and digits |
+| `currency_code` | Maps symbols/aliases (`RM`, `MYR (RM)`, `S$`, `$`, `€`, `£`, `¥`/`円`, `₩`/`원`, `฿`, `Rp`, `₫`, `₱`, `₹`, `HK$`, `NT$`, etc.) to ISO 4217 codes |
+| `date_to_iso` / `date_dmy_to_iso` | Parses `DD/MM/YYYY`, `YYYY/MM/DD`, CJK (`2026年12月8日`, `2026년 12월 8일`), Japanese Wareki (`令和8年12月8日`, `令和元年5月1日`, `R8.12.8`), English & Malay months (`07 Dis 2026`, `7th Dec 2026`), strips timestamps, and validates calendar dates to `YYYY-MM-DD` |
+| `number_clean` | Parses formatted/fullwidth numbers (`RM 1,240.50`, `￥１２，３４０円`, `₩1,250,000원`, `(1,240.50)`) to clean floats (rejects `NaN`/`Inf`) |
 | `round2` | Rounds numbers to 2 decimal places |
 | `round_5sen` | Rounds numbers to the nearest `0.05` (cash rounding) |
 
