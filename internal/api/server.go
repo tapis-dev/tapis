@@ -17,6 +17,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/alerts"
 	"github.com/tapis-dev/tapis/internal/engine"
 	"github.com/tapis-dev/tapis/internal/eval"
+	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/sink"
@@ -1060,6 +1061,19 @@ func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		writeError(w, http.StatusBadRequest, "alert webhook url is required")
 		return
+	}
+	if allPipes := s.engine.ListPipelines(); len(allPipes) > 0 && !netguard.IsLoopbackURL(target) {
+		allLocalOnly := true
+		for _, p := range allPipes {
+			if !p.Compliance.LocalOnly {
+				allLocalOnly = false
+				break
+			}
+		}
+		if allLocalOnly {
+			writeError(w, http.StatusForbidden, "compliance.local_only blocks remote alert webhook URLs")
+			return
+		}
 	}
 	err := alerts.Send(r.Context(), target, alerts.Event{
 		Type:     "test",

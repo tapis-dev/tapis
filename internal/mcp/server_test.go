@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tapis-dev/tapis/internal/engine"
@@ -328,3 +331,92 @@ func TestMCPResourcesAndVendorRulesInteroperability(t *testing.T) {
 		t.Fatalf("list_vendor_rules unexpected output: %s", string(toolRaw))
 	}
 }
+
+func TestMCPReadOnlyDryRunDisablesWebhooksAndConfinesPaths(t *testing.T) {
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("outside-workspace-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var webhookHits atomic.Int32
+	wh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		webhookHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer wh.Close()
+
+	srv, _, eng, dir := setupTestMCP(t, Options{Version: "test-ro-sec", ReadOnly: true, AllowedDirs: []string{dirPlaceholder()}})
+	// Re-create server with explicit AllowedDirs confined strictly to dir
+	srv.opts.AllowedDirs = []string{dir}
+
+	// Register a pipeline with a webhook validator pointing at our local test server.
+	yamlWithWebhook := `
+pipeline: mcp_webhook_test
+version: 1
+source: { type: upload }
+extractor: { provider: demo, model: tapis-demo-v1 }
+schema:
+  vendor_name: { type: string, required: true }
+  invoice_no:  { type: string, required: true }
+  total:       { type: number, required: true }
+validators:
+  - name: outbound_check
+    type: webhook
+    url: "` + wh.URL + `"
+    message: "Outbound check failed"
+sink:
+  type: jsonl
+  path: "` + filepath.ToSlash(filepath.Join(dir, "wh.jsonl")) + `"
+`
+	cfg, err := pipeline.Parse([]byte(yamlWithWebhook))
+	if err != nil {
+		t.Fatalf("parse webhook pipeline: %v", err)
+	}
+	if err := eng.RegisterPipeline(context.Background(), cfg); err != nil {
+		t.Fatalf("register webhook pipeline: %v", err)
+	}
+
+	// 1. dry_run_pipeline with file outside AllowedDirs MUST be rejected.
+	outsideReq, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "dry_run_pipeline",
+			"arguments": map[string]any{
+				"yaml":      yamlWithWebhook,
+				"file_path": outsideFile,
+			},
+		},
+	})
+	// 2. dry_run_pipeline with file inside AllowedDirs MUST succeed while disabling outbound webhook validators in --read-only mode.
+	insideFile := filepath.Join(dir, "inside.svg")
+	if err := os.WriteFile(insideFile, []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	insideReq, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{
+			"name": "dry_run_pipeline",
+			"arguments": map[string]any{
+				"yaml":      yamlWithWebhook,
+				"file_path": insideFile,
+			},
+		},
+	})
+
+	resps := runRPC(t, srv, string(outsideReq), string(insideReq))
+	outRaw, _ := json.Marshal(resps[0].Result)
+	if !strings.Contains(string(outRaw), `"isError":true`) || !strings.Contains(string(outRaw), "escapes allowed directories") {
+		t.Fatalf("expected path confinement error for outside file, got %s", string(outRaw))
+	}
+	inRaw, _ := json.Marshal(resps[1].Result)
+	if strings.Contains(string(inRaw), `"isError":true`) {
+		t.Fatalf("expected confined dry_run_pipeline to succeed, got %s", string(inRaw))
+	}
+	if hits := webhookHits.Load(); hits != 0 {
+		t.Fatalf("expected 0 outbound webhook calls during --read-only dry_run_pipeline, got %d", hits)
+	}
+}
+
+func dirPlaceholder() string { return "" }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/netguard"
+	"github.com/tapis-dev/tapis/internal/pathguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
@@ -33,7 +34,11 @@ func NewFromConfig(pipelineName string, cfg pipeline.SinkConfig) (plugin.SinkPlu
 	case "webhook":
 		secret := ""
 		if cfg.SecretEnv != "" {
-			secret = os.Getenv(cfg.SecretEnv)
+			var err error
+			secret, err = pathguard.ResolveSecretEnv(cfg.SecretEnv)
+			if err != nil {
+				return nil, fmt.Errorf("webhook sink secret_env: %w", err)
+			}
 		}
 		return NewWebhook(cfg.URL, cfg.Headers, secret), nil
 	case "postgres":

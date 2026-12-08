@@ -1,6 +1,6 @@
 # Declarative Pipeline YAML Reference
 
-Every Tapis workflow is a single Git-friendly YAML file validated at load time against both structural invariants and [`schemas/pipeline.schema.json`](../schemas/pipeline.schema.json).
+Every Tapis workflow is a single Git-friendly YAML file validated strictly (`KnownFields(true)`, single YAML document, `version: 1`) at load time against both structural invariants and [`schemas/pipeline.schema.json`](../schemas/pipeline.schema.json). Unknown or misspelled keys are rejected immediately so typos never silently disable compliance checks.
 
 ## IDE Autocomplete
 
@@ -174,8 +174,8 @@ Expressions are statically compiled at YAML load time and bounded by `CostLimit(
   type: webhook
   field: supplier_tin
   url: "https://compliance.internal/verify-tin"
-  secret_env: COMPLIANCE_HMAC_SECRET   # Optional HMAC-SHA256 X-Tapis-Signature header
-  timeout_ms: 4000                     # Defaults to 5000ms
+  secret_env: TAPIS_COMPLIANCE_HMAC_SECRET   # Optional HMAC-SHA256 X-Tapis-Signature header (safe prefix or TAPIS_ALLOWED_SECRET_ENVS)
+  timeout_ms: 4000                           # 100..15000ms (defaults to 5000ms)
   fail_open: false                     # Fail-closed routes to NEEDS_REVIEW on network error
   message: "External supplier registry verification failed"
 ```
@@ -189,7 +189,7 @@ Blocked automatically when `compliance.local_only: true`. Protected against SSRF
 ```yaml
 routing:
   min_confidence: 0.92                 # Below this -> NEEDS_REVIEW (default 0.90)
-  on_duplicate: review_queue           # review_queue | skip
+  on_duplicate: review_queue           # review_queue (default) | skip (marks duplicate REJECTED and skips queue/delivery)
   match_keywords:                      # Used by POST /api/v1/route/ingest & tapis ingest --auto
     - "tax invoice"
     - "sst"

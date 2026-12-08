@@ -17,6 +17,7 @@ import (
 
 	"github.com/tapis-dev/tapis/internal/ctxbundle"
 	"github.com/tapis-dev/tapis/internal/engine"
+	"github.com/tapis-dev/tapis/internal/pathguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/sink"
 	"github.com/tapis-dev/tapis/internal/store"
@@ -32,8 +33,9 @@ const (
 // Options configures safety guardrails for the Tapis MCP stdio server.
 type Options struct {
 	Version             string
-	ReadOnly            bool // Block all mutating tools (ingest, approve, reject)
-	AllowPolicyApproval bool // Allow MCP agents to approve require_review_if policy-flagged documents
+	ReadOnly            bool     // Block all mutating tools (ingest, approve, reject) and outbound dry-run webhooks
+	AllowPolicyApproval bool     // Allow MCP agents to approve require_review_if policy-flagged documents
+	AllowedDirs         []string // Optional allowed filesystem roots for file_path reads (defaults to cwd + DataDir)
 }
 
 // Server exposes Tapis workflows and deterministic HITL guardrails over Model Context Protocol (stdio JSON-RPC 2.0).
@@ -511,7 +513,7 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 			useSample             bool
 		)
 		if strings.TrimSpace(args.FilePath) != "" {
-			raw, ct, base, err := readLocalRegularFile(args.FilePath)
+			raw, ct, base, err := s.readLocalRegularFile(args.FilePath)
 			if err != nil {
 				return errResult(err)
 			}
@@ -522,7 +524,7 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 				useSample = *args.UseSample
 			}
 		}
-		res, err := s.engine.DryRun(ctx, args.YAML, filename, contentType, fileBytes, useSample)
+		res, err := s.engine.DryRunWithOptions(ctx, args.YAML, filename, contentType, fileBytes, useSample, s.opts.ReadOnly)
 		if err != nil {
 			return errResult(err)
 		}
@@ -695,7 +697,7 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return errResult(err)
 		}
-		raw, ct, base, err := readLocalRegularFile(args.FilePath)
+		raw, ct, base, err := s.readLocalRegularFile(args.FilePath)
 		if err != nil {
 			return errResult(err)
 		}
@@ -796,12 +798,39 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 	}
 }
 
-func readLocalRegularFile(path string) ([]byte, string, string, error) {
+func (s *Server) allowedFileRoots() []string {
+	roots := make([]string, 0, len(s.opts.AllowedDirs)+3)
+	roots = append(roots, s.opts.AllowedDirs...)
+	if len(roots) == 0 {
+		if cwd, err := os.Getwd(); err == nil && cwd != "" {
+			roots = append(roots, cwd)
+		}
+		if s.engine != nil && strings.TrimSpace(s.engine.DataDir()) != "" {
+			roots = append(roots, s.engine.DataDir())
+		}
+	}
+	roots = append(roots, pathguard.ParseDirList("TAPIS_MCP_ALLOWED_DIRS")...)
+	return roots
+}
+
+func (s *Server) readLocalRegularFile(path string) ([]byte, string, string, error) {
 	cleaned := filepath.Clean(strings.TrimSpace(path))
 	if cleaned == "" || cleaned == "." {
 		return nil, "", "", errors.New("file_path is required")
 	}
-	info, err := os.Lstat(cleaned)
+	// Check Lstat on the original path first so symlinks are always rejected before resolving ancestors.
+	origInfo, err := os.Lstat(cleaned)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("stat file: %w", err)
+	}
+	if !origInfo.Mode().IsRegular() {
+		return nil, "", "", errors.New("file_path must point to a regular file (symlinks and special files are not allowed)")
+	}
+	safePath, err := pathguard.ConfinePath(cleaned, s.allowedFileRoots()...)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("file_path rejected by workspace sandbox: %w", err)
+	}
+	info, err := os.Lstat(safePath)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("stat file: %w", err)
 	}
@@ -811,15 +840,15 @@ func readLocalRegularFile(path string) ([]byte, string, string, error) {
 	if info.Size() > maxMCPFileBytes {
 		return nil, "", "", fmt.Errorf("file exceeds %d MiB limit", maxMCPFileBytes>>20)
 	}
-	raw, err := os.ReadFile(cleaned)
+	raw, err := os.ReadFile(safePath)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("read file: %w", err)
 	}
-	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(cleaned)))
+	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(safePath)))
 	if ct == "" {
 		ct = http.DetectContentType(raw)
 	}
-	return raw, ct, filepath.Base(cleaned), nil
+	return raw, ct, filepath.Base(safePath), nil
 }
 
 func redactDetail(d *engine.DocumentDetail) {

@@ -139,7 +139,7 @@ routing:
 sink:
   type: csv_flat
   path: "` + filepath.ToSlash(csvOut) + `"
-  array_field: line_items
+  child_array_field: line_items
   idempotency_key: "{{vendor_name}}:{{invoice_no}}"
 `
 	cfg, err := pipeline.Parse([]byte(yamlSpec))

@@ -21,6 +21,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/extractor"
 	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/normalizer"
+	"github.com/tapis-dev/tapis/internal/pathguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/sink"
@@ -415,7 +416,9 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	valErrs = append(valErrs, reviewTriggers...)
 
 	// Check business-key duplicate across non-rejected documents.
+	isDup := false
 	if dup, err := e.store.HasOtherDocumentWithIdempotencyKey(ctx, cfg.Pipeline, idemKey, doc.ID); err == nil && dup {
+		isDup = true
 		valErrs = append(valErrs, plugin.ValidationError{
 			Rule:    "duplicate_business_key",
 			Field:   cfg.PrimaryKeyField(),
@@ -446,6 +449,16 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	}
 	if err := e.store.SaveExtraction(ctx, extRec); err != nil {
 		return nil, err
+	}
+
+	if isDup && strings.EqualFold(strings.TrimSpace(cfg.Routing.OnDuplicate), "skip") {
+		skipMsg := fmt.Sprintf("Skipped duplicate business key %q (routing.on_duplicate=skip)", idemKey)
+		if err := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusRejected, vendorKey, idemKey, res.Data, skipMsg); err != nil {
+			return nil, err
+		}
+		updated, _ := e.store.GetDocument(ctx, doc.ID)
+		e.emitEvent("document_rejected", cfg.Pipeline, doc.ID)
+		return &DocumentDetail{Document: updated, Extraction: &extRec, Pipeline: cfg}, nil
 	}
 
 	autoApprove := len(valErrs) == 0 && res.MinConfidence >= cfg.Routing.MinConfidence
@@ -693,14 +706,31 @@ func (e *Engine) LoadSampleInvoice(ctx context.Context, pipelineName string) (*D
 	}
 }
 
+func (e *Engine) DataDir() string {
+	return e.opts.DataDir
+}
+
 func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendorKey, idemKey string, data map[string]any, extRec *store.ExtractionRecord) (*DocumentDetail, error) {
 	_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDelivering, vendorKey, idemKey, data, "")
 	if cfg.Compliance.LocalOnly && cfg.Sink.Type == "webhook" && !netguard.IsLoopbackURL(cfg.Sink.URL) {
 		return nil, fmt.Errorf("compliance.local_only blocks remote webhook sink %q", cfg.Sink.URL)
 	}
-	sinkPlugin, err := sink.NewFromConfig(cfg.Pipeline, cfg.Sink)
+	sinkCfg := cfg.Sink
+	switch sinkCfg.Type {
+	case "jsonl", "csv", "csv_flat":
+		roots := append([]string{e.opts.DataDir, "./data"}, pathguard.ParseDirList("TAPIS_ALLOWED_SINK_DIRS")...)
+		safePath, err := pathguard.ConfinePath(sinkCfg.Path, roots...)
+		if err != nil {
+			return nil, fmt.Errorf("sink path rejected by security policy: %w", err)
+		}
+		sinkCfg.Path = safePath
+	}
+	sinkPlugin, err := sink.NewFromConfig(cfg.Pipeline, sinkCfg)
 	if err != nil {
 		return nil, err
+	}
+	if pg, ok := sinkPlugin.(*sink.PostgresSink); ok {
+		pg.LocalOnly = cfg.Compliance.LocalOnly
 	}
 	res, delErr := sinkPlugin.Deliver(ctx, idemKey, data)
 	if delErr != nil {
@@ -773,26 +803,45 @@ func (e *Engine) StartSources(ctx context.Context) int {
 		interval := time.Duration(cfg.Source.PollIntervalSeconds) * time.Second
 		switch cfg.Source.Type {
 		case "folder":
-			src = source.NewFolder(cfg.Pipeline, cfg.Source.Path, interval, cfg.Source.Accept)
+			roots := append([]string{e.opts.DataDir, "./data", "./inbox"}, pathguard.ParseDirList("TAPIS_ALLOWED_SOURCE_DIRS")...)
+			safePath, err := pathguard.ConfinePath(cfg.Source.Path, roots...)
+			if err != nil {
+				slog.Error("folder source blocked by pathguard", "pipeline", cfg.Pipeline, "path", cfg.Source.Path, "err", err)
+				continue
+			}
+			src = source.NewFolder(cfg.Pipeline, safePath, interval, cfg.Source.Accept)
 		case "email_imap":
-			pass := ""
-			if cfg.Source.IMAPPasswordEnv != "" {
-				pass = os.Getenv(cfg.Source.IMAPPasswordEnv)
+			if cfg.Compliance.LocalOnly && !netguard.IsLoopbackHost(cfg.Source.IMAPHost) {
+				slog.Error("email_imap source blocked by compliance.local_only", "pipeline", cfg.Pipeline, "host", cfg.Source.IMAPHost)
+				continue
+			}
+			pass, err := pathguard.ResolveSecretEnv(cfg.Source.IMAPPasswordEnv)
+			if err != nil {
+				slog.Error("email_imap source blocked by secret env policy", "pipeline", cfg.Pipeline, "err", err)
+				continue
 			}
 			useTLS := true
 			if cfg.Source.IMAPTLS != nil {
 				useTLS = *cfg.Source.IMAPTLS
 			}
-			src = source.NewIMAP(cfg.Pipeline, cfg.Source.IMAPHost, cfg.Source.IMAPPort,
+			imapSrc := source.NewIMAP(cfg.Pipeline, cfg.Source.IMAPHost, cfg.Source.IMAPPort,
 				cfg.Source.IMAPUsername, pass, cfg.Source.IMAPMailbox, useTLS, interval, cfg.Source.Accept)
+			imapSrc.LocalOnly = cfg.Compliance.LocalOnly
+			src = imapSrc
 		case "s3":
-			ak := ""
-			sk := ""
-			if cfg.Source.S3AccessKeyEnv != "" {
-				ak = os.Getenv(cfg.Source.S3AccessKeyEnv)
+			if cfg.Compliance.LocalOnly && !netguard.IsLoopbackURL(cfg.Source.S3Endpoint) {
+				slog.Error("s3 source blocked by compliance.local_only", "pipeline", cfg.Pipeline, "endpoint", cfg.Source.S3Endpoint)
+				continue
 			}
-			if cfg.Source.S3SecretKeyEnv != "" {
-				sk = os.Getenv(cfg.Source.S3SecretKeyEnv)
+			ak, err := pathguard.ResolveSecretEnv(cfg.Source.S3AccessKeyEnv)
+			if err != nil {
+				slog.Error("s3 source blocked by secret env policy", "pipeline", cfg.Pipeline, "err", err)
+				continue
+			}
+			sk, err := pathguard.ResolveSecretEnv(cfg.Source.S3SecretKeyEnv)
+			if err != nil {
+				slog.Error("s3 source blocked by secret env policy", "pipeline", cfg.Pipeline, "err", err)
+				continue
 			}
 			src = source.NewS3(cfg.Pipeline, cfg.Source.S3Endpoint, cfg.Source.S3Bucket, cfg.Source.S3Prefix,
 				cfg.Source.S3Region, ak, sk, interval, cfg.Source.Accept)

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/tapis-dev/tapis/internal/netguard"
+	"github.com/tapis-dev/tapis/internal/pathguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
@@ -31,12 +33,17 @@ type PostgresSink struct {
 	ChildArrayField string
 	ChildForeignKey string
 	ChildColumns    map[string]string
+	LocalOnly       bool
 }
 
 func NewPostgresFromConfig(pipelineName string, cfg pipeline.SinkConfig) (*PostgresSink, error) {
 	resolved := strings.TrimSpace(cfg.DSN)
 	if resolved == "" && strings.TrimSpace(cfg.DSNEnv) != "" {
-		resolved = strings.TrimSpace(os.Getenv(cfg.DSNEnv))
+		v, err := pathguard.ResolveSecretEnv(cfg.DSNEnv)
+		if err != nil {
+			return nil, fmt.Errorf("postgres sink dsn_env: %w", err)
+		}
+		resolved = strings.TrimSpace(v)
 	}
 	if !safeTableIdent.MatchString(cfg.Table) {
 		return nil, fmt.Errorf("invalid postgres table identifier %q", cfg.Table)
@@ -110,7 +117,15 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 		}, fmt.Errorf("postgres sink DSN is empty")
 	}
 
-	conn, err := pgx.Connect(ctx, p.DSN)
+	connCfg, err := pgx.ParseConfig(p.DSN)
+	if err != nil {
+		return plugin.DeliveryResult{
+			SinkType:       p.Name(),
+			IdempotencyKey: idempotencyKey,
+		}, fmt.Errorf("parse postgres dsn: %w", err)
+	}
+	connCfg.DialFunc = netguard.SafeDialContext(10*time.Second, p.LocalOnly)
+	conn, err := pgx.ConnectConfig(ctx, connCfg)
 	if err != nil {
 		return plugin.DeliveryResult{
 			SinkType:       p.Name(),

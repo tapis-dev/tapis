@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
 
@@ -38,6 +39,7 @@ type IMAPSource struct {
 	Password     string
 	Mailbox      string
 	UseTLS       bool
+	LocalOnly    bool
 	PollInterval time.Duration
 	Accept       map[string]struct{}
 }
@@ -113,22 +115,22 @@ func (im *IMAPSource) PollOnce(ctx context.Context, emit func(plugin.RawDocument
 	}
 
 	addr := net.JoinHostPort(im.Host, strconv.Itoa(im.Port))
-	dialer := &net.Dialer{Timeout: 15 * time.Second}
-	var conn net.Conn
-	if im.UseTLS {
-		tlsDialer := &tls.Dialer{
-			NetDialer: dialer,
-			Config: &tls.Config{
-				ServerName: im.Host,
-				MinVersion: tls.VersionTLS12,
-			},
-		}
-		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
-	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", addr)
-	}
+	dialFn := netguard.SafeDialContext(15*time.Second, im.LocalOnly)
+	rawConn, err := dialFn(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("imap dial %s: %w", addr, err)
+	}
+	var conn net.Conn = rawConn
+	if im.UseTLS {
+		tlsConn := tls.Client(rawConn, &tls.Config{
+			ServerName: im.Host,
+			MinVersion: tls.VersionTLS12,
+		})
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = rawConn.Close()
+			return fmt.Errorf("imap tls handshake %s: %w", addr, err)
+		}
+		conn = tlsConn
 	}
 	defer conn.Close()
 

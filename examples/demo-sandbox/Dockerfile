@@ -10,13 +10,13 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM golang:1.24-alpine AS go-builder
+FROM golang:1.26-alpine AS go-builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . ./
 COPY --from=web-builder /src/web/dist/ ./internal/webui/dist/
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X main.version=demo-sandbox" -o /out/tapis ./cmd/tapis
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X main.version=demo-sandbox" -o /out/tapis ./cmd/tapis
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata \
@@ -25,6 +25,7 @@ RUN apk add --no-cache ca-certificates tzdata \
  && chown -R tapis:tapis /data /app
 WORKDIR /app
 COPY --from=go-builder /out/tapis /usr/local/bin/tapis
+COPY LICENSE NOTICE /licenses/
 COPY examples/demo-sandbox/pipelines/ /app/demo-pipelines/
 COPY examples/demo-sandbox/demo-entrypoint.sh /usr/local/bin/demo-entrypoint.sh
 RUN chmod +x /usr/local/bin/demo-entrypoint.sh

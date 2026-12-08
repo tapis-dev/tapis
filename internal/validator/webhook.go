@@ -10,11 +10,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/netguard"
+	"github.com/tapis-dev/tapis/internal/pathguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
@@ -72,7 +72,11 @@ func evalWebhook(ctx context.Context, pipelineName string, rule pipeline.Validat
 	req.Header.Set("User-Agent", "Tapis-Validator/1.0")
 
 	if envName := strings.TrimSpace(rule.SecretEnv); envName != "" {
-		if secret := strings.TrimSpace(os.Getenv(envName)); secret != "" {
+		secret, err := pathguard.ResolveSecretEnv(envName)
+		if err != nil {
+			return webhookFailure(rule, err.Error())
+		}
+		if secret = strings.TrimSpace(secret); secret != "" {
 			mac := hmac.New(sha256.New, []byte(secret))
 			mac.Write(bodyBytes)
 			req.Header.Set("X-Tapis-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))

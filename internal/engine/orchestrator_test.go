@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tapis-dev/tapis/internal/pipeline"
@@ -135,5 +136,57 @@ func TestApproveHumanOptionsSaveMemoryAndConflictGuard(t *testing.T) {
 	})
 	if err == nil || err != ErrAlreadyDelivered {
 		t.Fatalf("expected ErrAlreadyDelivered, got %v", err)
+	}
+}
+
+func TestRoutingOnDuplicateSkip(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+
+	st, err := store.Open(filepath.Join(tmpDir, "tapis.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	cfg, err := pipeline.LoadFile("../../examples/pipelines/supplier_invoices.yaml")
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	cfg.Sink.Path = filepath.Join(tmpDir, "delivered.jsonl")
+	cfg.Routing.OnDuplicate = "skip"
+
+	eng := New(st, Options{DataDir: tmpDir})
+	if err := eng.RegisterPipeline(ctx, cfg); err != nil {
+		t.Fatalf("RegisterPipeline: %v", err)
+	}
+
+	// 1. Ingest and approve first sample so its idempotency_key is recorded as DELIVERED.
+	d1, err := eng.LoadSampleInvoice(ctx, cfg.Pipeline)
+	if err != nil {
+		t.Fatalf("LoadSampleInvoice: %v", err)
+	}
+	edited := map[string]any{}
+	for k, v := range d1.Extraction.Data {
+		edited[k] = v
+	}
+	edited["tax"] = 74.40
+	approved, err := eng.ApproveHuman(ctx, d1.Document.ID, edited, "fix tax", "tester", false)
+	if err != nil || approved.Document.Status != store.StatusDelivered {
+		t.Fatalf("approve first doc failed: status=%v err=%v", approved, err)
+	}
+
+	// 2. Re-submit a different file whose demo extraction produces the same invoice_no/vendor_name idempotency key.
+	// Note: LoadSampleInvoice increments invoice number on subsequent calls, so we ingest with the exact same sample #1 bytes (with trailing comment to avoid identical SHA) OR simulate same invoice via IngestBytes.
+	sampleBytes := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><!-- duplicate-skip-check --></svg>`)
+	d2, err := eng.Ingest(ctx, cfg.Pipeline, "sample_messy_0891_dup.svg", "image/svg+xml", sampleBytes, nil)
+	if err != nil {
+		t.Fatalf("IngestBytes duplicate: %v", err)
+	}
+	if d2.Document.Status != store.StatusRejected {
+		t.Fatalf("expected duplicate document with on_duplicate=skip to be REJECTED, got %s (reason=%s)", d2.Document.Status, d2.Document.RejectReason)
+	}
+	if !strings.Contains(strings.ToLower(d2.Document.RejectReason), "skipped duplicate") {
+		t.Fatalf("expected skipped duplicate audit message, got %q", d2.Document.RejectReason)
 	}
 }

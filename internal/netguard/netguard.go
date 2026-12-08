@@ -128,7 +128,37 @@ func PublicHTTPSClient(timeout time.Duration) *http.Client {
 	}
 }
 
+// IsLoopbackHost returns true if host is "localhost" or a loopback IP address.
+func IsLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	return ip.Unmap().IsLoopback()
+}
+
+// SafeDialContext returns a DialContext function that always blocks cloud-metadata/link-local
+// addresses (169.254.0.0/16, fe80::/10, 0.0.0.0/8) and, when loopbackOnly is true,
+// restricts connections strictly to loopback interfaces.
+func SafeDialContext(timeout time.Duration, loopbackOnly bool) func(ctx context.Context, network, address string) (net.Conn, error) {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		return guardedDialWithMode(ctx, dialer, network, address, false, loopbackOnly)
+	}
+}
+
 func guardedDial(ctx context.Context, dialer *net.Dialer, network, address string, publicOnly bool) (net.Conn, error) {
+	return guardedDialWithMode(ctx, dialer, network, address, publicOnly, false)
+}
+
+func guardedDialWithMode(ctx context.Context, dialer *net.Dialer, network, address string, publicOnly, loopbackOnly bool) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
@@ -142,7 +172,11 @@ func guardedDial(ctx context.Context, dialer *net.Dialer, network, address strin
 	}
 	var allowed []netip.Addr
 	for _, ip := range ips {
-		if publicOnly {
+		if loopbackOnly {
+			if !ip.Unmap().IsLoopback() {
+				return nil, fmt.Errorf("%w: compliance.local_only blocks non-loopback address %s", ErrBlockedAddress, ip.String())
+			}
+		} else if publicOnly {
 			if isPrivateOrLocal(ip) {
 				return nil, fmt.Errorf("%w: private/local address %s not allowed", ErrBlockedAddress, ip.String())
 			}

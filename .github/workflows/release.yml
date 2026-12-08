@@ -6,18 +6,50 @@ on:
       - "v*"
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
-  build-binaries:
-    name: Build Cross-Platform Binaries
+  verify:
+    name: Pre-Release Verification Gate
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Go vet & race test suite
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: UX copy & SDK checks
+        run: |
+          cd web && pnpm install --frozen-lockfile && pnpm check:copy && cd ..
+          ./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json --noEmit
+          ./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json
+          node --test sdk/typescript/index.test.mjs
+          node --test examples/integrations/xero-webhook/bridge.test.mjs
+
+  build-binaries:
+    name: Build Cross-Platform Binaries & Attest Provenance
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          version: 11
+          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -25,27 +57,47 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version-file: go.mod
       - name: Build embedded web workbench
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-      - name: Embed assets and cross-compile static binaries
+      - name: Embed assets and cross-compile static binaries with Apache-2.0 legal files
         run: |
+          set -euo pipefail
           rm -rf internal/webui/dist/*
           cp -R web/dist/* internal/webui/dist/
           mkdir -p dist
-          for pair in "darwin/arm64" "darwin/amd64" "linux/amd64" "linux/arm64"; do
+          for pair in "darwin/arm64" "darwin/amd64" "linux/amd64" "linux/arm64" "windows/amd64"; do
             GOOS=${pair%/*}
             GOARCH=${pair#*/}
+            stage="dist/stage_${GOOS}_${GOARCH}"
+            mkdir -p "$stage"
+            bin_name="tapis"
+            if [ "$GOOS" = "windows" ]; then
+              bin_name="tapis.exe"
+            fi
             CGO_ENABLED=0 GOOS=$GOOS GOARCH=$GOARCH go build \
+              -trimpath \
               -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
-              -o "dist/tapis_${GOOS}_${GOARCH}" ./cmd/tapis
-            tar -czf "dist/tapis_${GITHUB_REF_NAME}_${GOOS}_${GOARCH}.tar.gz" -C dist "tapis_${GOOS}_${GOARCH}"
-            rm "dist/tapis_${GOOS}_${GOARCH}"
+              -o "${stage}/${bin_name}" ./cmd/tapis
+            cp LICENSE NOTICE README.md "$stage/"
+            if [ "$GOOS" = "windows" ]; then
+              (cd "$stage" && zip -q "../tapis_${GITHUB_REF_NAME}_${GOOS}_${GOARCH}.zip" "$bin_name" LICENSE NOTICE README.md)
+            else
+              tar -czf "dist/tapis_${GITHUB_REF_NAME}_${GOOS}_${GOARCH}.tar.gz" -C "$stage" "$bin_name" LICENSE NOTICE README.md
+            fi
+            rm -rf "$stage"
           done
-          (cd dist && sha256sum *.tar.gz > checksums.txt)
+          (cd dist && sha256sum *.tar.gz *.zip > checksums.txt)
+      - name: Attest SLSA build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

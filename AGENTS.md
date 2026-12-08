@@ -20,5 +20,5 @@ Run all checks before committing:
 cd web && pnpm check:copy
 make build
 make check
-for f in templates/fixtures/*.json; do ./bin/tapis test --fixture "$f"; done
+make test-fixtures
 ```

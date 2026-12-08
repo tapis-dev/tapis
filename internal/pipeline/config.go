@@ -1,7 +1,10 @@
 package pipeline
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -178,11 +181,20 @@ func LoadFile(path string) (*Config, error) {
 	return Parse(raw)
 }
 
-// Parse decodes and validates YAML pipeline bytes.
+// Parse decodes and validates YAML pipeline bytes strictly (rejecting unknown keys
+// and multi-document YAML streams so typos never silently disable guardrails).
 func Parse(raw []byte) (*Config, error) {
 	var cfg Config
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse pipeline yaml: %w", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parse pipeline yaml: unexpected trailing document: %w", err)
+	} else if err == nil {
+		return nil, fmt.Errorf("parse pipeline yaml: multi-document YAML streams are not supported")
 	}
 	cfg.RawYAML = string(raw)
 	cfg.applyDefaults()
@@ -240,6 +252,20 @@ func (c *Config) applyDefaults() {
 func (c *Config) Validate() error {
 	if !validNameRe.MatchString(c.Pipeline) {
 		return fmt.Errorf("invalid pipeline name %q: must match %s", c.Pipeline, validNameRe.String())
+	}
+	if c.Version != 1 {
+		return fmt.Errorf("unsupported pipeline version %d (supported versions: 1)", c.Version)
+	}
+	if c.Compliance.RetentionDays < 0 {
+		return fmt.Errorf("compliance.retention_days cannot be negative (%d)", c.Compliance.RetentionDays)
+	}
+	if c.Routing.MinConfidence < 0 || c.Routing.MinConfidence > 1 {
+		return fmt.Errorf("routing.min_confidence must be between 0 and 1, got %v", c.Routing.MinConfidence)
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Routing.OnDuplicate)) {
+	case "review_queue", "skip":
+	default:
+		return fmt.Errorf("unsupported routing.on_duplicate %q (use review_queue or skip)", c.Routing.OnDuplicate)
 	}
 	switch c.Source.Type {
 	case "upload":
@@ -306,8 +332,26 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(rule.Name) == "" {
 			return fmt.Errorf("validator[%d] missing name", i)
 		}
-		if rule.When != nil && strings.TrimSpace(rule.When.Field) == "" {
-			return fmt.Errorf("validator %q has when condition with empty field", rule.Name)
+		if rule.When != nil {
+			if strings.TrimSpace(rule.When.Field) == "" {
+				return fmt.Errorf("validator %q has when condition with empty field", rule.Name)
+			}
+			if rule.When.Equals == "" && rule.When.NotEquals == "" && len(rule.When.In) == 0 &&
+				rule.When.GT == nil && rule.When.GTE == nil && rule.When.LT == nil && rule.When.LTE == nil {
+				return fmt.Errorf("validator %q when condition on %q must specify at least one operator (equals, not_equals, in, gt, gte, lt, lte)", rule.Name, rule.When.Field)
+			}
+		}
+		if rule.Tolerance < 0 || rule.TolerancePct < 0 {
+			return fmt.Errorf("validator %q tolerance cannot be negative", rule.Name)
+		}
+		if rule.MaxPastDays != nil && *rule.MaxPastDays < 0 {
+			return fmt.Errorf("validator %q max_past_days cannot be negative", rule.Name)
+		}
+		if rule.MaxFutureDays != nil && *rule.MaxFutureDays < 0 {
+			return fmt.Errorf("validator %q max_future_days cannot be negative", rule.Name)
+		}
+		if rule.TimeoutMS != 0 && (rule.TimeoutMS < 100 || rule.TimeoutMS > 15000) {
+			return fmt.Errorf("validator %q timeout_ms must be between 100 and 15000, got %d", rule.Name, rule.TimeoutMS)
 		}
 		switch rule.Type {
 		case "sum_match":

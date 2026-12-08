@@ -187,7 +187,7 @@ func stripYAMLExt(s string) string {
 }
 
 // LoadFromSource loads and validates a community template from either a local YAML file
-// or a public HTTPS URL (SSRF-protected via netguard.SafeHTTPClient).
+// or a public HTTPS URL (SSRF-protected via netguard.PublicHTTPSClient blocking private/local IPs).
 func LoadFromSource(ctx context.Context, sourceRef string) (Template, error) {
 	ref := strings.TrimSpace(sourceRef)
 	if ref == "" {
@@ -196,7 +196,7 @@ func LoadFromSource(ctx context.Context, sourceRef string) (Template, error) {
 	var raw []byte
 	var relName string
 	if strings.HasPrefix(strings.ToLower(ref), "https://") {
-		client := netguard.SafeHTTPClient(15 * time.Second)
+		client := netguard.PublicHTTPSClient(15 * time.Second)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ref, nil)
 		if err != nil {
 			return Template{}, fmt.Errorf("invalid template URL: %w", err)

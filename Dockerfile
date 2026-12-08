@@ -25,6 +25,7 @@ RUN apk add --no-cache ca-certificates tzdata poppler-utils \
     && chown -R tapis:tapis /data /app
 
 COPY --from=go-builder /out/tapis /usr/local/bin/tapis
+COPY LICENSE NOTICE /licenses/
 COPY --chown=tapis:tapis examples/pipelines /app/examples/pipelines
 
 USER tapis

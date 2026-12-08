@@ -1,4 +1,4 @@
-.PHONY: all build build-web build-go check-copy check-sdk bench test race vet check up clean
+.PHONY: all build build-web build-go check-copy check-sdk test-fixtures bench test race vet check up clean
 
 BINARY := bin/tapis
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
@@ -21,16 +21,26 @@ bench:
 	go run ./benchmarks/cmd/bench
 
 build-web:
-	cd web && pnpm install --frozen-lockfile || pnpm install
+	cd web && pnpm install --frozen-lockfile
 	cd web && pnpm build
 	rm -rf internal/webui/dist/*
 	cp -R web/dist/* internal/webui/dist/
 	touch internal/webui/dist/.gitkeep
 
 build-go:
-	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/tapis
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/tapis
 
 build: build-web build-go
+
+test-fixtures:
+	@set -eu; \
+	count=0; \
+	for f in $$(find templates/fixtures -type f -name '*.json' | sort); do \
+		./$(BINARY) test --fixture "$$f"; \
+		count=$$((count + 1)); \
+	done; \
+	test "$$count" -gt 0 || { echo "no template fixtures found"; exit 1; }; \
+	echo "All $$count template fixtures passed."
 
 test:
 	go test ./...

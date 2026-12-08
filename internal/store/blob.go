@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tapis-dev/tapis/internal/pathguard"
 )
 
 // BlobStore abstracts raw document binary persistence (local filesystem by default,
@@ -50,14 +52,22 @@ func (l *LocalBlobStore) Read(_ context.Context, locator string) ([]byte, error)
 	if strings.TrimSpace(locator) == "" {
 		return nil, os.ErrNotExist
 	}
-	return os.ReadFile(locator)
+	safePath, err := pathguard.ConfinePath(locator, filepath.Join(l.BaseDir, "blobs"))
+	if err != nil {
+		return nil, fmt.Errorf("blob read denied: %w", err)
+	}
+	return os.ReadFile(safePath)
 }
 
 func (l *LocalBlobStore) Delete(_ context.Context, locator string) error {
 	if strings.TrimSpace(locator) == "" {
 		return nil
 	}
-	err := os.Remove(locator)
+	safePath, err := pathguard.ConfinePath(locator, filepath.Join(l.BaseDir, "blobs"))
+	if err != nil {
+		return fmt.Errorf("blob delete denied: %w", err)
+	}
+	err = os.Remove(safePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

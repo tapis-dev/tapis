@@ -37,6 +37,12 @@ type DryRunResult struct {
 // DryRun parses a candidate YAML definition and runs extraction, QR decoding, normalizers,
 // deterministic/CEL/webhook validators, and review triggers entirely in memory.
 func (e *Engine) DryRun(ctx context.Context, rawYAML, filename, contentType string, rawBytes []byte, useSample bool) (*DryRunResult, error) {
+	return e.DryRunWithOptions(ctx, rawYAML, filename, contentType, rawBytes, useSample, false)
+}
+
+// DryRunWithOptions runs an in-memory pipeline simulation with optional outbound webhook disabling
+// (used by MCP --read-only mode so untrusted YAML cannot exfiltrate local files via webhook validators).
+func (e *Engine) DryRunWithOptions(ctx context.Context, rawYAML, filename, contentType string, rawBytes []byte, useSample, disableWebhooks bool) (*DryRunResult, error) {
 	cfg, err := pipeline.Parse([]byte(rawYAML))
 	if err != nil {
 		return nil, err
@@ -83,7 +89,10 @@ func (e *Engine) DryRun(ctx context.Context, rawYAML, filename, contentType stri
 	lookup := func(targetPipe, matchField, matchVal string) (map[string]any, bool, error) {
 		return e.store.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
 	}
-	valErrs := validator.EvaluateWithOptions(ctx, cfg, normData, validator.Options{Lookup: lookup})
+	valErrs := validator.EvaluateWithOptions(ctx, cfg, normData, validator.Options{
+		Lookup:          lookup,
+		DisableWebhooks: disableWebhooks,
+	})
 	triggers := validator.EvaluateReviewTriggers(cfg, normData)
 
 	wouldAuto := len(valErrs) == 0 && len(triggers) == 0 && res.MinConfidence >= cfg.Routing.MinConfidence

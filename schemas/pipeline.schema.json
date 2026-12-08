@@ -235,7 +235,48 @@
         "items": {
           "type": "object",
           "description": "Column schema when type is 'array'. Rendered as a dynamic editable table in the Review Workbench.",
-          "additionalProperties": { "$ref": "#/$defs/fieldSpec" }
+          "additionalProperties": { "$ref": "#/$defs/scalarFieldSpec" }
+        }
+      }
+    },
+    "scalarFieldSpec": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["string", "number", "date", "boolean"]
+        },
+        "required": { "type": "boolean" },
+        "default": {},
+        "description": { "type": "string" },
+        "enum": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "normalize": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "trim",
+              "uppercase",
+              "lowercase",
+              "nfkc",
+              "strip_spaces",
+              "strip_non_alnum",
+              "digits_only",
+              "currency_code",
+              "date_to_iso",
+              "date_dmy_to_iso",
+              "date_mdy_to_iso",
+              "number_clean",
+              "number_clean_eu",
+              "round2",
+              "round_5sen"
+            ]
+          }
         }
       }
     },

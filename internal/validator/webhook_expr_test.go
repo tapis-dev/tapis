@@ -15,7 +15,7 @@ import (
 )
 
 func TestExprAndWebhookValidators(t *testing.T) {
-	t.Setenv("TEST_COMPLIANCE_SECRET", "top-secret-compliance-key")
+	t.Setenv("TAPIS_SECRET_COMPLIANCE_TEST", "top-secret-compliance-key")
 
 	var gotSig string
 	var gotBody []byte
@@ -70,7 +70,7 @@ validators:
   - name: vies_vat_check
     type: webhook
     url: "` + ts.URL + `"
-    secret_env: "TEST_COMPLIANCE_SECRET"
+    secret_env: "TAPIS_SECRET_COMPLIANCE_TEST"
     field: supplier_vat_id
     timeout_ms: 2000
 routing:

@@ -23,8 +23,9 @@ type LookupFunc func(targetPipeline, matchField, matchValue string) (map[string]
 
 // Options configures optional external dependencies during validation.
 type Options struct {
-	Lookup     LookupFunc
-	HTTPClient *http.Client
+	Lookup          LookupFunc
+	HTTPClient      *http.Client
+	DisableWebhooks bool // When true (e.g. MCP --read-only dry-run), skip outbound webhook validators
 }
 
 // Evaluate runs schema required/type checks and all deterministic validator rules.
@@ -130,7 +131,9 @@ func EvaluateWithOptions(ctx context.Context, cfg *pipeline.Config, data map[str
 		case "expr":
 			errs = append(errs, evalExpr(rule, data)...)
 		case "webhook":
-			errs = append(errs, evalWebhook(ctx, cfg.Pipeline, rule, data, cfg.Compliance.LocalOnly, opts.HTTPClient)...)
+			if !opts.DisableWebhooks {
+				errs = append(errs, evalWebhook(ctx, cfg.Pipeline, rule, data, cfg.Compliance.LocalOnly, opts.HTTPClient)...)
+			}
 		}
 	}
 
