@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **5 Flagship Cross-Industry Non-ERP Templates & Updated Positioning (`templates/{manufacturing,insurance,construction,logistics,realestate}/`, `README.md`, `docs/`)**:
+  - Added 5 zero-Go-code production templates + full pass/fail/trigger/normalization verification fixtures (expanding the embedded registry from 18 to **23/23 templates** and **29/29 CI JSON Schema checks**):
+    - `manufacturing/coa-quality-report`: Manufacturing / Semiconductor / Petrochemical / Biomedical / F&B Certificate of Analysis (COA) with CEL `[min_spec, max_spec]` assay range verification, expiry ordering, `local_only: true` data sovereignty, and hazmat EHS review triggers.
+    - `insurance/claim-intake`: Insurance claim intake with policy-window `date_compare`, `add_match.subtract_fields` deductible math, coverage-limit cap, `local_only: true`, 90-day retention, PII masking, and adjuster/liability escalation.
+    - `construction/progress-claim`: Construction, infrastructure, and data-center subcontractor Progress Claim / IPC with cumulative BOQ reconciliation, `cumulative - prev_certified - retention == net_claim`, revised contract sum cap, 10% retention guard, and QS sign-off trigger.
+    - `logistics/customs-packing-list`: Cross-border trade and freight Packing List with carton unit/net/gross weight sums, `gross >= net` per-carton invariant, 6-to-10-digit HS Code validation, and controlled-goods customs review.
+    - `realestate/commercial-lease`: Commercial real estate / REIT tenancy abstraction with lease date ordering, `base_rent + service_charge == total`, 1-6x deposit band, `<= 15%` escalation cap, and PII masking.
+  - Upgraded [`README.md`](README.md) hero narrative and cross-industry comparison table to highlight Tapis as a deterministic AI-to-database guardrail engine with full data sovereignty and a zero-Go-code YAML template PR flywheel, and synchronized template counts across `docs/` and `skills/tapis/SKILL.md`.
+
 ### Fixed
 - **Inbound Webhook Secret Enforcement, Attachment Header Hardening, Eval Provider Grouping & CI Audit (`internal/api/`, `web/src/components/EvalView.tsx`, `.github/workflows/`)**:
   - **Enforce Inbound Webhook Secrets Independently of API Auth (`internal/api/server.go`, `internal/api/messaging.go`, `internal/api/hardening_test.go`)**: Fixed a security bug where `INBOUND_EMAIL_SECRET`, `TELEGRAM_WEBHOOK_SECRET`, and `WHATSAPP_APP_SECRET` were bypassed when `TAPIS_AUTH_TOKEN`/`TAPIS_USERS` were unset (`s.isAuthenticated(r)` returned `true` in no-auth local mode); forged/missing webhook signatures now strictly return HTTP `401` whenever the provider secret env var is set, plus sanitized `Content-Disposition` via `mime.FormatMediaType` on attachment downloads.

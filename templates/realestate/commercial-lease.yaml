@@ -1,0 +1,140 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: commercial_lease
+version: 1
+description: "Commercial real estate, REIT, and industrial tenancy agreement abstraction with lease term ordering, monthly rent + service charge math, security deposit band checks, and PII masking."
+
+meta:
+  title: "Commercial Lease / Tenancy Agreement"
+  region: "GLOBAL"
+  industry: "realestate"
+  tags: ["lease", "tenancy", "property", "reit", "commercial", "rent"]
+  languages: ["en"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: landlord_name
+  instructions: "Extract the commercial tenancy schedule: landlord, tenant, unit number, lease start/end dates, leased floor area, base monthly rent, service charge, total monthly payable, security deposit, and annual escalation percentage."
+
+schema:
+  lease_ref:
+    type: string
+    required: true
+    description: "Lease or tenancy agreement reference ID"
+    normalize: [trim, uppercase]
+  property_name:
+    type: string
+    required: true
+    description: "Building, mall, industrial park, or office tower name"
+  unit_no:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  landlord_name:
+    type: string
+    required: true
+  tenant_name:
+    type: string
+    required: true
+  guarantor_name:
+    type: string
+  lease_start_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  lease_end_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  currency:
+    type: string
+    default: "SGD"
+    enum: ["SGD", "MYR", "USD", "EUR", "GBP", "AUD", "HKD"]
+    normalize: [currency_code]
+  leased_area_sqft:
+    type: number
+    required: true
+    normalize: [number_clean]
+  base_monthly_rent:
+    type: number
+    required: true
+    normalize: [number_clean]
+  service_charge:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  total_monthly_payable:
+    type: number
+    required: true
+    normalize: [number_clean]
+  security_deposit_amount:
+    type: number
+    required: true
+    normalize: [number_clean]
+  annual_escalation_pct:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  auto_renew:
+    type: boolean
+    default: false
+
+validators:
+  - name: lease_end_after_start
+    type: date_compare
+    field: lease_end_date
+    compare_field: lease_start_date
+    op: gt
+    message: "Lease end date must be strictly after lease start date"
+
+  - name: positive_leased_area
+    type: gt
+    field: leased_area_sqft
+    value: 0
+    message: "Leased floor area must be greater than zero"
+
+  - name: monthly_payable_math
+    type: add_match
+    left_fields: [base_monthly_rent, service_charge]
+    target_field: total_monthly_payable
+    tolerance: 0.05
+    message: "total_monthly_payable must equal base_monthly_rent + service_charge"
+
+  - name: deposit_within_market_band
+    type: expr
+    expr: 'get_num(doc, "base_monthly_rent") > 0.0 && get_num(doc, "security_deposit_amount") >= get_num(doc, "base_monthly_rent") && get_num(doc, "security_deposit_amount") <= get_num(doc, "base_monthly_rent") * 6.0 + 0.05'
+    message: "Security deposit must be between 1 and 6 months of base monthly rent"
+
+  - name: escalation_within_cap
+    type: lte
+    field: annual_escalation_pct
+    value: 15
+    message: "Annual rent escalation exceeds 15% policy threshold"
+
+compliance:
+  pii_fields: ["tenant_name", "landlord_name", "guarantor_name"]
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["tenancy agreement", "commercial lease", "security deposit", "service charge", "landlord", "leased premises"]
+  require_review_if:
+    - field: auto_renew
+      op: eq
+      value: true
+      message: "Auto-renewing commercial leases require asset manager confirmation"
+    - field: total_monthly_payable
+      op: gte
+      value: 20000
+      message: "High-value commercial leases (>= 20,000/month) require investment committee sign-off"
+
+sink:
+  type: jsonl
+  path: "./data/commercial_lease.jsonl"
+  idempotency_key: "{{ property_name }}::{{ unit_no }}::{{ lease_ref }}"

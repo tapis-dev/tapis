@@ -1,0 +1,79 @@
+{
+  "template_id": "realestate/commercial-lease",
+  "cases": [
+    {
+      "name": "valid_commercial_office_lease_passes_cleanly",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "lease_ref": "ls-mbc-2026-114",
+        "property_name": "Marina Bay Commercial Tower 2",
+        "unit_no": "#14-08",
+        "landlord_name": "Straits Commercial REIT Management Pte Ltd",
+        "tenant_name": "Harbor Tech Solutions Pte Ltd",
+        "guarantor_name": "Harbor Holdings Ltd",
+        "lease_start_date": "01/01/2027",
+        "lease_end_date": "31/12/2029",
+        "currency": "S$",
+        "leased_area_sqft": "1,450",
+        "base_monthly_rent": "11,600.00",
+        "service_charge": "1,885.00",
+        "total_monthly_payable": "13,485.00",
+        "security_deposit_amount": "34,800.00",
+        "annual_escalation_pct": "3.5",
+        "auto_renew": false
+      },
+      "expect_normalized": {
+        "lease_ref": "LS-MBC-2026-114",
+        "currency": "SGD",
+        "lease_start_date": "2027-01-01",
+        "lease_end_date": "2029-12-31",
+        "total_monthly_payable": 13485.0
+      }
+    },
+    {
+      "name": "high_value_auto_renewing_warehouse_lease_triggers_review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "lease_ref": "LS-KL-2026-88",
+        "property_name": "Shah Alam Logistics Park Block C",
+        "unit_no": "BAY-03",
+        "landlord_name": "Selangor Industrial Trust Bhd",
+        "tenant_name": "Nusantara Cold Chain Sdn Bhd",
+        "lease_start_date": "2027-01-01",
+        "lease_end_date": "2031-12-31",
+        "currency": "MYR",
+        "leased_area_sqft": 18000.0,
+        "base_monthly_rent": 32000.0,
+        "service_charge": 3600.0,
+        "total_monthly_payable": 35600.0,
+        "security_deposit_amount": 96000.0,
+        "annual_escalation_pct": 5.0,
+        "auto_renew": true
+      }
+    },
+    {
+      "name": "inverted_dates_and_excessive_escalation_intercepted",
+      "expect_pass": false,
+      "expect_rules": ["lease_end_after_start", "monthly_payable_math", "escalation_within_cap"],
+      "data": {
+        "lease_ref": "LS-BAD-01",
+        "property_name": "Central Plaza",
+        "unit_no": "L09-02",
+        "landlord_name": "Plaza Realty",
+        "tenant_name": "Alpha Retail",
+        "lease_start_date": "2027-06-01",
+        "lease_end_date": "2026-05-31",
+        "currency": "SGD",
+        "leased_area_sqft": 800.0,
+        "base_monthly_rent": 6000.0,
+        "service_charge": 900.0,
+        "total_monthly_payable": 7500.0,
+        "security_deposit_amount": 18000.0,
+        "annual_escalation_pct": 22.0,
+        "auto_renew": false
+      }
+    }
+  ]
+}

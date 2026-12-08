@@ -1,0 +1,132 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: coa_quality_report
+version: 1
+description: "Manufacturing, semiconductor, petrochemical, biomedical, and food supplier Certificate of Analysis (COA) with deterministic lab spec range verification and local-only data sovereignty."
+
+meta:
+  title: "Manufacturing Certificate of Analysis (COA)"
+  region: "GLOBAL"
+  industry: "manufacturing"
+  tags: ["coa", "quality", "semiconductor", "chemical", "biomedical", "food", "batch"]
+  languages: ["en"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: manufacturer_name
+  instructions: "Extract the supplier Certificate of Analysis (COA) header and every measured test parameter row with numeric min_spec, max_spec, and measured_value bounds."
+
+schema:
+  certificate_no:
+    type: string
+    required: true
+    description: "Supplier COA certificate or lab report number"
+    normalize: [trim, uppercase]
+  manufacturer_name:
+    type: string
+    required: true
+    description: "Manufacturer or laboratory legal name"
+  material_code:
+    type: string
+    required: true
+    description: "Internal SKU, CAS number, or material part code"
+    normalize: [trim, uppercase]
+  material_name:
+    type: string
+    required: true
+    description: "Chemical, semiconductor wafer, pharmaceutical, or food ingredient name"
+  lot_batch_no:
+    type: string
+    required: true
+    description: "Manufacturing lot or batch identifier"
+    normalize: [trim, uppercase]
+  po_number:
+    type: string
+    description: "Linked purchase order reference"
+  manufacture_date:
+    type: date
+    required: true
+    description: "Production date (YYYY-MM-DD)"
+    normalize: [date_to_iso]
+  expiry_date:
+    type: date
+    required: true
+    description: "Shelf-life or retest expiry date (YYYY-MM-DD)"
+    normalize: [date_to_iso]
+  batch_quantity_kg:
+    type: number
+    required: true
+    description: "Total batch net quantity in kilograms"
+    normalize: [number_clean]
+  hazmat_class:
+    type: string
+    default: "NONE"
+    enum: ["NONE", "FLAMMABLE", "CORROSIVE", "TOXIC", "OXIDIZER", "BIOHAZARD"]
+    normalize: [trim, uppercase]
+  overall_status:
+    type: string
+    required: true
+    default: "PASS"
+    enum: ["PASS", "FAIL", "CONDITIONAL"]
+    normalize: [trim, uppercase]
+  test_results:
+    type: array
+    required: true
+    description: "Lab assay and quality control measurements"
+    items:
+      parameter: { type: string, required: true }
+      measured_value: { type: number, required: true }
+      min_spec: { type: number, required: true }
+      max_spec: { type: number, required: true }
+      unit: { type: string }
+
+validators:
+  - name: expiry_after_manufacture
+    type: date_compare
+    field: expiry_date
+    compare_field: manufacture_date
+    op: gt
+    message: "Expiry date must be strictly after manufacture date"
+
+  - name: positive_batch_qty
+    type: gt
+    field: batch_quantity_kg
+    value: 0
+    message: "Batch quantity must be greater than zero"
+
+  - name: coa_overall_pass
+    type: in_set
+    field: overall_status
+    allowed_values: ["PASS"]
+    message: "Only PASS certificates may auto-release to production inventory"
+
+  - name: all_specs_within_tolerance
+    type: expr
+    expr: 'size(get_list(doc, "test_results")) > 0 && get_list(doc, "test_results").all(r, num(r["measured_value"]) >= num(r["min_spec"]) && num(r["measured_value"]) <= num(r["max_spec"]))'
+    message: "One or more measured lab parameters fall outside [min_spec, max_spec] tolerance"
+
+compliance:
+  local_only: true
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+  match_keywords: ["certificate of analysis", "coa", "lot no", "batch no", "assay", "purity", "spec limit"]
+  require_review_if:
+    - field: batch_quantity_kg
+      op: gte
+      value: 5000
+      message: "High-volume production batch (>= 5,000 kg) requires QA manager sign-off"
+    - expr: 'get_str(doc, "hazmat_class") != "NONE"'
+      message: "Hazardous material batch requires EHS officer verification before warehouse release"
+
+sink:
+  type: jsonl
+  path: "./data/coa_quality_report.jsonl"
+  idempotency_key: "{{ manufacturer_name }}::{{ lot_batch_no }}::{{ certificate_no }}"

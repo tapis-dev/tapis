@@ -50,8 +50,8 @@ func TestAllTemplatesConformToJSONSchema(t *testing.T) {
 			return nil
 		})
 	}
-	if len(yamlFiles) < 18 {
-		t.Fatalf("expected at least 18 pipeline YAML files to validate against JSON Schema, found %d", len(yamlFiles))
+	if len(yamlFiles) < 23 {
+		t.Fatalf("expected at least 23 pipeline YAML files to validate against JSON Schema, found %d", len(yamlFiles))
 	}
 
 	for _, path := range yamlFiles {

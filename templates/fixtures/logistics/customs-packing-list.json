@@ -1,0 +1,80 @@
+{
+  "template_id": "logistics/customs-packing-list",
+  "cases": [
+    {
+      "name": "valid_my_to_sg_electronics_packing_list",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "packing_list_no": "pl-2026-7710",
+        "commercial_invoice_no": "ci-2026-7710",
+        "shipper_name": "Penang Precision Assemblies Sdn Bhd",
+        "consignee_name": "Changi Electronics Distribution Pte Ltd",
+        "issue_date": "06/12/2026",
+        "origin_country": "my",
+        "destination_country": "sg",
+        "incoterms": "dap",
+        "controlled_goods": false,
+        "total_units": "1,500",
+        "total_net_weight_kg": "420.0",
+        "total_gross_weight_kg": "465.0",
+        "packages": [
+          { "carton_no": "CTN-001..010", "hs_code": "8542.31.00", "description": "Microcontroller ICs", "quantity": 1000, "net_weight_kg": 250.0, "gross_weight_kg": 275.0 },
+          { "carton_no": "CTN-011..015", "hs_code": "8534.00.10", "description": "Printed circuit assemblies", "quantity": 500, "net_weight_kg": 170.0, "gross_weight_kg": 190.0 }
+        ]
+      },
+      "expect_normalized": {
+        "packing_list_no": "PL-2026-7710",
+        "origin_country": "MY",
+        "destination_country": "SG",
+        "incoterms": "DAP",
+        "issue_date": "2026-12-06",
+        "total_units": 1500.0
+      }
+    },
+    {
+      "name": "controlled_dual_use_shipment_triggers_customs_review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "packing_list_no": "PL-2026-9002",
+        "commercial_invoice_no": "CI-2026-9002",
+        "shipper_name": "Tuas Optics Pte Ltd",
+        "consignee_name": "Munich Photonics GmbH",
+        "issue_date": "2026-12-07",
+        "origin_country": "SG",
+        "destination_country": "DE",
+        "incoterms": "CIF",
+        "controlled_goods": true,
+        "total_units": 20,
+        "total_net_weight_kg": 120.0,
+        "total_gross_weight_kg": 145.0,
+        "packages": [
+          { "carton_no": "CRATE-01", "hs_code": "9013.20.00", "description": "Industrial laser modules", "quantity": 20, "net_weight_kg": 120.0, "gross_weight_kg": 145.0 }
+        ]
+      }
+    },
+    {
+      "name": "gross_less_than_net_and_truncated_hscode_intercepted",
+      "expect_pass": false,
+      "expect_rules": ["gross_gte_net_and_valid_hscode", "units_sum_match"],
+      "data": {
+        "packing_list_no": "PL-BAD-01",
+        "commercial_invoice_no": "CI-BAD-01",
+        "shipper_name": "FastExport Co",
+        "consignee_name": "Port Klang Importers Sdn Bhd",
+        "issue_date": "2026-12-08",
+        "origin_country": "CN",
+        "destination_country": "MY",
+        "incoterms": "FOB",
+        "controlled_goods": false,
+        "total_units": 200,
+        "total_net_weight_kg": 300.0,
+        "total_gross_weight_kg": 280.0,
+        "packages": [
+          { "carton_no": "CTN-01", "hs_code": "8542", "description": "Modules", "quantity": 180, "net_weight_kg": 300.0, "gross_weight_kg": 280.0 }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,135 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: construction_progress_claim
+version: 1
+description: "Construction, infrastructure, and data-center subcontractor Progress Claim / Interim Payment Certificate (IPC) with cumulative BOQ reconciliation, retention deduction, and revised contract cap checks."
+
+meta:
+  title: "Construction Progress Claim / IPC"
+  region: "GLOBAL"
+  industry: "construction"
+  tags: ["construction", "ipc", "progress-claim", "qs", "datacenter", "infrastructure", "retention"]
+  languages: ["en"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: subcontractor_name
+  instructions: "Extract the subcontractor progress claim / interim payment certificate totals: original contract sum, approved variation orders, cumulative work done, previous certified amount, retention deduction, net current claim, and BOQ line breakdown."
+
+schema:
+  claim_number:
+    type: string
+    required: true
+    description: "Progress claim or IPC sequence number (e.g., IPC-04)"
+    normalize: [trim, uppercase]
+  project_code:
+    type: string
+    required: true
+    description: "Construction or data-center project identifier"
+    normalize: [trim, uppercase]
+  project_name:
+    type: string
+    required: true
+  subcontractor_name:
+    type: string
+    required: true
+  claim_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  valuation_period_end:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  currency:
+    type: string
+    default: "MYR"
+    enum: ["MYR", "SGD", "USD", "EUR", "GBP", "AUD", "AED"]
+    normalize: [currency_code]
+  original_contract_sum:
+    type: number
+    required: true
+    normalize: [number_clean]
+  approved_variations:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  cumulative_work_done:
+    type: number
+    required: true
+    normalize: [number_clean]
+  previous_certified:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  retention_amount:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  current_net_claim:
+    type: number
+    required: true
+    normalize: [number_clean]
+  boq_items:
+    type: array
+    required: true
+    description: "Bill of Quantities (BOQ) cumulative claimed breakdown"
+    items:
+      item_code: { type: string, required: true }
+      description: { type: string, required: true }
+      contract_amount: { type: number, required: true }
+      cumulative_claimed: { type: number, required: true }
+
+validators:
+  - name: boq_matches_cumulative
+    type: sum_match
+    array_field: boq_items
+    item_field: cumulative_claimed
+    target_field: cumulative_work_done
+    tolerance: 0.05
+    message: "Sum of BOQ cumulative claimed items must equal cumulative_work_done"
+
+  - name: current_net_claim_math
+    type: add_match
+    left_fields: [cumulative_work_done]
+    subtract_fields: [previous_certified, retention_amount]
+    target_field: current_net_claim
+    tolerance: 0.05
+    message: "current_net_claim must equal cumulative_work_done minus previous_certified minus retention_amount"
+
+  - name: cumulative_within_revised_contract
+    type: expr
+    expr: 'get_num(doc, "cumulative_work_done") <= get_num(doc, "original_contract_sum") + get_num(doc, "approved_variations") + 0.01'
+    message: "Cumulative work claimed exceeds revised contract sum (original contract + approved variations)"
+
+  - name: retention_within_10pct_cap
+    type: expr
+    expr: 'get_num(doc, "retention_amount") >= 0.0 && get_num(doc, "retention_amount") <= get_num(doc, "cumulative_work_done") * 0.10 + 0.05'
+    message: "Retention sum must be non-negative and within standard 10% cumulative cap"
+
+  - name: non_negative_net_claim
+    type: gte
+    field: current_net_claim
+    value: 0
+    message: "Net current progress claim cannot be negative"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["progress claim", "interim payment certificate", "bill of quantities", "retention sum", "variation order"]
+  require_review_if:
+    - field: current_net_claim
+      op: gte
+      value: 50000
+      message: "Progress claims >= 50,000 require Quantity Surveyor (QS) and Project Director sign-off"
+
+sink:
+  type: jsonl
+  path: "./data/construction_progress_claim.jsonl"
+  idempotency_key: "{{ project_code }}::{{ subcontractor_name }}::{{ claim_number }}"

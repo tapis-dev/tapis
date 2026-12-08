@@ -1,0 +1,89 @@
+{
+  "template_id": "insurance/claim-intake",
+  "cases": [
+    {
+      "name": "valid_motor_claim_within_policy_and_coverage_cap",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "claim_number": "clm-2026-44012",
+        "policy_number": "pol-sg-884120",
+        "insurer_name": "Straits Assurance Pte Ltd",
+        "claimant_name": "Tan Wei Ming",
+        "claimant_id_no": "S8812345Z",
+        "claim_type": "motor",
+        "currency": "S$",
+        "policy_start_date": "01/01/2026",
+        "policy_end_date": "31/12/2026",
+        "incident_date": "15/11/2026",
+        "claim_date": "18/11/2026",
+        "coverage_limit": "50,000.00",
+        "claimed_gross": "4,250.00",
+        "deductible_amount": "500.00",
+        "net_payable": "3,750.00",
+        "claim_items": [
+          { "description": "Front bumper replacement", "category": "Parts", "amount": 2800.0 },
+          { "description": "Paint and workshop labor", "category": "Labor", "amount": 1450.0 }
+        ]
+      },
+      "expect_normalized": {
+        "claim_number": "CLM-2026-44012",
+        "policy_number": "POL-SG-884120",
+        "claim_type": "MOTOR",
+        "currency": "SGD",
+        "incident_date": "2026-11-15",
+        "net_payable": 3750.0
+      }
+    },
+    {
+      "name": "high_value_medical_claim_triggers_senior_adjuster",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "claim_number": "CLM-2026-44099",
+        "policy_number": "POL-MY-99210",
+        "insurer_name": "Klang Valley Takaful Bhd",
+        "claimant_name": "Aisyah binti Rahman",
+        "claimant_id_no": "900412-10-5512",
+        "claim_type": "MEDICAL",
+        "currency": "MYR",
+        "policy_start_date": "2026-01-01",
+        "policy_end_date": "2026-12-31",
+        "incident_date": "2026-10-05",
+        "claim_date": "2026-10-12",
+        "coverage_limit": 100000.0,
+        "claimed_gross": 15500.0,
+        "deductible_amount": 500.0,
+        "net_payable": 15000.0,
+        "claim_items": [
+          { "description": "Surgical ward and procedure", "category": "Hospital", "amount": 15500.0 }
+        ]
+      }
+    },
+    {
+      "name": "expired_policy_and_deductible_math_tamper_intercepted",
+      "expect_pass": false,
+      "expect_rules": ["incident_within_policy_end", "net_payable_after_deductible", "within_coverage_limit"],
+      "data": {
+        "claim_number": "CLM-BAD-77",
+        "policy_number": "POL-EXPIRED-01",
+        "insurer_name": "Straits Assurance Pte Ltd",
+        "claimant_name": "Test Claimant",
+        "claimant_id_no": "S9900001A",
+        "claim_type": "PROPERTY",
+        "currency": "SGD",
+        "policy_start_date": "2025-01-01",
+        "policy_end_date": "2025-12-31",
+        "incident_date": "2026-06-15",
+        "claim_date": "2026-06-20",
+        "coverage_limit": 10000.0,
+        "claimed_gross": 12000.0,
+        "deductible_amount": 1000.0,
+        "net_payable": 12000.0,
+        "claim_items": [
+          { "description": "Flood equipment damage", "category": "Property", "amount": 12000.0 }
+        ]
+      }
+    }
+  ]
+}

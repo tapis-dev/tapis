@@ -1,0 +1,78 @@
+{
+  "template_id": "manufacturing/coa-quality-report",
+  "cases": [
+    {
+      "name": "valid_semiconductor_chemical_coa_within_all_specs",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "certificate_no": "coa-sg-2026-8841",
+        "manufacturer_name": "Jurong Specialty Chemicals Pte Ltd",
+        "material_code": "ipa-ulsi-9999",
+        "material_name": "Isopropyl Alcohol ULSI Grade",
+        "lot_batch_no": "lot-2612-a09",
+        "po_number": "PO-2026-4410",
+        "manufacture_date": "01/12/2026",
+        "expiry_date": "01/12/2028",
+        "batch_quantity_kg": "1,250.00",
+        "hazmat_class": "none",
+        "overall_status": "pass",
+        "test_results": [
+          { "parameter": "Assay Purity", "measured_value": 99.98, "min_spec": 99.95, "max_spec": 100.0, "unit": "%" },
+          { "parameter": "Moisture (KF)", "measured_value": 0.012, "min_spec": 0.0, "max_spec": 0.05, "unit": "%" },
+          { "parameter": "Particle Count >=0.5um", "measured_value": 4.0, "min_spec": 0.0, "max_spec": 10.0, "unit": "cnt/mL" }
+        ]
+      },
+      "expect_normalized": {
+        "certificate_no": "COA-SG-2026-8841",
+        "lot_batch_no": "LOT-2612-A09",
+        "manufacture_date": "2026-12-01",
+        "expiry_date": "2028-12-01",
+        "batch_quantity_kg": 1250.0,
+        "hazmat_class": "NONE",
+        "overall_status": "PASS"
+      }
+    },
+    {
+      "name": "flammable_chemical_batch_triggers_ehs_review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "certificate_no": "COA-MY-2026-1022",
+        "manufacturer_name": "Penang Microelectronics Supply Sdn Bhd",
+        "material_code": "SOLV-PGMEA-01",
+        "material_name": "PGMEA Photoresist Solvent",
+        "lot_batch_no": "BATCH-2612-F2",
+        "manufacture_date": "2026-12-01",
+        "expiry_date": "2027-12-01",
+        "batch_quantity_kg": 2000.0,
+        "hazmat_class": "FLAMMABLE",
+        "overall_status": "PASS",
+        "test_results": [
+          { "parameter": "Assay Purity", "measured_value": 99.7, "min_spec": 99.5, "max_spec": 100.0, "unit": "%" }
+        ]
+      }
+    },
+    {
+      "name": "out_of_spec_moisture_and_expired_date_intercepted",
+      "expect_pass": false,
+      "expect_rules": ["expiry_after_manufacture", "all_specs_within_tolerance"],
+      "data": {
+        "certificate_no": "COA-BAD-991",
+        "manufacturer_name": "Unverified Chem Corp",
+        "material_code": "CHEM-009",
+        "material_name": "Industrial Solvent",
+        "lot_batch_no": "LOT-BAD-01",
+        "manufacture_date": "2026-12-08",
+        "expiry_date": "2026-11-30",
+        "batch_quantity_kg": 500.0,
+        "hazmat_class": "NONE",
+        "overall_status": "PASS",
+        "test_results": [
+          { "parameter": "Assay Purity", "measured_value": 99.96, "min_spec": 99.95, "max_spec": 100.0, "unit": "%" },
+          { "parameter": "Moisture (KF)", "measured_value": 0.18, "min_spec": 0.0, "max_spec": 0.05, "unit": "%" }
+        ]
+      }
+    }
+  ]
+}

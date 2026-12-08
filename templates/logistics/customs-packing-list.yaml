@@ -1,0 +1,142 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: customs_packing_list
+version: 1
+description: "Cross-border wholesale trade and freight customs Packing List with carton unit/weight reconciliation, gross >= net weight invariant, and 6-to-10-digit HS Code validation."
+
+meta:
+  title: "Cross-Border Customs Packing List"
+  region: "GLOBAL"
+  industry: "logistics"
+  tags: ["customs", "packing-list", "hs-code", "trade", "wholesale", "export", "import"]
+  languages: ["en"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: shipper_name
+  instructions: "Extract the export/import Packing List header, Incoterms, origin/destination countries, and every carton/pallet row with HS Code, quantity, net weight (kg), and gross weight (kg)."
+
+schema:
+  packing_list_no:
+    type: string
+    required: true
+    description: "Packing list document reference number"
+    normalize: [trim, uppercase]
+  commercial_invoice_no:
+    type: string
+    required: true
+    description: "Linked commercial invoice reference"
+    normalize: [trim, uppercase]
+  shipper_name:
+    type: string
+    required: true
+  consignee_name:
+    type: string
+    required: true
+  issue_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  origin_country:
+    type: string
+    required: true
+    description: "ISO 3166-1 alpha-2 country of origin (e.g., MY, SG, CN, DE)"
+    normalize: [trim, uppercase]
+  destination_country:
+    type: string
+    required: true
+    description: "ISO 3166-1 alpha-2 destination country"
+    normalize: [trim, uppercase]
+  incoterms:
+    type: string
+    default: "FOB"
+    enum: ["EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DDP"]
+    normalize: [trim, uppercase]
+  controlled_goods:
+    type: boolean
+    default: false
+    description: "True if dual-use, strategic, or import-permit controlled items are declared"
+  total_units:
+    type: number
+    required: true
+    normalize: [number_clean]
+  total_net_weight_kg:
+    type: number
+    required: true
+    normalize: [number_clean]
+  total_gross_weight_kg:
+    type: number
+    required: true
+    normalize: [number_clean]
+  packages:
+    type: array
+    required: true
+    description: "Carton, crate, or pallet packing manifest"
+    items:
+      carton_no: { type: string, required: true }
+      hs_code: { type: string, required: true }
+      description: { type: string, required: true }
+      quantity: { type: number, required: true }
+      net_weight_kg: { type: number, required: true }
+      gross_weight_kg: { type: number, required: true }
+
+validators:
+  - name: units_sum_match
+    type: sum_match
+    array_field: packages
+    item_field: quantity
+    target_field: total_units
+    tolerance: 0
+    message: "Sum of package quantities must exactly match total_units"
+
+  - name: net_weight_sum_match
+    type: sum_match
+    array_field: packages
+    item_field: net_weight_kg
+    target_field: total_net_weight_kg
+    tolerance: 0.5
+    message: "Sum of package net weights must match total_net_weight_kg"
+
+  - name: gross_weight_sum_match
+    type: sum_match
+    array_field: packages
+    item_field: gross_weight_kg
+    target_field: total_gross_weight_kg
+    tolerance: 0.5
+    message: "Sum of package gross weights must match total_gross_weight_kg"
+
+  - name: gross_gte_net_and_valid_hscode
+    type: expr
+    expr: 'get_num(doc, "total_gross_weight_kg") >= get_num(doc, "total_net_weight_kg") && size(get_list(doc, "packages")) > 0 && get_list(doc, "packages").all(p, num(p["gross_weight_kg"]) >= num(p["net_weight_kg"]) && size(digits_only(str(p["hs_code"]))) >= 6 && size(digits_only(str(p["hs_code"]))) <= 10)'
+    message: "Gross weight must be >= net weight on header and every carton, and every HS code must contain 6 to 10 digits"
+
+  - name: iso2_origin_country
+    type: regex
+    field: origin_country
+    pattern: '^[A-Z]{2}$'
+    message: "Origin country must be a valid 2-letter ISO code"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["packing list", "hs code", "net weight", "gross weight", "carton", "country of origin"]
+  require_review_if:
+    - field: controlled_goods
+      op: eq
+      value: true
+      message: "Controlled or strategic goods require customs compliance officer permit verification"
+    - field: total_gross_weight_kg
+      op: gte
+      value: 20000
+      message: "Heavy shipment (>= 20,000 kg) requires freight operations sign-off"
+
+sink:
+  type: jsonl
+  path: "./data/customs_packing_list.jsonl"
+  idempotency_key: "{{ shipper_name }}::{{ packing_list_no }}"

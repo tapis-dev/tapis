@@ -1,0 +1,164 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: insurance_claim_intake
+version: 1
+description: "Insurance claim intake with policy period verification, deductible and coverage-limit math, PII masking, and high-value adjuster escalation."
+
+meta:
+  title: "Insurance Claim Intake & Policy Verification"
+  region: "GLOBAL"
+  industry: "insurance"
+  tags: ["insurance", "claims", "underwriting", "pii", "compliance", "finance"]
+  languages: ["en"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: insurer_name
+  instructions: "Extract policy coverage dates, incident and claim dates, claimant identity fields, itemized expenses, deductible, and net payable claim amount."
+
+schema:
+  claim_number:
+    type: string
+    required: true
+    description: "Insurer claim reference ID"
+    normalize: [trim, uppercase]
+  policy_number:
+    type: string
+    required: true
+    description: "Active insurance policy identifier"
+    normalize: [trim, uppercase]
+  insurer_name:
+    type: string
+    required: true
+    description: "Underwriting insurer or TPA name"
+  claimant_name:
+    type: string
+    required: true
+    description: "Insured person or corporate claimant name"
+  claimant_id_no:
+    type: string
+    required: true
+    description: "National ID, NRIC, passport, or business registration number"
+  claim_type:
+    type: string
+    required: true
+    enum: ["MEDICAL", "MOTOR", "PROPERTY", "MARINE", "LIABILITY"]
+    normalize: [trim, uppercase]
+  currency:
+    type: string
+    default: "SGD"
+    enum: ["SGD", "MYR", "USD", "EUR", "GBP", "AUD"]
+    normalize: [currency_code]
+  policy_start_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  policy_end_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  incident_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  claim_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  coverage_limit:
+    type: number
+    required: true
+    normalize: [number_clean]
+  claimed_gross:
+    type: number
+    required: true
+    normalize: [number_clean]
+  deductible_amount:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  net_payable:
+    type: number
+    required: true
+    normalize: [number_clean]
+  claim_items:
+    type: array
+    required: true
+    description: "Itemized repair, medical, or loss charges"
+    items:
+      description: { type: string, required: true }
+      category: { type: string }
+      amount: { type: number, required: true }
+
+validators:
+  - name: incident_within_policy_start
+    type: date_compare
+    field: incident_date
+    compare_field: policy_start_date
+    op: gte
+    message: "Incident date occurred before policy coverage start date"
+
+  - name: incident_within_policy_end
+    type: date_compare
+    field: incident_date
+    compare_field: policy_end_date
+    op: lte
+    message: "Incident date occurred after policy coverage expiration date"
+
+  - name: claim_after_incident
+    type: date_compare
+    field: claim_date
+    compare_field: incident_date
+    op: gte
+    message: "Claim submission date cannot precede incident date"
+
+  - name: items_match_claimed_gross
+    type: sum_match
+    array_field: claim_items
+    item_field: amount
+    target_field: claimed_gross
+    tolerance: 0.05
+    message: "Sum of itemized claim charges must match claimed_gross"
+
+  - name: net_payable_after_deductible
+    type: add_match
+    left_fields: [claimed_gross]
+    subtract_fields: [deductible_amount]
+    target_field: net_payable
+    tolerance: 0.05
+    message: "net_payable must equal claimed_gross minus deductible_amount"
+
+  - name: within_coverage_limit
+    type: expr
+    expr: 'get_num(doc, "net_payable") > 0.0 && get_num(doc, "net_payable") <= get_num(doc, "coverage_limit") + 0.01'
+    message: "Net payable claim exceeds policy coverage limit or is non-positive"
+
+compliance:
+  local_only: true
+  retention_days: 90
+  pii_fields: ["claimant_name", "claimant_id_no", "policy_number"]
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+  match_keywords: ["insurance claim", "policy number", "deductible", "claimant", "date of loss", "coverage limit"]
+  require_review_if:
+    - field: net_payable
+      op: gte
+      value: 10000
+      message: "Claims >= 10,000 require senior claims adjuster sign-off"
+    - field: claim_type
+      op: eq
+      value: "LIABILITY"
+      message: "Third-party liability claims require legal and underwriting review"
+
+sink:
+  type: jsonl
+  path: "./data/insurance_claim_intake.jsonl"
+  idempotency_key: "{{ insurer_name }}::{{ policy_number }}::{{ claim_number }}"

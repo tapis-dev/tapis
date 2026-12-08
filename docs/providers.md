@@ -50,7 +50,7 @@ Tapis supports automatic `fallback_model` escalation: extract fast and cheaply f
 - `gemini-3.8-flash` (recommended primary stable Flash model: `$0.75 / $3.75` per 1M tokens)
 - `gemini-3.6-flash` (balanced stable Flash)
 - `gemini-3.1-pro-preview` (heavy reasoning escalation for dense contracts & compliance packets)
-- Note: Legacy `gemini-2.5-flash` / `gemini-2.5-pro` models were deprecated effective December 1, 2026; Tapis defaults and all 18 embedded templates use the active Gemini 3.5 / 3.8 series.
+- Note: Legacy `gemini-2.5-flash` / `gemini-2.5-pro` models were deprecated effective December 1, 2026; Tapis defaults and all 23 embedded templates use the active Gemini 3.5 / 3.8 series.
 
 ### Anthropic Claude (`provider: anthropic`)
 - `claude-haiku-5-5` (fast, cost-efficient high-volume tier)

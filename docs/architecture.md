@@ -47,7 +47,7 @@ All state lives in SQLite (`WAL` mode, `busy_timeout=5000`, foreign keys enforce
 - `runtime_settings`: Runtime BYOK provider configuration and monthly USD spend guardrail.
 - `eval_runs`: Golden dataset regression run metrics and per-document accuracy diffs.
 
-## Embedded Template Registry (`templates/`), JSON Schema & 18/18 Fixtures
+## Embedded Template Registry (`templates/`), JSON Schema & 23/23 Fixtures
 
 Self-describing workflow templates live under `templates/*/*.yaml` (spanning Global, APAC, EU, JP, KR, AR, BR, US, SA, and Logistics, linked to `schemas/pipeline.schema.json` for IDE intellisense) and are auto-discovered into the Go binary via `//go:embed */*.yaml`. Strict `KnownFields(true)` YAML decoding, 24/24 CI JSON Schema parity (`templates/schema_parity_test.go`), and recursive pass/fail regression suites under `templates/fixtures/**/*.json` cover 100% of embedded templates (enforced by `templates/registry_test.go`) and run automatically during `go test ./...`, `make test-fixtures`, and GitHub Actions CI.
 

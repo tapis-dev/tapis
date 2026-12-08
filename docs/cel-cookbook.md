@@ -169,4 +169,4 @@ Create a JSON fixture suite and run `tapis test --fixture` in CI:
 tapis test --pipeline ./my_pipeline.yaml --fixture ./my_fixture.json
 ```
 
-See [`templates/fixtures/`](../templates/fixtures/) for 18 complete pass/fail/trigger/normalization fixture suites.
+See [`templates/fixtures/`](../templates/fixtures/) for 23 complete pass/fail/trigger/normalization fixture suites.

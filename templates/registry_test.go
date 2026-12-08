@@ -17,8 +17,8 @@ func TestAllEmbeddedTemplatesParseAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() failed: %v", err)
 	}
-	if len(all) < 18 {
-		t.Fatalf("expected at least 18 auto-discovered embedded templates, got %d", len(all))
+	if len(all) < 23 {
+		t.Fatalf("expected at least 23 auto-discovered embedded templates, got %d", len(all))
 	}
 	seen := make(map[string]bool)
 	for _, tmpl := range all {
@@ -43,6 +43,11 @@ func TestAllEmbeddedTemplatesParseAndValidate(t *testing.T) {
 		"br/nfe-invoice",
 		"us/sales-invoice",
 		"sa/zatca-einvoice",
+		"manufacturing/coa-quality-report",
+		"insurance/claim-intake",
+		"construction/progress-claim",
+		"logistics/customs-packing-list",
+		"realestate/commercial-lease",
 	} {
 		if _, ok, err := Get(id); err != nil || !ok {
 			t.Fatalf("expected to resolve %s, got ok=%v err=%v", id, ok, err)

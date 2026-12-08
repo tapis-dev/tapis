@@ -1,8 +1,8 @@
 # Tapis
 
-> **Open-source document-to-database sync engine with deterministic validation, embedded regional workflow templates, and visual Human-in-the-Loop (HITL) review.**
+> **Open-source deterministic AI-to-database sync and guardrail engine. Turn messy PDFs, scans, emails, and chat attachments into strictly verified database rows with zero hallucinated writes and 100% data sovereignty.**
 
-*Tapis* (Malay for *"sift"* or *"filter"*) turns messy PDFs, scanned invoices, bank statements, bills of lading, contracts, and receipts into strictly validated, idempotently synced database records. Instead of blindly trusting LLM confidence scores, Tapis runs deterministic math, tax-ratio, regex, enum, and cross-document lookup rules on every extraction, intercepts anomalies into a fast keyboard-first review workbench, and remembers every human correction to drive up Straight-Through Processing (STP) automatically.
+*Tapis* (Malay for *"sift"* or *"filter"*) sits as a self-hosted, air-gappable verification boundary between any multimodal LLM/VLM and your production systems of record. Whether you process manufacturing Certificates of Analysis (COA), construction progress claims, insurance claims, customs packing lists, commercial leases, bills of lading, or global tax invoices, Tapis never trusts raw LLM confidence scores alone: it enforces deterministic math, spec-range, date, regex, Google CEL, and cross-document lookup rules on every extraction, routes exceptions into a keyboard-first Visual HITL Review Studio, and remembers every human correction to drive up Straight-Through Processing (STP) automatically.
 
 ![Tapis Visual HITL Review Workbench with X-Ray bounding boxes and deterministic math guardrails](docs/assets/workbench-preview.png)
 
@@ -39,6 +39,19 @@
         +--------------------------------------------------+
 ```
 
+## Built for Real Industries (Not Just Another Invoice OCR)
+
+Standard SaaS ERPs only handle generic invoices inside their own cloud. Tapis is 100% schema-driven and enforces deterministic rules across any industry where a single silent AI mistake is unacceptable:
+
+| Industry Workflow | Template | Deterministic Guardrails Enforced Before DB Write | Data Sovereignty |
+| :--- | :--- | :--- | :--- |
+| **Manufacturing / E&E / Petrochem / Bio** | `manufacturing/coa-quality-report` | Every lab test row verified inside `[min_spec, max_spec]` via CEL; expiry > manufacture date; hazmat & >=5,000 kg QA sign-off | `local_only: true` (specs never leave VPC) |
+| **Finance & Insurance** | `insurance/claim-intake` | Incident date within `[policy_start, policy_end]`; `claimed_gross - deductible == net_payable`; `net_payable <= coverage_limit` | `local_only: true`, 90d retention, PII masked |
+| **Construction & Data Centers** | `construction/progress-claim` | BOQ cumulative sum reconciliation; `cumulative - prev_certified - retention == net_claim`; cap at `contract + variations`; 10% retention guard | Self-hosted Postgres / Webhook / JSONL |
+| **Wholesale Trade & Logistics** | `logistics/customs-packing-list` & `bill-of-lading` | Carton unit/weight sums; `gross_weight >= net_weight` on every box; 6-to-10-digit HS Code check; controlled-goods & hazmat hold | Air-gap Ollama/vLLM or BYOK |
+| **Real Estate & REITs** | `realestate/commercial-lease` | `lease_end > lease_start`; `base_rent + service_charge == total`; deposit 1-6x rent band; `<= 15%` escalation cap; auto-renew hold | Tenant/landlord/guarantor PII masked |
+| **Global & Regional Finance / Tax** | 12 regional templates (MY, SG, EU, JP, KR, AR, BR, US, SA) | LHDN MyInvois QR, IRAS 9% GST, EU Mod-97 IBAN, JP NTA Mod-9, KR BRN, AR CUIT, BR CNPJ, SA ZATCA, 3-Way PO/DO/Invoice match | Zero cloud lock-in, portable context bundles |
+
 ## How Tapis Compares
 
 | Capability | Cloud OCR SaaS (Rossum / Mindee) | Document Parse APIs (LlamaParse / Reducto) | Workflow Glue (`n8n` + LLM) | **Tapis** |
@@ -64,14 +77,14 @@ Run `make bench` (zero API keys required) to reproduce all **24 hard-document sc
 ## Why Tapis?
 
 - **3-layer deterministic compliance (L1 YAML + L2 Google CEL + L3 Compliance Webhooks)**: Catch a `$0.01` subtotal/discount/withholding mismatch (`add_match` with `subtract_fields`), invalid array row fields, conditional mandatory fields (`when` + `required`), date ordering (`date_compare`), numeric bounds (`gt`/`gte`/`lt`/`lte`), invalid regional tax rates (`ratio_in`), mixed per-line tax totals (`sum_product`), bad SEPA IBAN (`iban_valid`), Luhn/ISO 7064 Mod-N digits (`luhn_valid`/`luhn_mod_n`), weighted country tax ID checksums (`weighted_sum`/`weighted_sum_alphabet`), authenticated external VIES/ERP API checks (`type: webhook` with `headers_env`), or high-value sign-off triggers (`routing.require_review_if`) before dirty data ever touches your database.
-- **Strict YAML + IDE Autocomplete + 18/18 Template Verification Fixtures**: Enforces strict `KnownFields(true)` YAML parsing, [`schemas/pipeline.schema.json`](schemas/pipeline.schema.json) IDE autocomplete + 24/24 CI JSON Schema parity, and recursive `templates/fixtures/**/*.json` regression suites covering 100% of embedded templates (`make test-fixtures`).
+- **Strict YAML + IDE Autocomplete + 23/23 Template Verification Fixtures**: Enforces strict `KnownFields(true)` YAML parsing, [`schemas/pipeline.schema.json`](schemas/pipeline.schema.json) IDE autocomplete + 29/29 CI JSON Schema parity, and recursive `templates/fixtures/**/*.json` regression suites covering 100% of embedded templates (`make test-fixtures`).
 - **Dual-Audience Visual HITL Review Studio (`EN / 中文 / BM`)**: Define any workflow in plain YAML (`string`, `number`, `date`, `boolean`, `enum`, and arbitrary `array` tables such as `line_items`, `transactions`, or `containers`). Finance/ops reviewers get plain-language controls, multi-page PDF.js auto-page jump, 90/180/270 rotation-aligned bounding boxes, drag-to-pan + Ctrl/Cmd-wheel zoom, per-field AI diff/reset pills, unsaved-change & destructive-action confirmation guards, and keyboard shortcuts (`Tab`, `J`/`K`, `X`, `Cmd/Ctrl + Enter`), while developers retain raw `snake_case` schema keys on hover and full YAML rule access.
 - **Global & regional workflow templates built in**: Scaffold production pipelines for any country or enterprise workflow in one command (`tapis templates`, `tapis init --template ...`) or 1-click from the **Workflow Template Gallery** inside the UI.
 - **Vendor Learning Rules + Accuracy Benchmark**: Opt-in per-vendor human corrections (`vendor_key` isolated, PII-masked, multi-field diff expansion) auto-inject as targeted few-shot hints on future extractions. Run `tapis eval` or the Accuracy Benchmark UI (with expandable per-document mismatch diagnostics and monthly spend caps) before switching AI models.
 - **Declarative Normalizers, QR Decoding & Multi-Page PDF Splitting**: Built-in post-extraction field normalizers (`date_dmy_to_iso`, `currency_code`, `number_clean`, `round2`, `round_5sen`, `trim`, `uppercase`), pure-Go QR code decoding (`_qr_codes` + CEL `qr_contains` with 25 MP decompression guard), pipeline-level `extractor.instructions`, and pure-Go multi-page copier PDF splitting (`split_pdf_pages` / `?split=true`).
 - **Declarative Auto-Router & Messaging Webhooks**: Route mixed incoming documents automatically via YAML `routing.match_keywords` (`POST /api/v1/route/ingest`, `tapis ingest --auto`), plus verified Telegram Bot and WhatsApp Cloud API inbound webhooks alongside Email IMAP (`UID BODY.PEEK[]`), AWS SigV4 S3, and folder watchers.
 - **Enterprise Governance, RBAC, Dry-Run & Alerts**: In-memory **Test Preview Sandbox** inside Workflow Studio (`POST /api/v1/pipelines/dry-run`), optional single-token (`TAPIS_AUTH_TOKEN`) or multi-user RBAC (`TAPIS_USERS` with `admin` / `manager` / `clerk` tiered approvals & `422` Exception Override flow), GDPR/PDPA controls (`compliance.retention_days` auto-shredding, `pii_fields` masking, full-egress `local_only` blocker), AES-256-GCM at-rest key encryption (`TAPIS_MASTER_KEY`), Master+Detail `csv_flat` accounting export with CSV formula-injection protection, and Slack / MS Teams / JSON alert webhooks.
-- **16 Built-in LLM & Vision Providers + Live Model Discovery ([`docs/providers.md`](docs/providers.md))**: Native multimodal PDF/image adapters for **Google Gemini** (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `x-goog-api-key` header auth, thinking-part filtering) and **Anthropic Claude** (`claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-opus-5-5`), plus zero-config presets for **OpenAI** (`gpt-6.2-sol`, `gpt-6.1-terra`), **OpenRouter**, **Mistral AI**, **Alibaba Qwen (DashScope)**, **DeepSeek**, **xAI Grok**, **Groq**, **Together AI**, **Fireworks AI**, **Ollama** (`qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`), **LM Studio**, **vLLM / SGLang**, and custom OpenAI-compatible gateways, plus 1-click **Fetch Live Models** (`POST /api/v1/settings/models`), `tapis providers` CLI, `fallback_model` auto-escalation, and zero-key `demo` mode.
+- **16 Built-in LLM & Vision Providers + Live Model Discovery ([`docs/providers.md`](docs/providers.md))**: Native multimodal PDF/image adapters for **Google Gemini** (`gemini-3.5-flash-lite` -> `gemini-3.8-flash`, `x-goog-api-key` header auth, thinking-part filtering) and **Anthropic Claude** (`claude-haiku-5-5` -> `claude-sonnet-5-5`, `claude-opus-5-5`), plus zero-config presets for **OpenAI** (`gpt-6-luna` -> `gpt-6.1-terra`, `gpt-6.2-sol`), **OpenRouter**, **Mistral AI**, **Alibaba Qwen (DashScope)**, **DeepSeek**, **xAI Grok**, **Groq**, **Together AI**, **Fireworks AI**, **Ollama** (`qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`), **LM Studio**, **vLLM / SGLang**, and custom OpenAI-compatible gateways, plus 1-click **Fetch Live Models** (`POST /api/v1/settings/models`), `tapis providers` CLI, `fallback_model` auto-escalation, and zero-key `demo` mode.
 
 ## Quickstart (30 Seconds, Zero API Key Required)
 
@@ -96,38 +109,43 @@ make build
 ### Option 3: Scaffold from the Embedded Global Template Registry
 
 ```bash
-# List all 18 built-in multi-continent & industry templates
+# List all 23 built-in cross-industry & multi-continent templates
 ./bin/tapis templates
 
-# Scaffold a template locally and launch it immediately
-./bin/tapis init --template apac/my-sst-einvoice --out ./my_invoice.yaml
-./bin/tapis up --pipeline ./my_invoice.yaml
+# Scaffold any industry or regional template locally and launch it immediately
+./bin/tapis init --template manufacturing/coa-quality-report --out ./my_coa.yaml
+./bin/tapis up --pipeline ./my_coa.yaml
 ```
 
 Built-in templates (also installable with 1 click in **YAML Pipeline Studio -> Workflow Template Gallery**):
 
-| Template ID | Category | Highlights |
+| Template ID | Domain / Region | Highlights |
 | :--- | :--- | :--- |
-| `global/ap-invoice` | Global | AP invoice with `line_items`, `currency` enum, `sum_match`, `add_match`, high-value sign-off |
-| `global/purchase-order` | Global | Procurement PO with `incoterms` enum, `urgent_order` boolean review trigger |
-| `global/bank-statement` | Global | Dynamic `transactions` ledger array table, multi-currency balance fields |
-| `global/contract-summary` | Global | SaaS/MSA contract metadata with `auto_renew` boolean & ACV threshold triggers |
-| `apac/my-sst-einvoice` | APAC | Malaysia LHDN TIN regex, conditional `when` + `ratio_in` 6%/8%/10% SST check, RM 10k trigger |
-| `apac/my-myinvois-full` | APAC | Full LHDN MyInvois with 12-digit SSM/BRN, Classification Code, DMY/Malay date normalizer, QR domain check, `csv_flat` export |
-| `apac/sg-gst-invoice` | APAC | Singapore ACRA UEN regex, conditional 9% IRAS GST `ratio_in` verification |
-| `apac/my-sg-payment-slip` | APAC | DuitNow / IBG / PayNow / FAST bank transfer slip with DMY dates & status CEL guard |
-| `apac/my-expense-receipt` | APAC | MY/SG staff expense receipt with 5-sen cash rounding & service charge CEL math |
-| `apac/my-sg-3way-invoice` | APAC | 3-Way Match AP Invoice demonstrating cross-document `lookup` against PO & DO |
+| `manufacturing/coa-quality-report` | Manufacturing | Supplier COA lab assay table, CEL `[min_spec, max_spec]` check, expiry > mfg date, `local_only: true`, hazmat EHS review |
+| `insurance/claim-intake` | Insurance | Policy period `date_compare`, `claimed_gross - deductible == net_payable`, coverage cap, 90d retention, PII masking, `local_only: true` |
+| `construction/progress-claim` | Construction | Subcontractor IPC: BOQ cumulative sum, `cumulative - prev_certified - retention == net_claim`, contract+VO cap, 10% retention guard |
+| `logistics/customs-packing-list` | Trade & Logistics | Export/import packing manifest: unit/weight sums, `gross >= net` per carton, 6-10 digit HS code check, controlled-goods hold |
+| `logistics/bill-of-lading` | Logistics | Ocean B/L with dynamic `containers` table, `freight_terms` enum, `memory_key_field: carrier_name`, hazmat review trigger |
+| `realestate/commercial-lease` | Real Estate | Tenancy schedule: `end > start`, `rent + service_charge == total`, 1-6x deposit band, `<= 15%` escalation cap, PII masking |
+| `global/contract-summary` | Legal | SaaS/MSA contract metadata with `auto_renew` boolean & ACV threshold triggers |
+| `global/purchase-order` | Procurement | Procurement PO with `incoterms` enum, `urgent_order` boolean review trigger |
+| `global/bank-statement` | Treasury | Dynamic `transactions` ledger array table, multi-currency balance fields, CEL closing-balance proof |
+| `global/ap-invoice` | Global AP | AP invoice with `line_items`, `currency` enum, `sum_match`, `add_match`, high-value sign-off |
+| `apac/my-sst-einvoice` | APAC / MY | Malaysia LHDN TIN regex, conditional `when` + `ratio_in` 6%/8%/10% SST check, RM 10k trigger |
+| `apac/my-myinvois-full` | APAC / MY | Full LHDN MyInvois with 12-digit SSM/BRN, Classification Code, DMY/Malay date normalizer, QR domain check, `csv_flat` export |
+| `apac/sg-gst-invoice` | APAC / SG | Singapore ACRA UEN regex, conditional 9% IRAS GST `ratio_in` verification |
+| `apac/my-sg-payment-slip` | APAC / MY-SG | DuitNow / IBG / PayNow / FAST bank transfer slip with DMY dates & status CEL guard |
+| `apac/my-expense-receipt` | APAC / MY-SG | MY/SG staff expense receipt with 5-sen cash rounding & service charge CEL math |
+| `apac/my-sg-3way-invoice` | APAC / MY-SG | 3-Way Match AP Invoice demonstrating cross-document `lookup` against PO & DO |
 | `ar/afip-factura` | LATAM / AR | Argentina AFIP/ARCA Factura (A/B/C/M): Spanish dates, `AR$` EU decimals, Mod-11 CUIT CEL, `when.in` IVA rates |
 | `br/nfe-invoice` | LATAM / BR | Brazil NF-e / DANFE: Portuguese dates, `R$` EU decimals, dual Mod-11 CNPJ CEL, 44-digit Chave de Acesso |
-| `eu/eu-vat-invoice` | EU | EU/UK/CH VAT invoice with EU/Swiss number normalizers, `reverse_charge` boolean, full EU VAT bands, Mod-97 SEPA IBAN |
+| `eu/eu-vat-invoice` | Europe / EU | EU/UK/CH VAT invoice with EU/Swiss number normalizers, `reverse_charge` boolean, full EU VAT bands, Mod-97 SEPA IBAN |
 | `jp/qualified-invoice` | APAC / JP | Japan NTA Qualified Invoice (適格請求書): fullwidth `nfkc`, Wareki (`令和`) date, T-number Mod-9 CEL, mixed 8%/10% tax |
 | `kr/tax-invoice` | APAC / KR | Korea NTS Electronic Tax Invoice (전자세금계산서): Korean date/KRW, 10-digit BRN weighted CEL checksum, 10% VAT |
-| `logistics/bill-of-lading` | Global | Ocean B/L with dynamic `containers` table, `freight_terms` enum, `memory_key_field: carrier_name`, hazmat review trigger |
 | `sa/zatca-einvoice` | MEA / SA | Saudi ZATCA Fatoora e-Invoice: Arabic-Indic digits, Arabic dates, `ر.س`/`⃀` SAR, 15-digit VAT ID, 15% VAT |
 | `us/sales-invoice` | North America / US | US/CA Sales & AP Invoice: `date_mdy_to_iso` (`MM/DD/YYYY`), IRS EIN regex, multi-state sales tax |
 
-Community templates are auto-discovered from any `templates/<region-or-industry>/*.yaml` directory with zero Go/UI edits, and external community packs can be loaded via `TAPIS_TEMPLATE_DIRS` or installed directly via `tapis init --from https://.../pipeline.yaml`.
+**Zero-Go-Code Community PR Flywheel:** Every template in `templates/<region-or-industry>/*.yaml` is auto-discovered by the CLI, Studio gallery, MCP server, and CI JSON Schema verifier with zero Go or React edits. Add 1 YAML template + 1 JSON fixture under `templates/fixtures/`, run `make test-fixtures`, and open a PR to bring your industry or country into Tapis. External packs can also be loaded via `TAPIS_TEMPLATE_DIRS` or installed directly via `tapis init --from https://.../pipeline.yaml`.
 
 ### Option 4: Enable a Real VLM (BYOK) & Optional Self-Hosted Auth Lock
 
@@ -143,7 +161,7 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 # Option C: OpenAI / OpenRouter / local Ollama (auto-rasterizes PDFs via pdftoppm or pure-Go text fallback)
 export TAPIS_API_BASE="https://api.openai.com/v1"
 export TAPIS_API_KEY="sk-..."
-export TAPIS_MODEL="gpt-4o-mini"
+export TAPIS_MODEL="gpt-6-luna"
 
 # Optional: Encrypt stored BYOK keys at rest in SQLite with AES-256-GCM
 # export TAPIS_MASTER_KEY="replace-with-strong-32-char-master-key"
@@ -264,7 +282,7 @@ See [docs/architecture.md](docs/architecture.md) for the full state machine, sto
 ```text
 cmd/tapis/            Minimalist CLI entrypoint (up, templates, init, validate, test, ingest, eval, version)
 schemas/              JSON Schema (pipeline.schema.json) for VS Code / Cursor YAML autocomplete
-templates/            18 auto-discovered global templates (AR, BR, EU, JP, KR, MY, SA, SG, US, Global) + 18/18 fixtures
+templates/            23 auto-discovered cross-industry & regional templates (Manufacturing, Insurance, Construction, Logistics, Real Estate, Legal, Global/Regional Finance) + 23/23 fixtures
 internal/textnorm/    Shared zero-dependency Unicode numeral folding and global locale number parser
 internal/expr/        Sandboxed Google CEL compiler & evaluator (CostLimit + financial/IBAN/Luhn/weighted_sum helpers)
 internal/netguard/    SSRF-safe outbound HTTP client (blocks IMDS/private ranges, disables unsafe redirects)
@@ -289,9 +307,9 @@ examples/             Starter YAML pipelines + ready-to-run integration stacks
 
 ## Contributing
 
-Contributions are very welcome! Whether you want to add a regional/industry workflow template under `templates/`, build a new Sink/Source plugin, improve the review UI, or challenge Tapis with a notoriously messy document sample, please read [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions are very welcome! The fastest way to contribute is adding a new industry or regional workflow template (1 YAML file + 1 JSON fixture, zero Go code required) under `templates/`, or building a new Sink/Source plugin, improving the review UI, or challenging Tapis with a notoriously messy document sample. See [CONTRIBUTING.md](CONTRIBUTING.md) for the 3-step template PR checklist.
 
-Have a gnarly invoice, skewed photo, or multilingual receipt? Open a [Hard Document Challenge](.github/ISSUE_TEMPLATE/hard_document.yml) issue.
+Want to request a workflow for your industry or country? Open a [Template Request](.github/ISSUE_TEMPLATE/template_request.yml) or a [Hard Document Challenge](.github/ISSUE_TEMPLATE/hard_document.yml) issue.
 
 ## License
 
