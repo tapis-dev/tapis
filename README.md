@@ -259,8 +259,9 @@ See [docs/architecture.md](docs/architecture.md) for the full state machine, sto
 ```text
 cmd/tapis/            Minimalist CLI entrypoint (up, templates, init, validate, test, ingest, eval, version)
 schemas/              JSON Schema (pipeline.schema.json) for VS Code / Cursor YAML autocomplete
-templates/            12 embedded global, APAC, EU, and logistics YAML templates + 12/12 fixtures
-internal/expr/        Sandboxed Google CEL compiler & evaluator (CostLimit + financial/IBAN/Luhn helpers)
+templates/            18 auto-discovered global templates (AR, BR, EU, JP, KR, MY, SA, SG, US, Global) + 18/18 fixtures
+internal/textnorm/    Shared zero-dependency Unicode numeral folding and global locale number parser
+internal/expr/        Sandboxed Google CEL compiler & evaluator (CostLimit + financial/IBAN/Luhn/weighted_sum helpers)
 internal/netguard/    SSRF-safe outbound HTTP client (blocks IMDS/private ranges, disables unsafe redirects)
 internal/plugin/      Public Go interfaces: Source, Extractor, Validator, Sink
 internal/pipeline/    YAML pipeline parser, schema verifier, and idempotency key renderer

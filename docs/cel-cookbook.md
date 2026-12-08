@@ -31,7 +31,9 @@ Every expression receives a single root variable: `doc` (`map<string, dyn>` cont
 | `iban_valid(iban)` | `(string) -> bool` | Validates ISO 13616 Mod-97 IBAN checksum and length |
 | `luhn_valid(digits)` | `(string) -> bool` | Validates Luhn check digit (cards, national/payment IDs) |
 | `qr_contains(doc, substr)` | `(map, string) -> bool` | Case-insensitive substring check across decoded `_qr_codes` |
-| `digit_at(str, idx)` | `(string, int) -> int` | Extracts the `idx`-th ASCII digit (`0`–`9`, `-1` if out of range) for any country's weighted national/tax ID checksum (e.g. Japan NTA Mod-9, Korea NTS 10-digit BRN) |
+| `digit_at(str, idx)` | `(string, int) -> int` | Extracts the `idx`-th digit (`0`..`9`, `-1` if out of range) after folding regional Unicode numerals (Fullwidth, Arabic-Indic, Persian, Thai, Devanagari, Bengali) |
+| `digits_only(str)` | `(string) -> string` | Folds regional Unicode numerals and strips all non-digit characters (`30-71234567-1` -> `"30712345671"`) |
+| `weighted_sum(str, weights)` | `(string, list<int>) -> int` | Computes the weighted digit dot-product over extracted digits (pass weight `0` to skip leading check digits) for any country's Mod-11 / Mod-10 / Mod-9 tax ID checksum (Argentina CUIT, Brazil CNPJ, Japan NTA Mod-9, Korea BRN, Poland NIP, Chile RUT, Australia ABN) |
 
 ---
 
@@ -132,7 +134,30 @@ routing:
       message: "Contracts >= $50k or with auto-renewal require legal/finance review"
 ```
 
-### 9. Testing CEL Expressions Deterministically
+### 9. National Tax ID Checksums (`weighted_sum` + `digits_only`)
+
+Verify Argentina CUIT (Mod-11), Brazil CNPJ (dual Mod-11), Japan Corporate Number (Mod-9), or any weighted national ID purely in YAML:
+
+```yaml
+# Argentina CUIT Mod-11 (weights [5,4,3,2,7,6,5,4,3,2])
+- name: ar_issuer_cuit_mod11
+  type: expr
+  field: issuer_cuit
+  expr: >-
+    size(digits_only(get_str(doc, "issuer_cuit"))) == 11 &&
+    ((weighted_sum(get_str(doc, "issuer_cuit"), [5,4,3,2,7,6,5,4,3,2]) % 11 == 0 ? 0 :
+      (weighted_sum(get_str(doc, "issuer_cuit"), [5,4,3,2,7,6,5,4,3,2]) % 11 == 1 ? 9 :
+      11 - (weighted_sum(get_str(doc, "issuer_cuit"), [5,4,3,2,7,6,5,4,3,2]) % 11)))
+      == digit_at(get_str(doc, "issuer_cuit"), 10))
+
+# Japan NTA Corporate Number Mod-9 (weight 0 skips leading check digit at index 0)
+- name: jp_corporate_number_mod9
+  type: expr
+  field: registration_number
+  expr: 'digit_at(get_str(doc, "registration_number"), 0) == 9 - (weighted_sum(get_str(doc, "registration_number"), [0,2,1,2,1,2,1,2,1,2,1,2,1]) % 9)'
+```
+
+### 10. Testing CEL Expressions Deterministically
 
 Create a JSON fixture suite and run `tapis test --fixture` in CI:
 
@@ -140,4 +165,4 @@ Create a JSON fixture suite and run `tapis test --fixture` in CI:
 tapis test --pipeline ./my_pipeline.yaml --fixture ./my_fixture.json
 ```
 
-See [`templates/fixtures/`](../templates/fixtures/) for 12 complete pass/fail/trigger fixture examples.
+See [`templates/fixtures/`](../templates/fixtures/) for 18 complete pass/fail/trigger/normalization fixture suites.

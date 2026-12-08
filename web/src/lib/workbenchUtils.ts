@@ -41,6 +41,20 @@ const ACRONYM_MAP: Record<string, string> = {
   iban: "IBAN",
   sst: "SST",
   gst: "GST",
+  iva: "IVA",
+  icms: "ICMS",
+  cuit: "CUIT",
+  cae: "CAE",
+  cnpj: "CNPJ",
+  cpf: "CPF",
+  nfe: "NF-e",
+  ein: "EIN",
+  zatca: "ZATCA",
+  afip: "AFIP",
+  abn: "ABN",
+  nip: "NIP",
+  rfc: "RFC",
+  cfdi: "CFDI",
   po: "PO",
   do: "DO",
   bl: "B/L",
@@ -87,7 +101,33 @@ export function humanizeField(name: string): string {
 export function toNum(v: unknown): number {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
   if (typeof v === "string") {
-    const n = Number(v.replace(/,/g, "").trim());
+    let s = v
+      .trim()
+      .replace(/[\u00A0\u202F\u2009\u2007\u3000\s'\u2019]/g, "")
+      .replace(/\u2212/g, "-")
+      .replace(/\u066B/g, ".")
+      .replace(/\u066C/g, ",");
+    if (!s) return 0;
+    const dotCount = (s.match(/\./g) ?? []).length;
+    const commaCount = (s.match(/,/g) ?? []).length;
+    if (dotCount > 0 && commaCount > 0) {
+      s = s.lastIndexOf(",") > s.lastIndexOf(".")
+        ? s.replace(/\./g, "").replace(",", ".")
+        : s.replace(/,/g, "");
+    } else if (commaCount > 1) {
+      s = s.replace(/,/g, "");
+    } else if (commaCount === 1) {
+      const [intPart, fracPart] = s.split(",");
+      s = fracPart.length === 3 && intPart !== "" && intPart !== "0" && intPart !== "-0"
+        ? `${intPart}${fracPart}`
+        : `${intPart}.${fracPart}`;
+    } else if (dotCount > 1) {
+      const parts = s.split(".");
+      if (parts.slice(1).every((p) => p.length === 3)) {
+        s = parts.join("");
+      }
+    }
+    const n = Number(s);
     return Number.isFinite(n) ? n : 0;
   }
   return 0;
@@ -114,8 +154,8 @@ export function isModifiedValue(a: unknown, b: unknown): boolean {
     return false;
   }
   if (typeof a === "number" || typeof b === "number") {
-    const na = Number(String(a ?? "").replace(/,/g, "").trim());
-    const nb = Number(String(b ?? "").replace(/,/g, "").trim());
+    const na = toNum(a);
+    const nb = toNum(b);
     if (Number.isFinite(na) && Number.isFinite(nb) && Math.abs(na - nb) < 1e-9) {
       return false;
     }

@@ -96,20 +96,7 @@ validators:
     field: registration_number
     expr: >-
       digit_at(get_str(doc, "registration_number"), 0) ==
-      9 - ((
-        digit_at(get_str(doc, "registration_number"), 1)*2 +
-        digit_at(get_str(doc, "registration_number"), 2)*1 +
-        digit_at(get_str(doc, "registration_number"), 3)*2 +
-        digit_at(get_str(doc, "registration_number"), 4)*1 +
-        digit_at(get_str(doc, "registration_number"), 5)*2 +
-        digit_at(get_str(doc, "registration_number"), 6)*1 +
-        digit_at(get_str(doc, "registration_number"), 7)*2 +
-        digit_at(get_str(doc, "registration_number"), 8)*1 +
-        digit_at(get_str(doc, "registration_number"), 9)*2 +
-        digit_at(get_str(doc, "registration_number"), 10)*1 +
-        digit_at(get_str(doc, "registration_number"), 11)*2 +
-        digit_at(get_str(doc, "registration_number"), 12)*1
-      ) % 9)
+      9 - (weighted_sum(get_str(doc, "registration_number"), [0,2,1,2,1,2,1,2,1,2,1,2,1]) % 9)
     message: "Japanese Corporate Number failed NTA Mod-9 check digit verification"
 
   - name: jp_mixed_consumption_tax_check

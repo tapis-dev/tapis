@@ -64,6 +64,7 @@ Extract fields matching the exact schema below. Return ONLY valid JSON (no markd
 - "data": object matching the schema
 - "confidences": object mapping each top-level schema field name to a float between 0.0 and 1.0
 - "bounding_boxes": optional object mapping field names to normalized coordinates {"page":1,"x":0.0,"y":0.0,"width":0.0,"height":0.0} (all values 0.0 to 1.0)
+- Preserve original script/language for string fields (e.g. Arabic, Japanese, Korean, Spanish, accented Latin); for number fields return plain numeric values or exact printed amounts, and for date fields prefer ISO YYYY-MM-DD when unambiguous.
 
 Schema:
 %s

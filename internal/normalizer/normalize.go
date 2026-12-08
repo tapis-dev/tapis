@@ -10,72 +10,166 @@ import (
 	"unicode"
 
 	"github.com/tapis-dev/tapis/internal/pipeline"
+	"github.com/tapis-dev/tapis/internal/textnorm"
 )
 
 var (
 	dmyNumericRe   = regexp.MustCompile(`^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2}|\d{4})$`)
 	ymdSlashRe     = regexp.MustCompile(`^(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})$`)
 	isoDateRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	cjkDateRe      = regexp.MustCompile(`^(\d{4})\s*[년年]\s*(\d{1,2})\s*[월月]\s*(\d{1,2})\s*[일日]?$`)
+	cjkDateRe      = regexp.MustCompile(`^(\d{2,4})\s*[년年]\s*(\d{1,2})\s*[월月]\s*(\d{1,2})\s*[일日]?$`)
+	rocDateRe      = regexp.MustCompile(`^(?:中華民國|中華民国|民國|民国|(?i)ROC)\s*(\d{1,3})\s*(?:年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?|[/.\-](\d{1,2})[/.\-](\d{1,2}))$`)
 	jpEraKanjiRe   = regexp.MustCompile(`^(令和|平成|昭和)\s*(元|\d{1,2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?$`)
 	jpEraShortRe   = regexp.MustCompile(`^(?i)([RHS])\s*(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{1,2})$`)
-	dmyWordRe      = regexp.MustCompile(`(?i)^(\d{1,2})(?:st|nd|rd|th)?[\s\-/.]+([a-z]+)[\s\-/.,]+(\d{2}|\d{4})$`)
-	mdyWordRe      = regexp.MustCompile(`(?i)^([a-z]+)[\s.\-]+(\d{1,2})(?:st|nd|rd|th)?[,\s]+(\d{2}|\d{4})$`)
+	vnDateRe       = regexp.MustCompile(`(?i)^(?:ngày\s*)?(\d{1,2})\s*tháng\s*(\d{1,2})\s*năm\s*(\d{4})$`)
+	dmyWordRe      = regexp.MustCompile(`(?i)^(\d{1,2})(?:st|nd|rd|th|er|º|°)?\.?(?:\s+(?:de|del|of))?[\s\-/.,]+([\p{L}\p{M}]+(?:\.[\p{L}\p{M}]+\.?|\.)?)(?:\s+(?:de|del|of))?[\s\-/.,]+(?:พ\.ศ\.?\s*)?(\d{2}|\d{4})$`)
+	mdyWordRe      = regexp.MustCompile(`(?i)^([\p{L}\p{M}]+(?:\.[\p{L}\p{M}]+\.?|\.)?)[\s.\-]+(\d{1,2})(?:st|nd|rd|th|er|º|°)?[,\s]+(?:พ\.ศ\.?\s*)?(\d{2}|\d{4})$`)
 	trailingTimeRe = regexp.MustCompile(`(?i)(?:T|\s+)\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:AM|PM|UTC|GMT|Z|[+-]\d{2}:?\d{2}))?$`)
 )
 
-// Malay + English month abbreviations/names mapped to 1..12.
+// levantineMonthReplacer folds two-word Arabic/Levantine month names into single-word tokens
+// prior to word-date regex matching.
+var levantineMonthReplacer = strings.NewReplacer(
+	"كانون الثاني", "يناير",
+	"تشرين الأول", "أكتوبر",
+	"تشرين الثاني", "نوفمبر",
+	"كانون الأول", "ديسمبر",
+	"شباط", "فبراير",
+	"آذار", "مارس",
+	"نيسان", "أبريل",
+	"أيار", "مايو",
+	"حزيران", "يونيو",
+	"تموز", "يوليو",
+	"آب", "أغسطس",
+	"أيلول", "سبتمبر",
+)
+
+// Global month abbreviations and names mapped to 1..12:
+// English, Malay/Indonesian, Spanish, Portuguese, French, German, Italian, Dutch,
+// Polish, Turkish, Thai, and Arabic Gregorian.
 var monthLookup = map[string]time.Month{
+	// January
 	"jan": time.January, "january": time.January, "januari": time.January,
+	"ene": time.January, "enero": time.January,
+	"janeiro": time.January, "janvier": time.January, "janv": time.January,
+	"januar": time.January, "gen": time.January, "gennaio": time.January,
+	"sty": time.January, "styczeń": time.January, "stycznia": time.January,
+	"oca": time.January, "ocak": time.January,
+	"ม.ค": time.January, "มกราคม": time.January,
+	"يناير": time.January,
+
+	// February
 	"feb": time.February, "february": time.February, "februari": time.February,
-	"mar": time.March, "march": time.March, "mac": time.March,
+	"febrero": time.February, "fev": time.February, "fevereiro": time.February,
+	"fév": time.February, "févr": time.February, "février": time.February, "fevrier": time.February,
+	"februar": time.February, "febbraio": time.February,
+	"lut": time.February, "luty": time.February, "lutego": time.February,
+	"şub": time.February, "sub": time.February, "şubat": time.February, "subat": time.February,
+	"ก.พ": time.February, "กุมภาพันธ์": time.February,
+	"فبراير": time.February,
+
+	// March
+	"mar": time.March, "march": time.March, "mac": time.March, "maret": time.March,
+	"marzo": time.March, "março": time.March, "marco": time.March, "mars": time.March,
+	"mär": time.March, "märz": time.March, "marz": time.March, "mrz": time.March,
+	"maart": time.March, "mrt": time.March,
+	"marzec": time.March, "marca": time.March,
+	"mart": time.March,
+	"มี.ค": time.March, "มีนาคม": time.March,
+	"مارس": time.March,
+
+	// April
 	"apr": time.April, "april": time.April,
-	"may": time.May, "mei": time.May,
-	"jun": time.June, "june": time.June,
-	"jul": time.July, "july": time.July, "julai": time.July,
+	"abr": time.April, "abril": time.April,
+	"avr": time.April, "avril": time.April,
+	"aprile": time.April,
+	"kwi": time.April, "kwiecień": time.April, "kwietnia": time.April,
+	"nis": time.April, "nisan": time.April,
+	"เม.ย": time.April, "เมษายน": time.April,
+	"أبريل": time.April, "ابريل": time.April,
+
+	// May
+	"may": time.May, "mei": time.May, "mayo": time.May, "mai": time.May, "maio": time.May,
+	"mag": time.May, "maggio": time.May,
+	"maj": time.May, "maja": time.May,
+	"mayıs": time.May, "mayis": time.May,
+	"พ.ค": time.May, "พฤษภาคม": time.May,
+	"مايو": time.May,
+
+	// June
+	"jun": time.June, "june": time.June, "juni": time.June, "junio": time.June, "junho": time.June,
+	"juin": time.June, "giu": time.June, "giugno": time.June,
+	"cze": time.June, "czerwiec": time.June, "czerwca": time.June,
+	"haz": time.June, "haziran": time.June,
+	"มิ.ย": time.June, "มิถุนายน": time.June,
+	"يونيو": time.June,
+
+	// July
+	"jul": time.July, "july": time.July, "julai": time.July, "juli": time.July,
+	"julio": time.July, "julho": time.July, "juil": time.July, "juillet": time.July,
+	"lug": time.July, "luglio": time.July,
+	"lip": time.July, "lipiec": time.July, "lipca": time.July,
+	"tem": time.July, "temmuz": time.July,
+	"ก.ค": time.July, "กรกฎาคม": time.July,
+	"يوليو": time.July,
+
+	// August
 	"aug": time.August, "august": time.August, "ogos": time.August, "ogo": time.August,
+	"agu": time.August, "agustus": time.August,
+	"ago": time.August, "agosto": time.August,
+	"aoû": time.August, "août": time.August, "aout": time.August,
+	"augustus": time.August,
+	"sie": time.August, "sierpień": time.August, "sierpnia": time.August,
+	"ağu": time.August, "agu.": time.August, "ağustos": time.August, "agustos": time.August,
+	"ส.ค": time.August, "สิงหาคม": time.August,
+	"أغسطس": time.August, "اغسطس": time.August,
+
+	// September
 	"sep": time.September, "sept": time.September, "september": time.September,
+	"set": time.September, "septiembre": time.September, "setembro": time.September,
+	"septembre": time.September, "settembre": time.September,
+	"wrz": time.September, "wrzesień": time.September, "września": time.September,
+	"eyl": time.September, "eylül": time.September, "eylul": time.September,
+	"ก.ย": time.September, "กันยายน": time.September,
+	"سبتمبر": time.September,
+
+	// October
 	"oct": time.October, "october": time.October, "okt": time.October, "oktober": time.October,
-	"nov": time.November, "november": time.November,
+	"octubre": time.October, "out": time.October, "outubro": time.October,
+	"octobre": time.October, "ott": time.October, "ottobre": time.October,
+	"paź": time.October, "paz": time.October, "październik": time.October, "października": time.October,
+	"eki": time.October, "ekim": time.October,
+	"ต.ค": time.October, "ตุลาคม": time.October,
+	"أكتوبر": time.October, "اكتوبر": time.October,
+
+	// November
+	"nov": time.November, "november": time.November, "noviembre": time.November,
+	"novembro": time.November, "novembre": time.November,
+	"lis": time.November, "listopad": time.November, "listopada": time.November,
+	"kas": time.November, "kasım": time.November, "kasim": time.November,
+	"พ.ย": time.November, "พฤศจิกายน": time.November,
+	"نوفمبر": time.November,
+
+	// December
 	"dec": time.December, "december": time.December, "dis": time.December, "disember": time.December,
+	"des": time.December, "desember": time.December,
+	"dic": time.December, "diciembre": time.December, "dez": time.December, "dezembro": time.December,
+	"déc": time.December, "décembre": time.December, "decembre": time.December,
+	"dezember": time.December, "dicembre": time.December,
+	"gru": time.December, "grudzień": time.December, "grudnia": time.December,
+	"ara": time.December, "aralık": time.December, "aralik": time.December,
+	"ธ.ค": time.December, "ธันวาคม": time.December,
+	"ديسمبر": time.December,
 }
 
 // SupportedOps lists all declarative normalizers allowed in schema.<field>.normalize.
-var SupportedOps = map[string]bool{
-	"trim":            true,
-	"uppercase":       true,
-	"lowercase":       true,
-	"nfkc":            true,
-	"strip_spaces":    true,
-	"strip_non_alnum": true,
-	"currency_code":   true,
-	"date_to_iso":     true,
-	"date_dmy_to_iso": true,
-	"number_clean":    true,
-	"round2":          true,
-	"round_5sen":      true,
-}
+var SupportedOps = textnorm.SupportedNormalizeOps
 
-// FoldFullwidth converts Unicode fullwidth ASCII digits, letters, punctuation,
-// yen/won symbols, and ideographic spaces (U+3000) into standard halfwidth forms.
+// FoldFullwidth converts Unicode fullwidth ASCII, NBSP/ideographic spaces, regional
+// decimal digits (Arabic-Indic, Persian, Thai, Devanagari, Bengali), and Unicode minus
+// into standard halfwidth ASCII equivalents.
 func FoldFullwidth(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		switch {
-		case r == '\u3000':
-			b.WriteByte(' ')
-		case r >= 0xFF01 && r <= 0xFF5E:
-			b.WriteRune(r - 0xFEE0)
-		case r == '\uFFE5': // fullwidth Yen ￥
-			b.WriteRune('¥')
-		case r == '\uFFE6': // fullwidth Won ￦
-			b.WriteRune('₩')
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return textnorm.FoldUnicodeText(s)
 }
 
 // Apply returns a shallow-cloned map with all schema-declared field normalizers applied.
@@ -152,12 +246,20 @@ func applyOps(val any, fieldType string, ops []string) any {
 				}
 			}
 			cur = b.String()
+		case "digits_only":
+			cur = textnorm.DigitsOnly(fmt.Sprint(cur))
 		case "currency_code":
 			cur = NormalizeCurrency(fmt.Sprint(cur))
 		case "date_dmy_to_iso", "date_to_iso":
 			cur = NormalizeDMYToISO(fmt.Sprint(cur))
+		case "date_mdy_to_iso":
+			cur = NormalizeMDYToISO(fmt.Sprint(cur))
 		case "number_clean":
 			if f, ok := CleanNumber(cur); ok {
+				cur = f
+			}
+		case "number_clean_eu":
+			if f, ok := CleanNumberEU(cur); ok {
 				cur = f
 			}
 		case "round2":
@@ -178,7 +280,8 @@ func applyOps(val any, fieldType string, ops []string) any {
 	return cur
 }
 
-// NormalizeCurrency maps common global symbols and names to ISO 4217 codes.
+// NormalizeCurrency maps common global symbols and names across Americas, Europe,
+// Middle East & Africa, and Asia-Pacific to ISO 4217 codes.
 func NormalizeCurrency(raw string) string {
 	s := strings.ToUpper(strings.TrimSpace(FoldFullwidth(raw)))
 	s = strings.Trim(s, ".:")
@@ -188,40 +291,108 @@ func NormalizeCurrency(raw string) string {
 	s = strings.Trim(s, "()")
 	s = strings.TrimSpace(s)
 	switch s {
+	// Asia-Pacific
 	case "RM", "MYR", "MYR (RM)", "RINGGIT", "MALAYSIAN RINGGIT":
 		return "MYR"
 	case "S$", "SG$", "SGD", "SINGAPORE DOLLAR":
 		return "SGD"
-	case "US$", "$", "USD", "US DOLLAR":
-		return "USD"
-	case "€", "EUR", "EURO":
-		return "EUR"
-	case "£", "GBP":
-		return "GBP"
-	case "A$", "AU$", "AUD":
+	case "A$", "AU$", "AUD", "AUSTRALIAN DOLLAR":
 		return "AUD"
-	case "CA$", "CAD":
-		return "CAD"
+	case "NZ$", "NZD", "NEW ZEALAND DOLLAR":
+		return "NZD"
 	case "¥", "円", "YEN", "JPY", "JAPANESE YEN":
 		return "JPY"
 	case "₩", "원", "WON", "KRW", "KOREAN WON":
 		return "KRW"
-	case "RMB", "CNY", "元":
+	case "RMB", "CNY", "元", "人民币", "YUAN":
 		return "CNY"
 	case "HK$", "HKD":
 		return "HKD"
-	case "NT$", "TWD":
+	case "NT$", "NTD", "TWD":
 		return "TWD"
-	case "฿", "THB":
+	case "฿", "บาท", "BAHT", "THB":
 		return "THB"
-	case "RP", "IDR":
+	case "RP", "RUPIAH", "IDR":
 		return "IDR"
-	case "₫", "VND":
+	case "₫", "Đ", "VNĐ", "DONG", "VND":
 		return "VND"
-	case "₱", "PHP":
+	case "₱", "PHP", "PHILIPPINE PESO":
 		return "PHP"
-	case "₹", "INR":
+	case "₹", "RS", "INR", "RUPEE", "INDIAN RUPEE":
 		return "INR"
+	case "PKR":
+		return "PKR"
+	case "৳", "TK", "BDT", "TAKA":
+		return "BDT"
+
+	// Americas
+	case "US$", "$", "USD", "US DOLLAR":
+		return "USD"
+	case "CA$", "C$", "CAD", "CANADIAN DOLLAR":
+		return "CAD"
+	case "AR$", "$AR", "ARS", "PESO ARGENTINO", "ARGENTINE PESO":
+		return "ARS"
+	case "R$", "BRL", "REAL", "REAIS", "BRAZILIAN REAL":
+		return "BRL"
+	case "MX$", "MXN", "PESO MEXICANO", "MEXICAN PESO":
+		return "MXN"
+	case "CL$", "CLP", "PESO CHILENO":
+		return "CLP"
+	case "CO$", "COP", "PESO COLOMBIANO":
+		return "COP"
+	case "S/", "S/.", "PEN", "SOL", "SOLES":
+		return "PEN"
+	case "$U", "UYU":
+		return "UYU"
+
+	// Europe
+	case "€", "EUR", "EURO":
+		return "EUR"
+	case "£", "GBP", "POUND", "POUND STERLING":
+		return "GBP"
+	case "CHF", "SFR", "FR", "SWISS FRANC":
+		return "CHF"
+	case "ZŁ", "ZL", "PLN", "ZLOTY":
+		return "PLN"
+	case "KČ", "KC", "CZK", "KORUNA":
+		return "CZK"
+	case "SEK", "NOK", "DKK":
+		return s
+	case "FT", "HUF", "FORINT":
+		return "HUF"
+	case "LEI", "RON":
+		return "RON"
+	case "₺", "TL", "TRY", "TURKISH LIRA":
+		return "TRY"
+	case "₽", "РУБ", "RUB", "RUBLE":
+		return "RUB"
+	case "₴", "ГРН", "UAH", "HRYVNIA":
+		return "UAH"
+
+	// Middle East & Africa
+	case "SAR", "SR", "ر.س", "ريال", "﷼", "SAUDI RIYAL":
+		return "SAR"
+	case "AED", "DHS", "DH", "د.إ", "درهم", "UAE DIRHAM":
+		return "AED"
+	case "QAR", "ر.ق":
+		return "QAR"
+	case "KWD", "د.ك":
+		return "KWD"
+	case "BHD", "د.ب":
+		return "BHD"
+	case "OMR", "ر.ع":
+		return "OMR"
+	case "EGP", "E£", "ج.م":
+		return "EGP"
+	case "₪", "ILS", "NIS", "SHEKEL":
+		return "ILS"
+	case "ZAR", "RAND", "SOUTH AFRICAN RAND":
+		return "ZAR"
+	case "₦", "NGN", "NAIRA":
+		return "NGN"
+	case "KES", "KSH":
+		return "KES"
+
 	default:
 		if strings.HasPrefix(s, "RM") && len(s) <= 4 {
 			return "MYR"
@@ -233,25 +404,58 @@ func NormalizeCurrency(raw string) string {
 	}
 }
 
-// NormalizeDMYToISO converts ISO, DD/MM/YYYY, YYYY/MM/DD, CJK (YYYY年M月D日 / YYYY년 M월 D일),
-// Japanese Imperial Era (令和/平成/昭和), timestamps, and English/Malay month dates to YYYY-MM-DD.
+// NormalizeDMYToISO converts ISO, DD/MM/YYYY (with unambiguous MM/DD/YYYY fallback),
+// YYYY/MM/DD, CJK, Japanese Imperial Era (令和/平成/昭和), Taiwan ROC Minguo (民國),
+// Thai Buddhist Era (พ.ศ.), Vietnamese, Arabic, and multilingual word dates to YYYY-MM-DD.
 func NormalizeDMYToISO(raw string) string {
+	return normalizeDateToISO(raw, false)
+}
+
+// NormalizeMDYToISO converts US/North American MM/DD/YYYY (with unambiguous DD/MM/YYYY fallback),
+// ISO, YYYY/MM/DD, CJK/regional calendars, and multilingual word dates to YYYY-MM-DD.
+func NormalizeMDYToISO(raw string) string {
+	return normalizeDateToISO(raw, true)
+}
+
+func normalizeDateToISO(raw string, preferMDY bool) string {
 	s := strings.TrimSpace(FoldFullwidth(raw))
 	if s == "" {
 		return s
 	}
 	s = strings.TrimSpace(trailingTimeRe.ReplaceAllString(s, ""))
 	if isoDateRe.MatchString(s) {
-		if _, err := time.Parse("2006-01-02", s); err == nil {
-			return s
+		parts := strings.Split(s, "-")
+		yr, _ := strconv.Atoi(parts[0])
+		mon, _ := strconv.Atoi(parts[1])
+		day, _ := strconv.Atoi(parts[2])
+		if iso, ok := validISODate(normalizeCalendarYear(yr), mon, day); ok {
+			return iso
 		}
 		return raw
+	}
+	if m := rocDateRe.FindStringSubmatch(s); len(m) == 6 {
+		rocYr, _ := strconv.Atoi(m[1])
+		monStr, dayStr := m[2], m[3]
+		if monStr == "" {
+			monStr, dayStr = m[4], m[5]
+		}
+		mon, _ := strconv.Atoi(monStr)
+		day, _ := strconv.Atoi(dayStr)
+		if rocYr >= 1 && rocYr <= 250 {
+			if iso, ok := validISODate(rocYr+1911, mon, day); ok {
+				return iso
+			}
+		}
 	}
 	if m := cjkDateRe.FindStringSubmatch(s); len(m) == 4 {
 		yr, _ := strconv.Atoi(m[1])
 		mon, _ := strconv.Atoi(m[2])
 		day, _ := strconv.Atoi(m[3])
-		if iso, ok := validISODate(yr, mon, day); ok {
+		if yr >= 1 && yr <= 250 {
+			// Bare 2-3 digit year in CJK format (e.g. "115年12月8日" Taiwan ROC Minguo).
+			yr += 1911
+		}
+		if iso, ok := validISODate(normalizeCalendarYear(yr), mon, day); ok {
 			return iso
 		}
 	}
@@ -278,67 +482,99 @@ func NormalizeDMYToISO(raw string) string {
 			}
 		}
 	}
+	if m := vnDateRe.FindStringSubmatch(s); len(m) == 4 {
+		day, _ := strconv.Atoi(m[1])
+		mon, _ := strconv.Atoi(m[2])
+		yr, _ := strconv.Atoi(m[3])
+		if iso, ok := validISODate(normalizeCalendarYear(yr), mon, day); ok {
+			return iso
+		}
+	}
 	if m := ymdSlashRe.FindStringSubmatch(s); len(m) == 4 {
 		yr, _ := strconv.Atoi(m[1])
 		mon, _ := strconv.Atoi(m[2])
 		day, _ := strconv.Atoi(m[3])
-		if day >= 1 && day <= 31 && mon >= 1 && mon <= 12 {
-			t := time.Date(yr, time.Month(mon), day, 0, 0, 0, 0, time.UTC)
-			if t.Day() == day && int(t.Month()) == mon {
-				return t.Format("2006-01-02")
-			}
+		if iso, ok := validISODate(normalizeCalendarYear(yr), mon, day); ok {
+			return iso
 		}
 	}
 	if m := dmyNumericRe.FindStringSubmatch(s); len(m) == 4 {
-		day, _ := strconv.Atoi(m[1])
-		mon, _ := strconv.Atoi(m[2])
+		first, _ := strconv.Atoi(m[1])
+		second, _ := strconv.Atoi(m[2])
 		yr, _ := strconv.Atoi(m[3])
 		if yr < 100 {
 			yr += 2000
 		}
-		if day >= 1 && day <= 31 && mon >= 1 && mon <= 12 {
-			t := time.Date(yr, time.Month(mon), day, 0, 0, 0, 0, time.UTC)
-			if t.Day() == day && int(t.Month()) == mon {
-				return t.Format("2006-01-02")
+		yr = normalizeCalendarYear(yr)
+		if preferMDY {
+			// Try MM/DD/YYYY first, then unambiguous DD/MM/YYYY when first > 12.
+			if iso, ok := validISODate(yr, first, second); ok {
+				return iso
+			}
+			if first > 12 && second <= 12 {
+				if iso, ok := validISODate(yr, second, first); ok {
+					return iso
+				}
+			}
+		} else {
+			// Try DD/MM/YYYY first, then unambiguous MM/DD/YYYY when second > 12.
+			if iso, ok := validISODate(yr, second, first); ok {
+				return iso
+			}
+			if second > 12 && first <= 12 {
+				if iso, ok := validISODate(yr, first, second); ok {
+					return iso
+				}
 			}
 		}
 	}
-	if m := dmyWordRe.FindStringSubmatch(s); len(m) == 4 {
+
+	wordInput := levantineMonthReplacer.Replace(s)
+	if m := dmyWordRe.FindStringSubmatch(wordInput); len(m) == 4 {
 		day, _ := strconv.Atoi(m[1])
-		mon, ok := monthLookup[strings.ToLower(m[2])]
+		mon, ok := lookupMonth(m[2])
 		yr, _ := strconv.Atoi(m[3])
 		if yr < 100 {
 			yr += 2000
 		}
-		if ok && day >= 1 && day <= 31 {
-			t := time.Date(yr, mon, day, 0, 0, 0, 0, time.UTC)
-			if t.Day() == day && t.Month() == mon {
-				return t.Format("2006-01-02")
+		if ok {
+			if iso, valid := validISODate(normalizeCalendarYear(yr), int(mon), day); valid {
+				return iso
 			}
 		}
 	}
-	if m := mdyWordRe.FindStringSubmatch(s); len(m) == 4 {
-		mon, ok := monthLookup[strings.ToLower(m[1])]
+	if m := mdyWordRe.FindStringSubmatch(wordInput); len(m) == 4 {
+		mon, ok := lookupMonth(m[1])
 		day, _ := strconv.Atoi(m[2])
 		yr, _ := strconv.Atoi(m[3])
 		if yr < 100 {
 			yr += 2000
 		}
-		if ok && day >= 1 && day <= 31 {
-			t := time.Date(yr, mon, day, 0, 0, 0, 0, time.UTC)
-			if t.Day() == day && t.Month() == mon {
-				return t.Format("2006-01-02")
+		if ok {
+			if iso, valid := validISODate(normalizeCalendarYear(yr), int(mon), day); valid {
+				return iso
 			}
 		}
 	}
 	return s
 }
 
-var currencyTokens = []string{
-	"MYR", "SGD", "USD", "EUR", "GBP", "AUD", "CAD", "JPY", "KRW", "CNY", "RMB",
-	"HKD", "TWD", "THB", "IDR", "VND", "PHP", "INR",
-	"SG$", "US$", "AU$", "CA$", "HK$", "NT$", "RM", "RP", "S$", "A$",
-	"$", "€", "£", "¥", "₩", "฿", "₫", "₱", "₹", "円", "원", "元",
+func lookupMonth(raw string) (time.Month, bool) {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	if m, ok := monthLookup[key]; ok {
+		return m, true
+	}
+	key = strings.TrimRight(key, ".")
+	m, ok := monthLookup[key]
+	return m, ok
+}
+
+// normalizeCalendarYear converts Thai Buddhist Era years (2443..2700, Gregorian + 543) to Gregorian.
+func normalizeCalendarYear(yr int) int {
+	if yr >= 2443 && yr <= 2700 {
+		return yr - 543
+	}
+	return yr
 }
 
 func validISODate(yr, mon, day int) (string, bool) {
@@ -368,74 +604,16 @@ func jpEraToGregorian(era string, year int) (int, bool) {
 	}
 }
 
-// CleanNumber parses formatted monetary strings like "RM 1,240.50", "-RM 50.00", "(1,240.50)", or "500.00 MYR".
+// CleanNumber parses formatted monetary strings across Anglo, EU/LATAM, French, Swiss,
+// Indian, CJK, and Arabic-Indic conventions.
 func CleanNumber(v any) (float64, bool) {
-	switch x := v.(type) {
-	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return 0, false
-		}
-		return x, true
-	case float32:
-		f := float64(x)
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return 0, false
-		}
-		return f, true
-	case int:
-		return float64(x), true
-	case int32:
-		return float64(x), true
-	case int64:
-		return float64(x), true
-	case uint:
-		return float64(x), true
-	case uint32:
-		return float64(x), true
-	case uint64:
-		return float64(x), true
-	case string:
-		s := strings.TrimSpace(FoldFullwidth(x))
-		if s == "" {
-			return 0, false
-		}
-		neg := false
-		if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") {
-			neg = true
-			s = strings.TrimSpace(s[1 : len(s)-1])
-		}
-		if strings.HasPrefix(s, "-") {
-			neg = !neg
-			s = strings.TrimSpace(s[1:])
-		} else if strings.HasPrefix(s, "+") {
-			s = strings.TrimSpace(s[1:])
-		}
-		upper := strings.ToUpper(s)
-		for _, tok := range currencyTokens {
-			if strings.HasPrefix(upper, tok) {
-				upper = strings.TrimSpace(strings.TrimPrefix(upper, tok))
-			}
-			if strings.HasSuffix(upper, tok) {
-				upper = strings.TrimSpace(strings.TrimSuffix(upper, tok))
-			}
-		}
-		if strings.HasPrefix(upper, "-") {
-			neg = !neg
-			upper = strings.TrimSpace(upper[1:])
-		}
-		upper = strings.ReplaceAll(upper, ",", "")
-		upper = strings.ReplaceAll(upper, " ", "")
-		f, err := strconv.ParseFloat(upper, 64)
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return 0, false
-		}
-		if neg {
-			f = -f
-		}
-		return f, true
-	default:
-		return 0, false
-	}
+	return textnorm.CleanNumber(v)
+}
+
+// CleanNumberEU parses European/LATAM formatted monetary strings where ambiguous single-dot
+// 3-digit groups ("1.250") are thousands separators and commas are decimal separators.
+func CleanNumberEU(v any) (float64, bool) {
+	return textnorm.CleanNumberEU(v)
 }
 
 // Round5Sen implements Bank Negara Malaysia 5-sen cash rounding.

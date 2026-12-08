@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tapis-dev/tapis/internal/expr"
+	"github.com/tapis-dev/tapis/internal/textnorm"
 	"gopkg.in/yaml.v3"
 )
 
@@ -85,12 +86,16 @@ type FieldSpec struct {
 }
 
 // ConditionSpec gates a validator rule so it only evaluates when a document matches a condition
-// (for example, checking regional tax ratios only when currency == "MYR" or tax > 0).
+// (for example, checking regional tax ratios only when currency == "MYR", invoice_type in ["A", "M"], or tax > 0).
 type ConditionSpec struct {
-	Field  string   `yaml:"field" json:"field"`
-	Equals string   `yaml:"equals,omitempty" json:"equals,omitempty"`
-	GT     *float64 `yaml:"gt,omitempty" json:"gt,omitempty"`
-	GTE    *float64 `yaml:"gte,omitempty" json:"gte,omitempty"`
+	Field     string   `yaml:"field" json:"field"`
+	Equals    string   `yaml:"equals,omitempty" json:"equals,omitempty"`
+	NotEquals string   `yaml:"not_equals,omitempty" json:"not_equals,omitempty"`
+	In        []string `yaml:"in,omitempty" json:"in,omitempty"`
+	GT        *float64 `yaml:"gt,omitempty" json:"gt,omitempty"`
+	GTE       *float64 `yaml:"gte,omitempty" json:"gte,omitempty"`
+	LT        *float64 `yaml:"lt,omitempty" json:"lt,omitempty"`
+	LTE       *float64 `yaml:"lte,omitempty" json:"lte,omitempty"`
 }
 
 type ValidatorRule struct {
@@ -262,8 +267,24 @@ func (c *Config) Validate() error {
 		default:
 			return fmt.Errorf("schema field %q has unsupported type %q", field, spec.Type)
 		}
-		if spec.Type == "array" && len(spec.Items) == 0 {
-			return fmt.Errorf("array schema field %q must declare items", field)
+		for _, op := range spec.Normalize {
+			key := strings.ToLower(strings.TrimSpace(op))
+			if !textnorm.SupportedNormalizeOps[key] {
+				return fmt.Errorf("schema field %q has unsupported normalizer %q", field, op)
+			}
+		}
+		if spec.Type == "array" {
+			if len(spec.Items) == 0 {
+				return fmt.Errorf("array schema field %q must declare items", field)
+			}
+			for col, colSpec := range spec.Items {
+				for _, op := range colSpec.Normalize {
+					key := strings.ToLower(strings.TrimSpace(op))
+					if !textnorm.SupportedNormalizeOps[key] {
+						return fmt.Errorf("schema field %q item %q has unsupported normalizer %q", field, col, op)
+					}
+				}
+			}
 		}
 	}
 	switch c.Extractor.Provider {
@@ -500,7 +521,7 @@ func (c *Config) RenderIdempotencyKey(data map[string]any, fallbackDocID string)
 			missing = true
 			return ""
 		}
-		s := strings.ToLower(strings.TrimSpace(fmt.Sprint(val)))
+		s := strings.ToLower(strings.TrimSpace(textnorm.FoldUnicodeText(fmt.Sprint(val))))
 		if s == "" {
 			missing = true
 			return ""

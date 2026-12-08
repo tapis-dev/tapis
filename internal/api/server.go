@@ -987,6 +987,8 @@ func (s *Server) handleExportPipeline(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	var buf bytes.Buffer
+	// Write UTF-8 BOM so Microsoft Excel renders CJK, Arabic, and accented Latin scripts cleanly.
+	buf.Write([]byte{0xEF, 0xBB, 0xBF})
 	if err := sink.WriteFlatCSVBatch(&buf, cfg, records); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

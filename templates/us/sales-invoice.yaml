@@ -1,0 +1,131 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: us_sales_invoice
+version: 1
+description: "United States Commercial / Accounts Payable Invoice with US MM/DD/YYYY date normalization, IRS EIN validation, state/local sales tax sanity check, and line-item math reconciliation."
+
+meta:
+  title: "US Commercial & AP Invoice"
+  region: "US"
+  industry: "finance"
+  tags: ["invoice", "us-ap", "sales-tax", "ein", "mdy"]
+  languages: ["en"]
+  author: "tapis-community"
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+  memory_key_field: vendor_name
+  instructions: |
+    Extract US commercial / AP invoice fields.
+    Dates on US invoices typically use MM/DD/YYYY or Month DD, YYYY.
+    Capture vendor_name, optional vendor_ein (XX-XXXXXXX), invoice_number, invoice_date, optional due_date,
+    subtotal, sales_tax, shipping, total, and line_items.
+
+schema:
+  vendor_name:
+    type: string
+    required: true
+    normalize: [trim]
+  vendor_ein:
+    type: string
+    required: false
+    description: "Optional IRS Employer Identification Number (XX-XXXXXXX)"
+    normalize: [strip_spaces]
+  invoice_number:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  invoice_date:
+    type: date
+    required: true
+    description: "Supports US MM/DD/YYYY (07/08/2026 -> 2026-07-08) and Dec 8, 2026"
+    normalize: [date_mdy_to_iso]
+  due_date:
+    type: date
+    required: false
+    normalize: [date_mdy_to_iso]
+  currency:
+    type: string
+    required: true
+    default: "USD"
+    enum: ["USD", "CAD"]
+    normalize: [currency_code]
+  subtotal:
+    type: number
+    required: true
+    normalize: [number_clean]
+  sales_tax:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  shipping:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  total:
+    type: number
+    required: true
+    normalize: [number_clean]
+  line_items:
+    type: array
+    items:
+      sku: { type: string, normalize: [trim, uppercase] }
+      description: { type: string, normalize: [trim] }
+      qty: { type: number, normalize: [number_clean] }
+      unit_price: { type: number, normalize: [number_clean] }
+      amount: { type: number, normalize: [number_clean] }
+
+validators:
+  - name: us_ein_format
+    type: regex
+    field: vendor_ein
+    pattern: "^[0-9]{2}-[0-9]{7}$"
+    message: "US IRS EIN must match XX-XXXXXXX when provided"
+
+  - name: us_line_items_sum
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: subtotal
+    tolerance: 0.02
+    message: "Line item amounts must sum to subtotal"
+
+  - name: us_grand_total_math
+    type: add_match
+    left_fields: [subtotal, sales_tax, shipping]
+    target_field: total
+    tolerance: 0.02
+    message: "Subtotal + sales tax + shipping must equal total"
+
+  - name: us_due_after_issue
+    type: expr
+    field: due_date
+    expr: '!has_field(doc, "due_date") || get_str(doc, "due_date") >= get_str(doc, "invoice_date")'
+    message: "Due date cannot be earlier than invoice date"
+
+  - name: us_sales_tax_sanity
+    type: expr
+    field: sales_tax
+    expr: 'get_num(doc, "subtotal") <= 0.0 || (get_num(doc, "sales_tax") / get_num(doc, "subtotal") <= 0.13)'
+    message: "US combined state/local sales tax rate cannot exceed 13%"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["Sales Tax", "EIN", "Remit To", "Net 30", "USD", "Invoice #"]
+  require_review_if:
+    - field: total
+      op: gte
+      value: 10000
+      message: "US AP invoices >= $10,000 require finance controller sign-off"
+
+sink:
+  type: csv_flat
+  path: ./data/us_sales_invoice.csv
+  idempotency_key: "{{ vendor_name }}::{{ invoice_number }}"

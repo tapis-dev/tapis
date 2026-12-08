@@ -17,8 +17,8 @@ func TestAllEmbeddedTemplatesParseAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() failed: %v", err)
 	}
-	if len(all) < 14 {
-		t.Fatalf("expected at least 14 auto-discovered embedded templates, got %d", len(all))
+	if len(all) < 18 {
+		t.Fatalf("expected at least 18 auto-discovered embedded templates, got %d", len(all))
 	}
 	seen := make(map[string]bool)
 	for _, tmpl := range all {
@@ -35,10 +35,53 @@ func TestAllEmbeddedTemplatesParseAndValidate(t *testing.T) {
 		}
 	}
 
-	for _, id := range []string{"apac/my-sst-einvoice", "jp/qualified-invoice", "kr/tax-invoice"} {
+	for _, id := range []string{
+		"apac/my-sst-einvoice",
+		"jp/qualified-invoice",
+		"kr/tax-invoice",
+		"ar/afip-factura",
+		"br/nfe-invoice",
+		"us/sales-invoice",
+		"sa/zatca-einvoice",
+	} {
 		if _, ok, err := Get(id); err != nil || !ok {
 			t.Fatalf("expected to resolve %s, got ok=%v err=%v", id, ok, err)
 		}
+	}
+
+	// Disk-vs-embed completeness guard: fail loudly if any contributor adds a .yml file
+	// or nests a template deeper than templates/<region-or-industry>/<slug>.yaml.
+	embeddedIDs := make(map[string]bool, len(all))
+	for _, tmpl := range all {
+		embeddedIDs[tmpl.ID] = true
+	}
+	err = filepath.WalkDir(".", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == "fixtures" || strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		if ext != ".yaml" && ext != ".yml" {
+			return nil
+		}
+		rel := filepath.ToSlash(p)
+		if ext == ".yml" {
+			t.Errorf("template %s uses .yml extension; rename to .yaml so //go:embed */*.yaml embeds it", rel)
+			return nil
+		}
+		id := strings.TrimSuffix(rel, ".yaml")
+		if !embeddedIDs[id] {
+			t.Errorf("template %s on disk was not embedded; place templates at templates/<region-or-industry>/<slug>.yaml", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk templates dir: %v", err)
 	}
 }
 

@@ -1,0 +1,146 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: br_nfe_invoice
+version: 1
+description: "Brazil NF-e / DANFE (Nota Fiscal Eletronica) with 14-digit CNPJ dual Mod-11 verification, 44-digit Chave de Acesso format check, Portuguese date & R$ comma-decimal normalization, and line-item reconciliation."
+
+meta:
+  title: "Brazil NF-e / DANFE (Nota Fiscal)"
+  region: "BR"
+  industry: "finance"
+  tags: ["invoice", "nfe", "danfe", "cnpj", "icms", "latam"]
+  languages: ["pt", "en"]
+  author: "tapis-community"
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+  memory_key_field: issuer_name
+  instructions: |
+    Extract Brazil NF-e / DANFE fields.
+    Capture issuer_cnpj (14 digits), optional recipient_cnpj, nfe_number, 44-digit access_key (Chave de Acesso),
+    issue_date, products_total (Valor Total dos Produtos), freight_total (Valor do Frete), ipi_tax (Valor do IPI),
+    icms_tax (Valor do ICMS), total (Valor Total da Nota), and line_items with NCM and CFOP codes.
+
+schema:
+  issuer_name:
+    type: string
+    required: true
+    normalize: [nfkc, trim]
+  issuer_cnpj:
+    type: string
+    required: true
+    description: "14-digit Brazilian CNPJ (Cadastro Nacional da Pessoa Juridica)"
+    normalize: [digits_only]
+  recipient_cnpj:
+    type: string
+    required: false
+    normalize: [digits_only]
+  nfe_number:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  access_key:
+    type: string
+    required: true
+    description: "44-digit SEFAZ Chave de Acesso"
+    normalize: [digits_only]
+  issue_date:
+    type: date
+    required: true
+    description: "Supports Portuguese dates (8 de dezembro de 2026) and DD/MM/YYYY"
+    normalize: [date_to_iso]
+  currency:
+    type: string
+    required: true
+    default: "BRL"
+    enum: ["BRL", "USD"]
+    normalize: [currency_code]
+  products_total:
+    type: number
+    required: true
+    normalize: [number_clean_eu]
+  freight_total:
+    type: number
+    default: 0
+    normalize: [number_clean_eu]
+  ipi_tax:
+    type: number
+    default: 0
+    normalize: [number_clean_eu]
+  icms_tax:
+    type: number
+    default: 0
+    normalize: [number_clean_eu]
+  total:
+    type: number
+    required: true
+    normalize: [number_clean_eu]
+  line_items:
+    type: array
+    items:
+      ncm_code: { type: string, normalize: [digits_only] }
+      cfop: { type: string, normalize: [digits_only] }
+      description: { type: string, normalize: [trim] }
+      qty: { type: number, normalize: [number_clean_eu] }
+      unit_price: { type: number, normalize: [number_clean_eu] }
+      amount: { type: number, normalize: [number_clean_eu] }
+
+validators:
+  - name: br_issuer_cnpj_checksum
+    type: expr
+    field: issuer_cnpj
+    expr: >-
+      size(digits_only(get_str(doc, "issuer_cnpj"))) == 14 &&
+      (
+        (weighted_sum(get_str(doc, "issuer_cnpj"), [5,4,3,2,9,8,7,6,5,4,3,2]) % 11 < 2 ? 0 :
+        11 - (weighted_sum(get_str(doc, "issuer_cnpj"), [5,4,3,2,9,8,7,6,5,4,3,2]) % 11))
+        == digit_at(get_str(doc, "issuer_cnpj"), 12)
+      ) &&
+      (
+        (weighted_sum(get_str(doc, "issuer_cnpj"), [6,5,4,3,2,9,8,7,6,5,4,3,2]) % 11 < 2 ? 0 :
+        11 - (weighted_sum(get_str(doc, "issuer_cnpj"), [6,5,4,3,2,9,8,7,6,5,4,3,2]) % 11))
+        == digit_at(get_str(doc, "issuer_cnpj"), 13)
+      )
+    message: "Issuer CNPJ failed Brazilian Receita Federal dual Mod-11 verification"
+
+  - name: br_access_key_44_digits
+    type: regex
+    field: access_key
+    pattern: "^[0-9]{44}$"
+    message: "NF-e Chave de Acesso must be exactly 44 digits"
+
+  - name: br_line_items_sum
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: products_total
+    tolerance: 0.02
+    message: "Line item amounts must equal Valor Total dos Produtos"
+
+  - name: br_grand_total_math
+    type: add_match
+    left_fields: [products_total, freight_total, ipi_tax]
+    target_field: total
+    tolerance: 0.02
+    message: "Products total + freight + IPI must equal Valor Total da Nota"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["DANFE", "NF-e", "Nota Fiscal", "CNPJ", "Chave de Acesso", "ICMS", "CFOP", "SEFAZ"]
+  require_review_if:
+    - field: total
+      op: gte
+      value: 50000
+      message: "NF-e invoices >= 50,000 BRL require controller approval"
+
+sink:
+  type: csv_flat
+  path: ./data/br_nfe_invoice.csv
+  idempotency_key: "{{ access_key }}"

@@ -1,0 +1,61 @@
+{
+  "template_id": "sa/zatca-einvoice",
+  "cases": [
+    {
+      "name": "valid_arabic_indic_zatca_invoice",
+      "data": {
+        "seller_name": "شركة الرياض للتقنية المتقدمة",
+        "seller_vat_number": "٣٠٠٠١٢٣٤٥٦٠٠٠٠٣",
+        "invoice_number": "INV-٢٠٢٦-٠٩٠١",
+        "issue_date": "٠٨ ديسمبر ٢٠٢٦",
+        "currency": "ر.س",
+        "subtotal": "١٬٠٠٠٫٠٠ ر.س",
+        "vat_amount": "١٥٠٫٠٠ ر.س",
+        "total": "١٬١٥٠٫٠٠ ر.س",
+        "line_items": [
+          { "description": "خدمات استضافة سحابية", "qty": "١", "unit_price": "١٬٠٠٠٫٠٠", "amount": "١٬٠٠٠٫٠٠" }
+        ]
+      },
+      "expect_pass": true,
+      "expect_normalized": {
+        "seller_vat_number": "300012345600003",
+        "invoice_number": "INV-2026-0901",
+        "issue_date": "2026-12-08",
+        "currency": "SAR",
+        "subtotal": 1000.0,
+        "vat_amount": 150.0,
+        "total": 1150.0
+      }
+    },
+    {
+      "name": "invalid_vat_number_prefix_suffix",
+      "data": {
+        "seller_name": "Riyadh Tech Co",
+        "seller_vat_number": "200012345600001",
+        "invoice_number": "INV-2026-0902",
+        "issue_date": "2026-12-08",
+        "currency": "SAR",
+        "subtotal": "1000.00",
+        "vat_amount": "150.00",
+        "total": "1150.00"
+      },
+      "expect_pass": false,
+      "expect_rules": ["sa_zatca_vat_number_format"]
+    },
+    {
+      "name": "wrong_10_pct_vat_caught",
+      "data": {
+        "seller_name": "Riyadh Tech Co",
+        "seller_vat_number": "300012345600003",
+        "invoice_number": "INV-2026-0903",
+        "issue_date": "2026-12-08",
+        "currency": "SAR",
+        "subtotal": "1000.00",
+        "vat_amount": "100.00",
+        "total": "1100.00"
+      },
+      "expect_pass": false,
+      "expect_rules": ["sa_zatca_vat_15_pct"]
+    }
+  ]
+}

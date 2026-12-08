@@ -6,13 +6,13 @@ import (
 	"math"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/expr"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
+	"github.com/tapis-dev/tapis/internal/textnorm"
 )
 
 // LookupFunc looks up an approved document in targetPipeline where matchField == matchValue.
@@ -194,8 +194,24 @@ func conditionMatches(cond *pipeline.ConditionSpec, data map[string]any) bool {
 	if !ok || raw == nil {
 		return false
 	}
-	if cond.Equals != "" && !strings.EqualFold(strings.TrimSpace(fmt.Sprint(raw)), strings.TrimSpace(cond.Equals)) {
+	strVal := strings.TrimSpace(fmt.Sprint(raw))
+	if cond.Equals != "" && !strings.EqualFold(strVal, strings.TrimSpace(cond.Equals)) {
 		return false
+	}
+	if cond.NotEquals != "" && strings.EqualFold(strVal, strings.TrimSpace(cond.NotEquals)) {
+		return false
+	}
+	if len(cond.In) > 0 {
+		matched := false
+		for _, allowed := range cond.In {
+			if strings.EqualFold(strVal, strings.TrimSpace(allowed)) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
 	}
 	if cond.GT != nil {
 		v, ok := toFloat(raw)
@@ -206,6 +222,18 @@ func conditionMatches(cond *pipeline.ConditionSpec, data map[string]any) bool {
 	if cond.GTE != nil {
 		v, ok := toFloat(raw)
 		if !ok || v < *cond.GTE {
+			return false
+		}
+	}
+	if cond.LT != nil {
+		v, ok := toFloat(raw)
+		if !ok || v >= *cond.LT {
+			return false
+		}
+	}
+	if cond.LTE != nil {
+		v, ok := toFloat(raw)
+		if !ok || v > *cond.LTE {
 			return false
 		}
 	}
@@ -358,7 +386,7 @@ func evalCompare(rule pipeline.ValidatorRule, data map[string]any, allowEqual bo
 
 func evalRegex(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
 	raw, ok := data[rule.Field]
-	if !ok || raw == nil {
+	if !ok || isEmptyValue(raw) {
 		return nil
 	}
 	re, err := regexp.Compile(rule.Pattern)
@@ -481,22 +509,7 @@ func isEmptyValue(v any) bool {
 }
 
 func toFloat(v any) (float64, bool) {
-	switch t := v.(type) {
-	case float64:
-		return t, true
-	case float32:
-		return float64(t), true
-	case int:
-		return float64(t), true
-	case int64:
-		return float64(t), true
-	case string:
-		cleaned := strings.ReplaceAll(strings.TrimSpace(t), ",", "")
-		f, err := strconv.ParseFloat(cleaned, 64)
-		return f, err == nil
-	default:
-		return 0, false
-	}
+	return textnorm.CleanNumber(v)
 }
 
 func toSliceOfMaps(v any) ([]map[string]any, bool) {

@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tapis-dev/tapis/internal/extractor"
+	"github.com/tapis-dev/tapis/internal/textnorm"
 )
 
 // RouteResult describes an auto-classified and ingested document (or split batch).
@@ -99,19 +101,12 @@ func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType str
 	}
 	ct := strings.ToLower(contentType)
 	if strings.Contains(ct, "text") || strings.Contains(ct, "svg") || strings.Contains(ct, "json") || strings.Contains(ct, "xml") {
-		n := len(raw)
-		if n > 8000 {
-			n = 8000
-		}
-		corpus.WriteString(strings.ToLower(string(raw[:n])))
+		corpus.WriteString(strings.ToLower(truncateUTF8Bytes(string(raw), 8000)))
 	} else if ct == "application/pdf" || bytes.HasPrefix(raw, []byte("%PDF-")) {
 		pdfText := extractor.ExtractPDFText(raw)
-		if len(pdfText) > 8000 {
-			pdfText = pdfText[:8000]
-		}
-		corpus.WriteString(strings.ToLower(pdfText))
+		corpus.WriteString(strings.ToLower(truncateUTF8Bytes(pdfText, 8000)))
 	}
-	haystack := corpus.String()
+	haystack := strings.ToLower(textnorm.FoldUnicodeText(corpus.String()))
 
 	bestPipe := ""
 	bestScore := 0
@@ -123,7 +118,7 @@ func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType str
 		matched := make([]string, 0, 4)
 
 		for _, kw := range p.Routing.MatchKeywords {
-			k := strings.ToLower(strings.TrimSpace(kw))
+			k := strings.ToLower(strings.TrimSpace(textnorm.FoldUnicodeText(kw)))
 			if k != "" && strings.Contains(haystack, k) {
 				score += 3
 				matched = append(matched, kw)
@@ -220,4 +215,15 @@ func (e *Engine) RouteAndIngest(ctx context.Context, filename, contentType strin
 		res.Document = docs[0]
 	}
 	return res, nil
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes || maxBytes <= 0 {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }

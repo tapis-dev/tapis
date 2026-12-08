@@ -22,6 +22,19 @@
       "type": "string",
       "description": "Human-readable description of the document workflow."
     },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional self-describing template metadata for automatic region/industry catalog discovery.",
+      "properties": {
+        "title": { "type": "string" },
+        "region": { "type": "string", "description": "ISO country or region code (e.g. GLOBAL, MY, SG, JP, KR, AR, BR, US, SA, EU)." },
+        "industry": { "type": "string", "description": "Industry vertical (e.g. finance, logistics, healthcare, retail, legal, manufacturing)." },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "languages": { "type": "array", "items": { "type": "string" } },
+        "author": { "type": "string" }
+      }
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,
@@ -190,19 +203,6 @@
         "required": { "type": "boolean" },
         "default": {},
         "description": { "type": "string" },
-    "meta": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Optional self-describing template metadata for automatic region/industry catalog discovery.",
-      "properties": {
-        "title": { "type": "string" },
-        "region": { "type": "string", "description": "ISO country or region code (e.g. GLOBAL, MY, SG, JP, KR, EU, US)." },
-        "industry": { "type": "string", "description": "Industry vertical (e.g. finance, logistics, healthcare, retail, legal, manufacturing)." },
-        "tags": { "type": "array", "items": { "type": "string" } },
-        "languages": { "type": "array", "items": { "type": "string" } },
-        "author": { "type": "string" }
-      }
-    },
         "enum": {
           "type": "array",
           "items": { "type": "string" },
@@ -219,10 +219,13 @@
               "nfkc",
               "strip_spaces",
               "strip_non_alnum",
+              "digits_only",
               "currency_code",
               "date_to_iso",
               "date_dmy_to_iso",
+              "date_mdy_to_iso",
               "number_clean",
+              "number_clean_eu",
               "round2",
               "round_5sen"
             ]
@@ -243,8 +246,12 @@
       "properties": {
         "field": { "type": "string" },
         "equals": { "type": "string" },
+        "not_equals": { "type": "string" },
+        "in": { "type": "array", "items": { "type": "string" } },
         "gt": { "type": "number" },
-        "gte": { "type": "number" }
+        "gte": { "type": "number" },
+        "lt": { "type": "number" },
+        "lte": { "type": "number" }
       }
     },
     "validatorRule": {
@@ -290,7 +297,7 @@
         "tolerance_pct": { "type": "number", "minimum": 0 },
         "expr": {
           "type": "string",
-          "description": "Sandboxed Google CEL boolean expression evaluated against 'doc' with helpers num(), str(), abs(), round2(), has_field(), get_num(), get_str(), get_bool(), sum_by(), sum_product(), iban_valid(), luhn_valid()."
+          "description": "Sandboxed Google CEL boolean expression evaluated against 'doc' with helpers num(), str(), abs(), round2(), has_field(), get_list(), get_num(), get_str(), get_bool(), sum_by(), sum_product(), iban_valid(), luhn_valid(), qr_contains(), digit_at(), digits_only(), weighted_sum()."
         },
         "url": {
           "type": "string",

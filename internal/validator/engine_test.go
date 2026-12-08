@@ -98,3 +98,82 @@ sink:
 		t.Fatalf("expected require_review_if trigger, got %+v", trigs)
 	}
 }
+
+func TestConditionInNotEqualsAndOptionalRegex(t *testing.T) {
+	yamlCfg := `
+pipeline: ar_cond_test
+schema:
+  invoice_type: { type: string, required: true, enum: ["A", "B", "C", "M"] }
+  buyer_tax_id: { type: string, required: false }
+  subtotal:     { type: number, required: true }
+  iva:          { type: number, default: 0 }
+validators:
+  - name: buyer_tax_id_fmt
+    type: regex
+    field: buyer_tax_id
+    pattern: "^[0-9]{11}$"
+  - name: iva_on_a_m
+    type: ratio_in
+    when:
+      field: invoice_type
+      in: ["A", "M"]
+    field: iva
+    denominator_field: subtotal
+    allowed_ratios: [0.105, 0.21, 0.27]
+    tolerance: 0.005
+  - name: non_c_requires_positive_iva
+    type: gt
+    when:
+      field: invoice_type
+      not_equals: "C"
+    field: iva
+    value: 0
+sink:
+  type: jsonl
+  path: ./data/ar_cond_test.jsonl
+`
+	cfg, err := pipeline.Parse([]byte(yamlCfg))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	// Optional empty string skips regex cleanly; invoice_type C skips both conditional rules.
+	if errs := Evaluate(cfg, map[string]any{
+		"invoice_type": "C",
+		"buyer_tax_id": "",
+		"subtotal":     1000.0,
+		"iva":          0.0,
+	}); len(errs) != 0 {
+		t.Fatalf("expected 0 errors for Factura C with empty optional buyer_tax_id, got %+v", errs)
+	}
+
+	// Non-empty malformed optional buyer_tax_id still caught by regex.
+	if errs := Evaluate(cfg, map[string]any{
+		"invoice_type": "C",
+		"buyer_tax_id": "BAD",
+		"subtotal":     1000.0,
+		"iva":          0.0,
+	}); len(errs) != 1 || errs[0].Rule != "buyer_tax_id_fmt" {
+		t.Fatalf("expected buyer_tax_id_fmt error, got %+v", errs)
+	}
+
+	// Factura A with invalid 15% IVA caught by `when.in`.
+	if errs := Evaluate(cfg, map[string]any{
+		"invoice_type": "A",
+		"buyer_tax_id": "30712345671",
+		"subtotal":     1000.0,
+		"iva":          150.0,
+	}); len(errs) != 1 || errs[0].Rule != "iva_on_a_m" {
+		t.Fatalf("expected iva_on_a_m error for Factura A 15%% IVA, got %+v", errs)
+	}
+
+	// Factura M with valid 21% IVA passes.
+	if errs := Evaluate(cfg, map[string]any{
+		"invoice_type": "M",
+		"buyer_tax_id": "30712345671",
+		"subtotal":     1000.0,
+		"iva":          210.0,
+	}); len(errs) != 0 {
+		t.Fatalf("expected 0 errors for Factura M 21%% IVA, got %+v", errs)
+	}
+}

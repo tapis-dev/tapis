@@ -1,0 +1,64 @@
+{
+  "template_id": "us/sales-invoice",
+  "cases": [
+    {
+      "name": "valid_us_invoice_mdy_date_and_texas_sales_tax",
+      "data": {
+        "vendor_name": "Lone Star Industrial Supply LLC",
+        "vendor_ein": "74-2918340",
+        "invoice_number": "INV-2026-4410",
+        "invoice_date": "07/08/2026",
+        "due_date": "08/07/2026",
+        "currency": "US$",
+        "subtotal": "$1,000.00",
+        "sales_tax": "$82.50",
+        "shipping": "$25.00",
+        "total": "$1,107.50",
+        "line_items": [
+          { "sku": "VALVE-200", "description": "Stainless Ball Valve 2in", "qty": "4", "unit_price": "$250.00", "amount": "$1,000.00" }
+        ]
+      },
+      "expect_pass": true,
+      "expect_normalized": {
+        "invoice_date": "2026-07-08",
+        "due_date": "2026-08-07",
+        "currency": "USD",
+        "subtotal": 1000.0,
+        "sales_tax": 82.5,
+        "total": 1107.5
+      }
+    },
+    {
+      "name": "malformed_ein_caught",
+      "data": {
+        "vendor_name": "Lone Star Supply LLC",
+        "vendor_ein": "742-91834",
+        "invoice_number": "INV-2026-4411",
+        "invoice_date": "Dec 8, 2026",
+        "currency": "USD",
+        "subtotal": "500.00",
+        "sales_tax": "40.00",
+        "shipping": "0",
+        "total": "540.00"
+      },
+      "expect_pass": false,
+      "expect_rules": ["us_ein_format"]
+    },
+    {
+      "name": "hallucinated_25_pct_sales_tax_caught",
+      "data": {
+        "vendor_name": "Lone Star Supply LLC",
+        "vendor_ein": "",
+        "invoice_number": "INV-2026-4412",
+        "invoice_date": "12/08/2026",
+        "currency": "USD",
+        "subtotal": "1000.00",
+        "sales_tax": "250.00",
+        "shipping": "0",
+        "total": "1250.00"
+      },
+      "expect_pass": false,
+      "expect_rules": ["us_sales_tax_sanity"]
+    }
+  ]
+}

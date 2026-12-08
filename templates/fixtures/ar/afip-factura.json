@@ -1,0 +1,99 @@
+{
+  "template_id": "ar/afip-factura",
+  "cases": [
+    {
+      "name": "valid_factura_a_spanish_date_and_eu_decimals",
+      "data": {
+        "issuer_name": "Pampa Logistica S.A.",
+        "issuer_cuit": "30-71234567-1",
+        "invoice_type": "A",
+        "point_of_sale": "00005",
+        "invoice_number": "00014820",
+        "issue_date": "08 de diciembre de 2026",
+        "cae_number": "74491827364512",
+        "cae_due_date": "18/12/2026",
+        "buyer_cuit": "20-26756539-3",
+        "currency": "AR$",
+        "net_subtotal": "AR$ 10.000,00",
+        "iva_amount": "AR$ 2.100,00",
+        "other_taxes": "AR$ 350,50",
+        "total": "AR$ 12.450,50",
+        "line_items": [
+          { "description": "Servicio de flete Buenos Aires - Cordoba", "qty": "1", "unit_price": "10.000,00", "amount": "10.000,00" }
+        ]
+      },
+      "expect_pass": true,
+      "expect_normalized": {
+        "issuer_cuit": "30712345671",
+        "issue_date": "2026-12-08",
+        "cae_due_date": "2026-12-18",
+        "currency": "ARS",
+        "net_subtotal": 10000.0,
+        "iva_amount": 2100.0,
+        "other_taxes": 350.5,
+        "total": 12450.5
+      }
+    },
+    {
+      "name": "valid_factura_c_monotributo_optional_buyer_cuit",
+      "data": {
+        "issuer_name": "Estudio Contable Sur",
+        "issuer_cuit": "20-26756539-3",
+        "invoice_type": "C",
+        "point_of_sale": "00001",
+        "invoice_number": "00000312",
+        "issue_date": "08/12/2026",
+        "cae_number": "74491827364599",
+        "buyer_cuit": "",
+        "currency": "ARS",
+        "net_subtotal": "1.250",
+        "iva_amount": "0",
+        "other_taxes": "0",
+        "total": "1.250"
+      },
+      "expect_pass": true,
+      "expect_normalized": {
+        "net_subtotal": 1250.0,
+        "total": 1250.0
+      }
+    },
+    {
+      "name": "tampered_cuit_mod11_check_digit",
+      "data": {
+        "issuer_name": "Pampa Logistica S.A.",
+        "issuer_cuit": "30-71234567-9",
+        "invoice_type": "A",
+        "point_of_sale": "00005",
+        "invoice_number": "00014821",
+        "issue_date": "08/12/2026",
+        "cae_number": "74491827364512",
+        "currency": "ARS",
+        "net_subtotal": "10.000,00",
+        "iva_amount": "2.100,00",
+        "other_taxes": "0",
+        "total": "12.100,00"
+      },
+      "expect_pass": false,
+      "expect_rules": ["ar_issuer_cuit_mod11"]
+    },
+    {
+      "name": "invalid_15_pct_iva_on_factura_a",
+      "data": {
+        "issuer_name": "Pampa Logistica S.A.",
+        "issuer_cuit": "30-71234567-1",
+        "invoice_type": "A",
+        "point_of_sale": "00005",
+        "invoice_number": "00014822",
+        "issue_date": "08/12/2026",
+        "cae_number": "74491827364512",
+        "currency": "ARS",
+        "net_subtotal": "10.000,00",
+        "iva_amount": "1.500,00",
+        "other_taxes": "0",
+        "total": "11.500,00"
+      },
+      "expect_pass": false,
+      "expect_rules": ["ar_iva_rate_on_a_m"]
+    }
+  ]
+}

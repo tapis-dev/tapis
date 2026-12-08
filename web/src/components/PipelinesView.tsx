@@ -395,6 +395,7 @@ export function PipelinesView({
                   <Search size={13} className="queue-search-icon" aria-hidden="true" />
                   <input
                     type="search"
+                    dir="auto"
                     className="queue-search-input"
                     aria-label={t.searchPlaceholder}
                     placeholder={t.searchPlaceholder}

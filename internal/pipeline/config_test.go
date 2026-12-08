@@ -52,3 +52,14 @@ validators:
 		t.Fatal("expected error for unsupported validator type")
 	}
 }
+
+func TestParseRejectsUnknownNormalizerOp(t *testing.T) {
+	yamlCfg := `
+pipeline: bad_norm
+schema:
+  issue_date: { type: date, normalize: [date_to_is0] }
+`
+	if _, err := Parse([]byte(yamlCfg)); err == nil {
+		t.Fatal("expected error for unsupported normalizer op typo")
+	}
+}

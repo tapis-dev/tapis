@@ -1,0 +1,121 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: sa_zatca_einvoice
+version: 1
+description: "Saudi Arabia ZATCA Fatoora e-Invoice (الفاتورة الضريبية) with Arabic-Indic digit folding, Arabic Gregorian date normalization, 15-digit ZATCA VAT TRN check, and statutory 15% VAT reconciliation."
+
+meta:
+  title: "Saudi ZATCA Fatoora e-Invoice (فاتورة ضريبية)"
+  region: "SA"
+  industry: "finance"
+  tags: ["invoice", "zatca", "fatoora", "vat", "rtl", "mena"]
+  languages: ["ar", "en"]
+  author: "tapis-community"
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+  memory_key_field: seller_name
+  instructions: |
+    Extract Saudi Arabia ZATCA Fatoora Tax Invoice fields (Arabic, English, or bilingual).
+    Capture seller_name, 15-digit seller_vat_number (الرقم الضريبي starting and ending with 3),
+    invoice_number, issue_date, currency (SAR / ر.س), subtotal, vat_amount (15% VAT), total, and line_items.
+
+schema:
+  seller_name:
+    type: string
+    required: true
+    normalize: [nfkc, trim]
+  seller_vat_number:
+    type: string
+    required: true
+    description: "15-digit ZATCA VAT Registration Number starting and ending with 3"
+    normalize: [digits_only]
+  invoice_number:
+    type: string
+    required: true
+    normalize: [nfkc, trim, uppercase]
+  issue_date:
+    type: date
+    required: true
+    description: "Supports Arabic-Indic digits, Arabic Gregorian months, and ISO/DD-MM-YYYY"
+    normalize: [date_to_iso]
+  currency:
+    type: string
+    required: true
+    default: "SAR"
+    enum: ["SAR", "USD", "AED"]
+    normalize: [currency_code]
+  subtotal:
+    type: number
+    required: true
+    normalize: [number_clean]
+  vat_amount:
+    type: number
+    default: 0
+    description: "Saudi Arabia 15% Value Added Tax (ضريبة القيمة المضافة)"
+    normalize: [number_clean]
+  total:
+    type: number
+    required: true
+    normalize: [number_clean]
+  line_items:
+    type: array
+    items:
+      description: { type: string, normalize: [nfkc, trim] }
+      qty: { type: number, normalize: [number_clean] }
+      unit_price: { type: number, normalize: [number_clean] }
+      amount: { type: number, normalize: [number_clean] }
+
+validators:
+  - name: sa_zatca_vat_number_format
+    type: regex
+    field: seller_vat_number
+    pattern: "^3[0-9]{13}3$"
+    message: "ZATCA VAT registration number must be 15 digits starting and ending with 3"
+
+  - name: sa_zatca_vat_15_pct
+    type: ratio_in
+    when:
+      field: vat_amount
+      gt: 0
+    field: vat_amount
+    denominator_field: subtotal
+    allowed_ratios: [0.15]
+    tolerance: 0.004
+    message: "ZATCA taxable invoice VAT must equal statutory 15%"
+
+  - name: sa_line_items_sum
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: subtotal
+    tolerance: 0.02
+    message: "Line item amounts must equal subtotal"
+
+  - name: sa_grand_total_math
+    type: add_match
+    left_fields: [subtotal, vat_amount]
+    target_field: total
+    tolerance: 0.02
+    message: "Subtotal + VAT must equal grand total"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["ZATCA", "فاتورة ضريبية", "ضريبة القيمة المضافة", "الرقم الضريبي", "Fatoora", "SAR", "ر.س"]
+  require_review_if:
+    - field: total
+      op: gte
+      value: 50000
+      message: "Invoices >= 50,000 SAR require finance manager approval"
+
+sink:
+  type: csv_flat
+  path: ./data/sa_zatca_einvoice.csv
+  idempotency_key: "{{ seller_vat_number }}::{{ invoice_number }}"

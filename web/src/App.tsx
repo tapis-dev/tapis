@@ -1538,6 +1538,7 @@ export default function App() {
                           <input
                             id={exceptionReasonId}
                             type="text"
+                            dir="auto"
                             placeholder={t.inspector.exceptionPlaceholder}
                             value={exceptionReason}
                             onChange={(e) => setExceptionReason(e.target.value)}
@@ -1700,6 +1701,7 @@ export default function App() {
                                 <input
                                   id={inputId}
                                   name={field}
+                                  dir="auto"
                                   disabled={isReadOnly}
                                   type={spec?.type === "date" ? "date" : "text"}
                                   inputMode={spec?.type === "number" ? "decimal" : undefined}
@@ -1818,6 +1820,7 @@ export default function App() {
                                           ) : (
                                             <input
                                               type={colSpec.type === "date" ? "date" : "text"}
+                                              dir="auto"
                                               spellCheck={false}
                                               disabled={isReadOnly}
                                               aria-label={`${humanizeField(arrField)} #${idx + 1} ${humanizeField(colKey)}`}

@@ -1,0 +1,169 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: ar_afip_factura
+version: 1
+description: "Argentina AFIP/ARCA Electronic Factura (A/B/C/M/E) with CUIT Mod-11 check digit verification, Spanish date and dot-thousands/comma-decimal normalization, 14-digit CAE validation, and conditional IVA rate checks."
+
+meta:
+  title: "Argentina AFIP/ARCA Factura"
+  region: "AR"
+  industry: "finance"
+  tags: ["invoice", "afip", "arca", "cuit", "iva", "cae", "latam"]
+  languages: ["es", "en"]
+  author: "tapis-community"
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+  memory_key_field: issuer_name
+  instructions: |
+    Extract Argentina AFIP/ARCA Factura fields (Factura A, B, C, M, or E).
+    Capture issuer_cuit (11 digits), invoice_type (single letter A/B/C/M/E), point_of_sale, invoice_number,
+    Spanish or DD/MM/YYYY issue_date, 14-digit CAE authorization number and CAE due date,
+    optional buyer_cuit, net_subtotal, iva_amount, other_taxes, total, and line_items.
+
+schema:
+  issuer_name:
+    type: string
+    required: true
+    normalize: [nfkc, trim]
+  issuer_cuit:
+    type: string
+    required: true
+    description: "11-digit Argentina CUIT (Clave Unica de Identificacion Tributaria)"
+    normalize: [digits_only]
+  invoice_type:
+    type: string
+    required: true
+    enum: ["A", "B", "C", "M", "E"]
+    normalize: [trim, uppercase]
+  point_of_sale:
+    type: string
+    required: true
+    description: "AFIP Punto de Venta (4 or 5 digits)"
+    normalize: [digits_only]
+  invoice_number:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  issue_date:
+    type: date
+    required: true
+    description: "Supports Spanish dates (08 de diciembre de 2026) and DD/MM/YYYY"
+    normalize: [date_to_iso]
+  cae_number:
+    type: string
+    required: true
+    description: "14-digit AFIP Codigo de Autorizacion Electronico (CAE)"
+    normalize: [digits_only]
+  cae_due_date:
+    type: date
+    required: false
+    normalize: [date_to_iso]
+  buyer_cuit:
+    type: string
+    required: false
+    description: "Optional buyer CUIT (required on Factura A/M, optional on B/C)"
+    normalize: [digits_only]
+  currency:
+    type: string
+    required: true
+    default: "ARS"
+    enum: ["ARS", "USD", "EUR"]
+    normalize: [currency_code]
+  net_subtotal:
+    type: number
+    required: true
+    description: "Importe Neto Gravado / Subtotal"
+    normalize: [number_clean_eu]
+  iva_amount:
+    type: number
+    default: 0
+    description: "IVA liquidado (21%, 10.5%, or 27% on Factura A/M; 0 on Factura C)"
+    normalize: [number_clean_eu]
+  other_taxes:
+    type: number
+    default: 0
+    description: "Percepciones / Otros Tributos (IIBB, etc.)"
+    normalize: [number_clean_eu]
+  total:
+    type: number
+    required: true
+    normalize: [number_clean_eu]
+  line_items:
+    type: array
+    items:
+      description: { type: string, normalize: [trim] }
+      qty: { type: number, normalize: [number_clean_eu] }
+      unit_price: { type: number, normalize: [number_clean_eu] }
+      amount: { type: number, normalize: [number_clean_eu] }
+
+validators:
+  - name: ar_issuer_cuit_mod11
+    type: expr
+    field: issuer_cuit
+    expr: >-
+      size(digits_only(get_str(doc, "issuer_cuit"))) == 11 &&
+      (
+        (weighted_sum(get_str(doc, "issuer_cuit"), [5,4,3,2,7,6,5,4,3,2]) % 11 == 0 ? 0 :
+        (weighted_sum(get_str(doc, "issuer_cuit"), [5,4,3,2,7,6,5,4,3,2]) % 11 == 1 ? 9 :
+        11 - (weighted_sum(get_str(doc, "issuer_cuit"), [5,4,3,2,7,6,5,4,3,2]) % 11)))
+        == digit_at(get_str(doc, "issuer_cuit"), 10)
+      )
+    message: "Issuer CUIT failed AFIP Mod-11 check digit verification"
+
+  - name: ar_buyer_cuit_optional_format
+    type: regex
+    field: buyer_cuit
+    pattern: "^[0-9]{11}$"
+    message: "Buyer CUIT must be exactly 11 digits when provided"
+
+  - name: ar_cae_14_digits
+    type: regex
+    field: cae_number
+    pattern: "^[0-9]{14}$"
+    message: "AFIP CAE authorization number must be exactly 14 digits"
+
+  - name: ar_iva_rate_on_a_m
+    type: ratio_in
+    when:
+      field: invoice_type
+      in: ["A", "M"]
+    field: iva_amount
+    denominator_field: net_subtotal
+    allowed_ratios: [0.0, 0.105, 0.21, 0.27]
+    tolerance: 0.005
+    message: "Factura A/M IVA ratio must match statutory 0%, 10.5%, 21%, or 27% band"
+
+  - name: ar_grand_total_math
+    type: add_match
+    left_fields: [net_subtotal, iva_amount, other_taxes]
+    target_field: total
+    tolerance: 0.02
+    message: "Net subtotal + IVA + other taxes must equal total"
+
+  - name: ar_cae_not_before_issue
+    type: expr
+    field: cae_due_date
+    expr: '!has_field(doc, "cae_due_date") || get_str(doc, "cae_due_date") >= get_str(doc, "issue_date")'
+    message: "CAE due date cannot precede invoice issue date"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["AFIP", "ARCA", "CUIT", "CAE", "Factura", "Punto de Venta", "IVA", "Comprobante"]
+  require_review_if:
+    - field: total
+      op: gte
+      value: 5000000
+      message: "Invoices >= 5,000,000 ARS require finance manager sign-off"
+
+sink:
+  type: csv_flat
+  path: ./data/ar_afip_factura.csv
+  idempotency_key: "{{ issuer_cuit }}::{{ invoice_type }}::{{ point_of_sale }}::{{ invoice_number }}"

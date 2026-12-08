@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +11,8 @@ import (
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
+	"cel.dev/cel-go/common/types/traits"
+	"github.com/tapis-dev/tapis/internal/textnorm"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -212,21 +213,37 @@ func getEnv() (*cel.Env, error) {
 				cel.Overload("digit_at_str_int",
 					[]*cel.Type{cel.StringType, cel.IntType}, cel.IntType,
 					cel.BinaryBinding(func(sVal, idxVal ref.Val) ref.Val {
-						s := anyToString(sVal.Value())
+						digits := textnorm.DigitsOnly(anyToString(sVal.Value()))
 						idx, ok := idxVal.Value().(int64)
-						if !ok || idx < 0 {
+						if !ok || idx < 0 || int(idx) >= len(digits) {
 							return types.Int(-1)
 						}
-						var digits []byte
-						for i := 0; i < len(s); i++ {
-							if s[i] >= '0' && s[i] <= '9' {
-								digits = append(digits, s[i]-'0')
-							}
-						}
-						if int(idx) >= len(digits) {
+						return types.Int(digits[idx] - '0')
+					}),
+				),
+			),
+			cel.Function("digits_only",
+				cel.Overload("digits_only_str",
+					[]*cel.Type{cel.StringType}, cel.StringType,
+					cel.UnaryBinding(func(sVal ref.Val) ref.Val {
+						return types.String(textnorm.DigitsOnly(anyToString(sVal.Value())))
+					}),
+				),
+			),
+			cel.Function("weighted_sum",
+				cel.Overload("weighted_sum_str_list_int",
+					[]*cel.Type{cel.StringType, cel.ListType(cel.IntType)}, cel.IntType,
+					cel.BinaryBinding(func(sVal, wVal ref.Val) ref.Val {
+						digits := textnorm.DigitsOnly(anyToString(sVal.Value()))
+						weights, ok := extractInt64Slice(wVal)
+						if !ok || len(weights) == 0 || len(digits) < len(weights) {
 							return types.Int(-1)
 						}
-						return types.Int(digits[idx])
+						var sum int64
+						for i, w := range weights {
+							sum += int64(digits[i]-'0') * w
+						}
+						return types.Int(sum)
 					}),
 				),
 			),
@@ -293,7 +310,7 @@ func EvalBool(source string, data map[string]any) (bool, error) {
 
 // ValidateIBAN checks ISO 13616 IBAN structure and Mod-97-10 check digits.
 func ValidateIBAN(raw string) bool {
-	cleaned := strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(raw)))
+	cleaned := strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(textnorm.FoldUnicodeText(raw))))
 	if len(cleaned) < 15 || len(cleaned) > 34 {
 		return false
 	}
@@ -323,7 +340,7 @@ func ValidateIBAN(raw string) bool {
 
 // ValidateLuhn verifies ISO/IEC 7812 Luhn check digits on numeric strings.
 func ValidateLuhn(raw string) bool {
-	cleaned := strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(raw))
+	cleaned := strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(textnorm.FoldUnicodeText(raw)))
 	if len(cleaned) < 2 {
 		return false
 	}
@@ -396,15 +413,10 @@ func anyToFloat(v any) float64 {
 		}
 		return f
 	case string:
-		s := strings.ReplaceAll(strings.TrimSpace(x), ",", "")
-		if s == "" {
-			return 0
+		if f, ok := textnorm.CleanNumber(x); ok {
+			return f
 		}
-		f, err := strconv.ParseFloat(s, 64)
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return 0
-		}
-		return f
+		return 0
 	case ref.Val:
 		return anyToFloat(x.Value())
 	default:
@@ -520,5 +532,75 @@ func extractMapSlice(v any) []map[string]any {
 		return out
 	default:
 		return nil
+	}
+}
+
+func extractInt64Slice(v ref.Val) ([]int64, bool) {
+	if v == nil || isNullValue(v) {
+		return nil, false
+	}
+	if lister, ok := v.(traits.Lister); ok {
+		sz, ok := lister.Size().Value().(int64)
+		if !ok || sz < 0 {
+			return nil, false
+		}
+		out := make([]int64, 0, sz)
+		for i := int64(0); i < sz; i++ {
+			elem := lister.Get(types.Int(i))
+			n, ok := toInt64(elem.Value())
+			if !ok {
+				return nil, false
+			}
+			out = append(out, n)
+		}
+		return out, true
+	}
+	switch s := v.Value().(type) {
+	case []int64:
+		return s, true
+	case []ref.Val:
+		out := make([]int64, 0, len(s))
+		for _, elem := range s {
+			n, ok := toInt64(elem.Value())
+			if !ok {
+				return nil, false
+			}
+			out = append(out, n)
+		}
+		return out, true
+	case []any:
+		out := make([]int64, 0, len(s))
+		for _, elem := range s {
+			n, ok := toInt64(elem)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, n)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func toInt64(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return x, true
+	case int:
+		return int64(x), true
+	case int32:
+		return int64(x), true
+	case uint64:
+		return int64(x), true
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0, false
+		}
+		return int64(x), true
+	case ref.Val:
+		return toInt64(x.Value())
+	default:
+		return 0, false
 	}
 }

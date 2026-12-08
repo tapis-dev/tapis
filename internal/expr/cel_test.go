@@ -63,6 +63,41 @@ func TestCELFinancialAndComplianceFunctions(t *testing.T) {
 			expr: `luhn_valid("79927398714")`,
 			want: false,
 		},
+		{
+			name: "digits_only folds Arabic-Indic and punctuation",
+			expr: `digits_only("٣٠-٧١٢٣٤٥٦٧-١") == "30712345671"`,
+			want: true,
+		},
+		{
+			name: "Argentina CUIT Mod-11 valid via weighted_sum",
+			expr: `size(digits_only("30-71234567-1")) == 11 && ((weighted_sum("30-71234567-1", [5,4,3,2,7,6,5,4,3,2]) % 11 == 0 ? 0 : (weighted_sum("30-71234567-1", [5,4,3,2,7,6,5,4,3,2]) % 11 == 1 ? 9 : 11 - (weighted_sum("30-71234567-1", [5,4,3,2,7,6,5,4,3,2]) % 11))) == digit_at("30-71234567-1", 10))`,
+			want: true,
+		},
+		{
+			name: "Argentina CUIT Mod-11 tampered digit caught",
+			expr: `((weighted_sum("30-71234567-9", [5,4,3,2,7,6,5,4,3,2]) % 11 == 0 ? 0 : (weighted_sum("30-71234567-9", [5,4,3,2,7,6,5,4,3,2]) % 11 == 1 ? 9 : 11 - (weighted_sum("30-71234567-9", [5,4,3,2,7,6,5,4,3,2]) % 11))) == digit_at("30-71234567-9", 10))`,
+			want: false,
+		},
+		{
+			name: "Brazil CNPJ dual Mod-11 valid via weighted_sum",
+			expr: `size(digits_only("11.222.333/0001-81")) == 14 && ((weighted_sum("11.222.333/0001-81", [5,4,3,2,9,8,7,6,5,4,3,2]) % 11 < 2 ? 0 : 11 - (weighted_sum("11.222.333/0001-81", [5,4,3,2,9,8,7,6,5,4,3,2]) % 11)) == digit_at("11.222.333/0001-81", 12)) && ((weighted_sum("11.222.333/0001-81", [6,5,4,3,2,9,8,7,6,5,4,3,2]) % 11 < 2 ? 0 : 11 - (weighted_sum("11.222.333/0001-81", [6,5,4,3,2,9,8,7,6,5,4,3,2]) % 11)) == digit_at("11.222.333/0001-81", 13))`,
+			want: true,
+		},
+		{
+			name: "Brazil CNPJ tampered check digit caught",
+			expr: `((weighted_sum("11.222.333/0001-82", [6,5,4,3,2,9,8,7,6,5,4,3,2]) % 11 < 2 ? 0 : 11 - (weighted_sum("11.222.333/0001-82", [6,5,4,3,2,9,8,7,6,5,4,3,2]) % 11)) == digit_at("11.222.333/0001-82", 13))`,
+			want: false,
+		},
+		{
+			name: "Japan Corporate Number Mod-9 via weighted_sum with leading zero weight",
+			expr: `(9 - (weighted_sum("T3000012010001", [0,2,1,2,1,2,1,2,1,2,1,2,1]) % 9)) == digit_at("T3000012010001", 0)`,
+			want: true,
+		},
+		{
+			name: "EU locale string parsed by num() in CEL",
+			expr: `abs(num("AR$ 1.240,50") - 1240.50) < 0.001`,
+			want: true,
+		},
 	}
 
 	for _, tc := range cases {

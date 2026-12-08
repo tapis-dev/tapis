@@ -26,6 +26,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/sink"
 	"github.com/tapis-dev/tapis/internal/source"
 	"github.com/tapis-dev/tapis/internal/store"
+	"github.com/tapis-dev/tapis/internal/textnorm"
 	"github.com/tapis-dev/tapis/internal/validator"
 )
 
@@ -822,7 +823,7 @@ func deriveVendorKey(cfg *pipeline.Config, data map[string]any) string {
 	if cfg != nil {
 		if field := strings.TrimSpace(cfg.Extractor.MemoryKeyField); field != "" {
 			if raw, ok := data[field]; ok && raw != nil {
-				s := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
+				s := strings.ToLower(strings.TrimSpace(textnorm.FoldUnicodeText(fmt.Sprint(raw))))
 				if s != "" {
 					return strings.Join(strings.Fields(s), "_")
 				}
@@ -831,7 +832,7 @@ func deriveVendorKey(cfg *pipeline.Config, data map[string]any) string {
 	}
 	for _, key := range []string{"vendor_name", "supplier_name", "merchant_name", "merchant", "carrier_name", "company"} {
 		if raw, ok := data[key]; ok && raw != nil {
-			s := strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
+			s := strings.ToLower(strings.TrimSpace(textnorm.FoldUnicodeText(fmt.Sprint(raw))))
 			if s != "" {
 				return strings.Join(strings.Fields(s), "_")
 			}

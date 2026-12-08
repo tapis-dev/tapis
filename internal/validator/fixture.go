@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 
@@ -25,6 +26,7 @@ type FixtureCase struct {
 	ExpectPass          bool           `json:"expect_pass"`
 	ExpectRules         []string       `json:"expect_rules,omitempty"`
 	ExpectReviewTrigger bool           `json:"expect_review_trigger,omitempty"`
+	ExpectNormalized    map[string]any `json:"expect_normalized,omitempty"`
 }
 
 // FixtureResult captures the outcome of running one FixtureCase.
@@ -91,6 +93,18 @@ func RunFixtureSuite(ctx context.Context, cfg *pipeline.Config, suite *FixtureSu
 		if !tc.ExpectReviewTrigger && tc.ExpectPass && len(triggers) > 0 {
 			ok = false
 			reasons = append(reasons, fmt.Sprintf("unexpected require_review_if trigger fired (%d)", len(triggers)))
+		}
+		for k, want := range tc.ExpectNormalized {
+			got := normData[k]
+			if wf, okW := toFloat(want); okW {
+				if gf, okG := toFloat(got); okG && math.Abs(wf-gf) <= 1e-6 {
+					continue
+				}
+			}
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				ok = false
+				reasons = append(reasons, fmt.Sprintf("normalized %s=%v, want %v", k, got, want))
+			}
 		}
 
 		detail := "ok"

@@ -55,6 +55,7 @@ export function DocumentQueuePanel({
             <Search size={13} className="queue-search-icon" aria-hidden="true" />
             <input
               type="search"
+              dir="auto"
               className="queue-search-input"
               aria-label={a11y.searchDocuments}
               placeholder={t.searchPlaceholder}
@@ -94,9 +95,9 @@ export function DocumentQueuePanel({
               } ${freshDocIds[doc.id] ? "sse-fresh" : ""}`}
               onClick={() => onSelectDoc(doc.id)}
             >
-              <span className="queue-card-title">{doc.filename}</span>
+              <span className="queue-card-title" dir="auto">{doc.filename}</span>
               <span className="meta-row">
-                <span>{doc.vendor_key || t.unclassified}</span>
+                <span dir="auto">{doc.vendor_key || t.unclassified}</span>
                 {renderStatusBadge(doc.status, statusLabels)}
               </span>
             </button>
