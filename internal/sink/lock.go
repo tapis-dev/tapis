@@ -13,19 +13,43 @@ import (
 	"github.com/tapis-dev/tapis/internal/textnorm"
 )
 
-var fileLockRegistry sync.Map // map[string]*sync.Mutex
+type refLock struct {
+	mu   sync.Mutex
+	refs int
+}
 
-// lockSinkPath acquires a process-wide mutex keyed by cleaned absolute path so
-// concurrent deliveries using freshly constructed sink instances never race on the same file.
+var (
+	fileLocksMu sync.Mutex
+	fileLocks   = make(map[string]*refLock)
+)
+
+// lockSinkPath acquires a process-wide ref-counted mutex keyed by cleaned absolute path so
+// concurrent deliveries using freshly constructed sink instances never race on the same file,
+// while idle entries are reclaimed immediately to prevent unbounded memory growth.
 func lockSinkPath(path string) func() {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		abs = filepath.Clean(path)
 	}
-	v, _ := fileLockRegistry.LoadOrStore(abs, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	fileLocksMu.Lock()
+	rl, ok := fileLocks[abs]
+	if !ok {
+		rl = &refLock{}
+		fileLocks[abs] = rl
+	}
+	rl.refs++
+	fileLocksMu.Unlock()
+
+	rl.mu.Lock()
+	return func() {
+		rl.mu.Unlock()
+		fileLocksMu.Lock()
+		rl.refs--
+		if rl.refs == 0 {
+			delete(fileLocks, abs)
+		}
+		fileLocksMu.Unlock()
+	}
 }
 
 // sanitizeCSVCell defends spreadsheet/accounting imports (Excel, AutoCount, Xero, Bukku)

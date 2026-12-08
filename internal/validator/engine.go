@@ -16,7 +16,15 @@ import (
 	"github.com/tapis-dev/tapis/internal/textnorm"
 )
 
-var regexCache sync.Map // map[string]*regexp.Regexp
+const (
+	maxRegexCacheSize  = 2048
+	maxRegexPatternLen = 4096
+)
+
+var (
+	regexCacheMu sync.RWMutex
+	regexCache   = make(map[string]*regexp.Regexp)
+)
 
 // LookupFunc looks up an approved document in targetPipeline where matchField == matchValue.
 type LookupFunc func(targetPipeline, matchField, matchValue string) (map[string]any, bool, error)
@@ -75,13 +83,85 @@ func EvaluateWithOptions(ctx context.Context, cfg *pipeline.Config, data map[str
 						Message: fmt.Sprintf("Field %q (%q) must be a valid number", field, fmt.Sprint(val)),
 					})
 				}
+			case "boolean":
+				if !isValidBool(val) {
+					errs = append(errs, plugin.ValidationError{
+						Rule:    "schema_type",
+						Field:   field,
+						Message: fmt.Sprintf("Field %q (%q) must be a boolean (true or false)", field, fmt.Sprint(val)),
+					})
+				}
 			case "array":
-				if _, ok := toSliceOfMaps(val); !ok {
+				items, ok := toSliceOfMaps(val)
+				if !ok {
 					errs = append(errs, plugin.ValidationError{
 						Rule:    "schema_type",
 						Field:   field,
 						Message: fmt.Sprintf("Field %q must be a list of objects", field),
 					})
+				} else if len(spec.Items) > 0 {
+					for idx, item := range items {
+						for col, colSpec := range spec.Items {
+							itemPath := fmt.Sprintf("%s[%d].%s", field, idx, col)
+							colVal, colExists := item[col]
+							if colSpec.Required && (!colExists || isEmptyValue(colVal)) {
+								errs = append(errs, plugin.ValidationError{
+									Rule:    "schema_required",
+									Field:   itemPath,
+									Message: fmt.Sprintf("Required item field %q is missing", itemPath),
+								})
+								continue
+							}
+							if !colExists || isEmptyValue(colVal) {
+								continue
+							}
+							switch colSpec.Type {
+							case "date":
+								s := strings.TrimSpace(fmt.Sprint(colVal))
+								parsed, err := time.Parse("2006-01-02", s)
+								if err != nil || parsed.Year() < 1900 || parsed.Year() > 2200 {
+									errs = append(errs, plugin.ValidationError{
+										Rule:    "schema_type",
+										Field:   itemPath,
+										Message: fmt.Sprintf("Field %q (%q) must be a valid Gregorian YYYY-MM-DD date", itemPath, s),
+									})
+								}
+							case "number":
+								if _, ok := toFloat(colVal); !ok {
+									errs = append(errs, plugin.ValidationError{
+										Rule:    "schema_type",
+										Field:   itemPath,
+										Message: fmt.Sprintf("Field %q (%q) must be a valid number", itemPath, fmt.Sprint(colVal)),
+									})
+								}
+							case "boolean":
+								if !isValidBool(colVal) {
+									errs = append(errs, plugin.ValidationError{
+										Rule:    "schema_type",
+										Field:   itemPath,
+										Message: fmt.Sprintf("Field %q (%q) must be a boolean (true or false)", itemPath, fmt.Sprint(colVal)),
+									})
+								}
+							}
+							if len(colSpec.Enum) > 0 {
+								s := strings.TrimSpace(fmt.Sprint(colVal))
+								matched := false
+								for _, allowed := range colSpec.Enum {
+									if strings.EqualFold(s, allowed) {
+										matched = true
+										break
+									}
+								}
+								if !matched {
+									errs = append(errs, plugin.ValidationError{
+										Rule:    "schema_enum",
+										Field:   itemPath,
+										Message: fmt.Sprintf("Field %q value %q must be one of [%s]", itemPath, s, strings.Join(colSpec.Enum, ", ")),
+									})
+								}
+							}
+						}
+					}
 				}
 			}
 		}
@@ -114,14 +194,16 @@ func EvaluateWithOptions(ctx context.Context, cfg *pipeline.Config, data map[str
 			errs = append(errs, evalSumMatch(rule, data)...)
 		case "add_match":
 			errs = append(errs, evalAddMatch(rule, data)...)
-		case "gt":
-			errs = append(errs, evalCompare(rule, data, false)...)
-		case "gte":
-			errs = append(errs, evalCompare(rule, data, true)...)
+		case "required":
+			errs = append(errs, evalRequired(rule, data)...)
+		case "gt", "gte", "lt", "lte":
+			errs = append(errs, evalCompareOp(rule, data, rule.Type)...)
 		case "regex":
 			errs = append(errs, evalRegex(rule, data)...)
 		case "date_range":
 			errs = append(errs, evalDateRange(rule, data)...)
+		case "date_compare":
+			errs = append(errs, evalDateCompare(rule, data)...)
 		case "lookup":
 			errs = append(errs, evalLookup(rule, data, lookup)...)
 		case "ratio_in":
@@ -381,6 +463,12 @@ func evalAddMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 			sum += v
 		}
 	}
+	for _, f := range rule.SubtractFields {
+		v, ok := toFloat(data[f])
+		if ok {
+			sum -= v
+		}
+	}
 	target, ok := toFloat(data[rule.TargetField])
 	if !ok {
 		return []plugin.ValidationError{{
@@ -395,9 +483,13 @@ func evalAddMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 	}
 	diff := math.Abs(sum - target)
 	if diff > tol {
+		formula := strings.Join(rule.LeftFields, " + ")
+		if len(rule.SubtractFields) > 0 {
+			formula += " - " + strings.Join(rule.SubtractFields, " - ")
+		}
 		msg := fmt.Sprintf("%s (%s = %.2f vs %s = %.2f, diff %.2f)",
 			fallbackMsg(rule.Message, "Addition check failed"),
-			strings.Join(rule.LeftFields, " + "), sum, rule.TargetField, target, diff)
+			formula, sum, rule.TargetField, target, diff)
 		return []plugin.ValidationError{{
 			Rule:    rule.Name,
 			Field:   rule.TargetField,
@@ -407,7 +499,19 @@ func evalAddMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 	return nil
 }
 
-func evalCompare(rule pipeline.ValidatorRule, data map[string]any, allowEqual bool) []plugin.ValidationError {
+func evalRequired(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
+	val, exists := data[rule.Field]
+	if !exists || isEmptyValue(val) {
+		return []plugin.ValidationError{{
+			Rule:    rule.Name,
+			Field:   rule.Field,
+			Message: fallbackMsg(rule.Message, fmt.Sprintf("Field %q is required", rule.Field)),
+		}}
+	}
+	return nil
+}
+
+func evalCompareOp(rule pipeline.ValidatorRule, data map[string]any, op string) []plugin.ValidationError {
 	raw, exists := data[rule.Field]
 	if !exists || isEmptyValue(raw) {
 		return nil
@@ -420,15 +524,70 @@ func evalCompare(rule pipeline.ValidatorRule, data map[string]any, allowEqual bo
 			Message: fallbackMsg(rule.Message, fmt.Sprintf("Field %q must be numeric", rule.Field)),
 		}}
 	}
-	pass := v > rule.Value
-	if allowEqual {
+	pass := false
+	switch op {
+	case "gt":
+		pass = v > rule.Value
+	case "gte":
 		pass = v >= rule.Value
+	case "lt":
+		pass = v < rule.Value
+	case "lte":
+		pass = v <= rule.Value
 	}
 	if !pass {
 		return []plugin.ValidationError{{
 			Rule:    rule.Name,
 			Field:   rule.Field,
-			Message: fallbackMsg(rule.Message, fmt.Sprintf("Field %q (%.2f) failed threshold %.2f", rule.Field, v, rule.Value)),
+			Message: fallbackMsg(rule.Message, fmt.Sprintf("Field %q (%.2f) must satisfy %s %.2f", rule.Field, v, op, rule.Value)),
+		}}
+	}
+	return nil
+}
+
+func evalDateCompare(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
+	rawLHS, ok1 := data[rule.Field]
+	rawRHS, ok2 := data[rule.CompareField]
+	if !ok1 || !ok2 || isEmptyValue(rawLHS) || isEmptyValue(rawRHS) {
+		return nil
+	}
+	lhsStr := strings.TrimSpace(fmt.Sprint(rawLHS))
+	rhsStr := strings.TrimSpace(fmt.Sprint(rawRHS))
+	lhs, err := time.Parse("2006-01-02", lhsStr)
+	if err != nil {
+		return []plugin.ValidationError{{
+			Rule:    rule.Name,
+			Field:   rule.Field,
+			Message: fmt.Sprintf("Field %q (%q) is not a valid YYYY-MM-DD date", rule.Field, lhsStr),
+		}}
+	}
+	rhs, err := time.Parse("2006-01-02", rhsStr)
+	if err != nil {
+		return []plugin.ValidationError{{
+			Rule:    rule.Name,
+			Field:   rule.CompareField,
+			Message: fmt.Sprintf("Field %q (%q) is not a valid YYYY-MM-DD date", rule.CompareField, rhsStr),
+		}}
+	}
+	op := strings.ToLower(strings.TrimSpace(rule.Op))
+	pass := false
+	switch op {
+	case "lt":
+		pass = lhs.Before(rhs)
+	case "lte":
+		pass = !lhs.After(rhs)
+	case "gt":
+		pass = lhs.After(rhs)
+	case "gte":
+		pass = !lhs.Before(rhs)
+	case "eq":
+		pass = lhs.Equal(rhs)
+	}
+	if !pass {
+		return []plugin.ValidationError{{
+			Rule:    rule.Name,
+			Field:   rule.Field,
+			Message: fallbackMsg(rule.Message, fmt.Sprintf("Date %s (%s) must satisfy %s %s (%s)", rule.Field, lhsStr, op, rule.CompareField, rhsStr)),
 		}}
 	}
 	return nil
@@ -454,15 +613,26 @@ func evalRegex(rule pipeline.ValidatorRule, data map[string]any) []plugin.Valida
 }
 
 func compileCachedRegex(pattern string) (*regexp.Regexp, error) {
-	if cached, ok := regexCache.Load(pattern); ok {
-		return cached.(*regexp.Regexp), nil
+	if len(pattern) > maxRegexPatternLen {
+		return nil, fmt.Errorf("regex pattern exceeds maximum length (%d bytes)", maxRegexPatternLen)
 	}
-	re, err := regexp.Compile(pattern)
+	regexCacheMu.RLock()
+	re, ok := regexCache[pattern]
+	regexCacheMu.RUnlock()
+	if ok {
+		return re, nil
+	}
+	compiled, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, err
 	}
-	regexCache.Store(pattern, re)
-	return re, nil
+	regexCacheMu.Lock()
+	if len(regexCache) >= maxRegexCacheSize {
+		regexCache = make(map[string]*regexp.Regexp, 64)
+	}
+	regexCache[pattern] = compiled
+	regexCacheMu.Unlock()
+	return compiled, nil
 }
 
 func evalDateRange(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
@@ -569,6 +739,18 @@ func isEmptyValue(v any) bool {
 		return len(t) == 0
 	}
 	return false
+}
+
+func isValidBool(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return true
+	case string:
+		s := strings.ToLower(strings.TrimSpace(t))
+		return s == "true" || s == "false"
+	default:
+		return false
+	}
 }
 
 func toFloat(v any) (float64, bool) {

@@ -7,8 +7,8 @@ We welcome bug reports, hard document test cases, UI improvements, documentation
 ## Local Development Setup
 
 Requirements:
-- Go 1.24+
-- Node.js 20+ and `pnpm` 9+ (only needed when editing `web/`)
+- Go 1.26+
+- Node.js 22+ and `pnpm` 10+ (only needed when editing `web/`)
 
 ```bash
 # 1. Clone the repository
@@ -50,9 +50,9 @@ To keep Tapis clean, fast, and universally useful:
 Adding a new regional or industry template requires **zero changes to Go or frontend code**:
 
 1. Create a self-describing YAML file under `templates/<region-or-industry>/<slug>.yaml` (for example `templates/jp/qualified-invoice.yaml` or `templates/healthcare/lab-report.yaml`) with a `meta:` block (`title`, `region`, `industry`, `tags`, `languages`).
-2. Express country-specific tax IDs, checksums, and rate rules declaratively using L1 validators and L2 sandboxed Google CEL (`digit_at`, `iban_valid`, `luhn_valid`, `sum_product`, `qr_contains`) rather than hardcoding country logic in Go.
+2. Express country-specific tax IDs, checksums, and rate rules declaratively using L1 validators (`required`, `add_match` with `subtract_fields`, `sum_match`, `ratio_in`, `date_compare`, `gt`/`gte`/`lt`/`lte`, `regex`, `lookup`) and L2 sandboxed Google CEL (`weighted_sum`, `weighted_sum_alphabet`, `digits_only`, `digit_at`, `iban_valid`, `luhn_valid`, `luhn_mod_n`, `sum_product`, `qr_contains`) rather than hardcoding country logic in Go.
 3. Add a matching pass/fail verification fixture under `templates/fixtures/<region-or-industry>/<slug>.json` referencing `"template_id": "<region-or-industry>/<slug>"`.
-4. Run `go test -race ./templates/...` and `tapis validate templates/*/*.yaml` — both the Go template registry and the Studio Template Gallery auto-discover your template, region, and industry automatically!
+4. Run `go test -race ./templates/...` and `make test-fixtures`: both the Go template registry (including JSON Schema parity) and the Studio Template Gallery auto-discover your template, region, and industry automatically!
 
 ## Pull Request Workflow
 

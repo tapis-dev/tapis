@@ -9,8 +9,8 @@ When AI agents parse PDFs and write directly to databases, silent math errors, d
 - **Deterministic validation before sync**: `approve_document` re-runs every L1 YAML rule, L2 Google CEL expression, and L3 compliance webhook. AI agents can never pass `force: true` to override failed checks.
 - **Policy sign-off protection**: Documents matching `routing.require_review_if` (such as high-value approvals or hazmat cargo) are blocked from agent approval by default and must be signed off by a human reviewer in Tapis Studio (unless you explicitly opt in with `--allow-policy-approval`).
 - **Automatic PII masking & secret redaction**: `compliance.pii_fields` are masked before returning data into LLM context, and `sink.dsn` / `sink.headers` / `raw_yaml` are redacted in `list_pipelines` and `get_document`.
-- **Safe local file ingestion**: `ingest_file` and `dry_run_pipeline` reject symlinks, special files, and files exceeding `25 MiB`.
-- **Optional `--read-only` mode**: Omit and block all mutating tools (`ingest_file`, `approve_document`, `reject_document`) for audit or reporting agents.
+- **Safe local file ingestion**: `ingest_file` and `dry_run_pipeline` reject symlinks, special files, files outside allowed workspace directories (`internal/pathguard`), and files exceeding `25 MiB`.
+- **Optional `--read-only` mode**: Omit and block all mutating tools (`ingest_file`, `approve_document`, `reject_document`) and disable outbound webhook validators during `dry_run_pipeline` for audit or reporting agents.
 
 ## CLI Usage
 
@@ -74,7 +74,7 @@ Optional flags:
 | Tool | Read-Only Safe | Description |
 | :--- | :---: | :--- |
 | `list_pipelines` | Yes | List registered pipelines (sink DSNs, auth headers, and raw YAML redacted) |
-| `list_templates` | Yes | List embedded global, APAC, EU, and logistics templates (optional `category`) |
+| `list_templates` | Yes | List all 18 embedded global & regional templates (filterable by `region`, `industry`, `query`, or `category`) |
 | `validate_pipeline_yaml` | Yes | Statically validate pipeline YAML, regexes, and sandboxed CEL expressions |
 | `dry_run_pipeline` | Yes | Simulate extraction, normalization, QR decode, and validators in memory |
 | `list_documents` | Yes | Query documents by `pipeline`, `status`, and `limit` (PII masked) |
@@ -98,7 +98,7 @@ All `tapis://` resources automatically redact sink secrets and mask configured `
 | `tapis://pipelines/{name}/vendor-rules.md` | `text/markdown` | Portable Markdown knowledge sheet of learned vendor conventions |
 | `tapis://pipelines/{name}/records.jsonl` | `application/x-ndjson` | PII-masked `DELIVERED` structured records |
 | `tapis://documents/{document_id}` | `application/json` | PII-masked document fields, latest extraction, and validation errors |
-| `tapis://templates/{category}/{slug}` | `application/yaml` | Any of the 12 embedded regional/global YAML workflow templates |
+| `tapis://templates/{category}/{slug}` | `application/yaml` | Any of the 18 embedded multi-continent/industry YAML workflow templates |
 
 ## Smoke-Testing Over Stdio
 

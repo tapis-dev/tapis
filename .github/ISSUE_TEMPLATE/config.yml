@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/tapis-dev/tapis/security/advisories/new
+    about: Please do NOT open public issues for security vulnerabilities. Report privately via GitHub Security Advisories or security@tapis.dev.
+  - name: Community Q&A & Regional Template Discussions
+    url: https://github.com/tapis-dev/tapis/discussions
+    about: Ask questions, share regional compliance specs, or discuss new workflow templates.

@@ -63,8 +63,8 @@ Run `make bench` (zero API keys required) to reproduce all **24 hard-document sc
 
 ## Why Tapis?
 
-- **3-layer deterministic compliance (L1 YAML + L2 Google CEL + L3 Compliance Webhooks)**: Catch a `$0.01` subtotal mismatch, invalid regional tax rate (`ratio_in`), mixed per-line tax totals (`sum_product`), bad SEPA IBAN check digits (`iban_valid`), Luhn digits (`luhn_valid`), external VIES/ERP API checks (`type: webhook`), or high-value sign-off triggers (`routing.require_review_if`) before dirty data ever touches your database.
-- **IDE Autocomplete + 12/12 Template Verification Fixtures**: Ships with [`schemas/pipeline.schema.json`](schemas/pipeline.schema.json) for VS Code / Cursor YAML autocomplete, plus self-testing `templates/fixtures/*.json` suites covering 100% of embedded templates (runnable via `tapis test --fixture` and enforced in `go test`).
+- **3-layer deterministic compliance (L1 YAML + L2 Google CEL + L3 Compliance Webhooks)**: Catch a `$0.01` subtotal/discount/withholding mismatch (`add_match` with `subtract_fields`), invalid array row fields, conditional mandatory fields (`when` + `required`), date ordering (`date_compare`), numeric bounds (`gt`/`gte`/`lt`/`lte`), invalid regional tax rates (`ratio_in`), mixed per-line tax totals (`sum_product`), bad SEPA IBAN (`iban_valid`), Luhn/ISO 7064 Mod-N digits (`luhn_valid`/`luhn_mod_n`), weighted country tax ID checksums (`weighted_sum`/`weighted_sum_alphabet`), authenticated external VIES/ERP API checks (`type: webhook` with `headers_env`), or high-value sign-off triggers (`routing.require_review_if`) before dirty data ever touches your database.
+- **Strict YAML + IDE Autocomplete + 18/18 Template Verification Fixtures**: Enforces strict `KnownFields(true)` YAML parsing, [`schemas/pipeline.schema.json`](schemas/pipeline.schema.json) IDE autocomplete + 24/24 CI JSON Schema parity, and recursive `templates/fixtures/**/*.json` regression suites covering 100% of embedded templates (`make test-fixtures`).
 - **Dual-Audience Visual HITL Review Studio (`EN / 中文 / BM`)**: Define any workflow in plain YAML (`string`, `number`, `date`, `boolean`, `enum`, and arbitrary `array` tables such as `line_items`, `transactions`, or `containers`). Finance/ops reviewers get plain-language controls, multi-page PDF.js auto-page jump, 90/180/270 rotation-aligned bounding boxes, drag-to-pan + Ctrl/Cmd-wheel zoom, per-field AI diff/reset pills, unsaved-change & destructive-action confirmation guards, and keyboard shortcuts (`Tab`, `J`/`K`, `X`, `Cmd/Ctrl + Enter`), while developers retain raw `snake_case` schema keys on hover and full YAML rule access.
 - **Global & regional workflow templates built in**: Scaffold production pipelines for any country or enterprise workflow in one command (`tapis templates`, `tapis init --template ...`) or 1-click from the **Workflow Template Gallery** inside the UI.
 - **Vendor Learning Rules + Accuracy Benchmark**: Opt-in per-vendor human corrections (`vendor_key` isolated, PII-masked, multi-field diff expansion) auto-inject as targeted few-shot hints on future extractions. Run `tapis eval` or the Accuracy Benchmark UI (with expandable per-document mismatch diagnostics and monthly spend caps) before switching AI models.
@@ -86,7 +86,7 @@ Open **http://127.0.0.1:8080** in your browser and click **"Load Sample"** in th
 
 Want a public self-resetting sandbox (e.g. `demo.tapis.dev` on Fly.io or Railway)? See [`examples/demo-sandbox/`](examples/demo-sandbox/).
 
-### Option 2: Build single binary from source (Go 1.24+ & pnpm)
+### Option 2: Build single binary from source (Go 1.26+ & pnpm 10+)
 
 ```bash
 make build
@@ -96,7 +96,7 @@ make build
 ### Option 3: Scaffold from the Embedded Global Template Registry
 
 ```bash
-# List all built-in global, APAC, EU, and logistics templates
+# List all 18 built-in multi-continent & industry templates
 ./bin/tapis templates
 
 # Scaffold a template locally and launch it immediately
@@ -118,10 +118,14 @@ Built-in templates (also installable with 1 click in **YAML Pipeline Studio -> W
 | `apac/my-sg-payment-slip` | APAC | DuitNow / IBG / PayNow / FAST bank transfer slip with DMY dates & status CEL guard |
 | `apac/my-expense-receipt` | APAC | MY/SG staff expense receipt with 5-sen cash rounding & service charge CEL math |
 | `apac/my-sg-3way-invoice` | APAC | 3-Way Match AP Invoice demonstrating cross-document `lookup` against PO & DO |
-| `eu/eu-vat-invoice` | EU | EU VAT ID regex, `reverse_charge` boolean, standard EU VAT band `ratio_in` check |
-| `jp/qualified-invoice` | JP | Japan NTA Qualified Invoice (適格請求書): fullwidth `nfkc`, Wareki (`令和`) date, T-number Mod-9 CEL, mixed 8%/10% tax |
-| `kr/tax-invoice` | KR | Korea NTS Electronic Tax Invoice (전자세금계산서): Korean date/KRW, 10-digit BRN weighted CEL checksum, 10% VAT |
+| `ar/afip-factura` | LATAM / AR | Argentina AFIP/ARCA Factura (A/B/C/M): Spanish dates, `AR$` EU decimals, Mod-11 CUIT CEL, `when.in` IVA rates |
+| `br/nfe-invoice` | LATAM / BR | Brazil NF-e / DANFE: Portuguese dates, `R$` EU decimals, dual Mod-11 CNPJ CEL, 44-digit Chave de Acesso |
+| `eu/eu-vat-invoice` | EU | EU/UK/CH VAT invoice with EU/Swiss number normalizers, `reverse_charge` boolean, full EU VAT bands, Mod-97 SEPA IBAN |
+| `jp/qualified-invoice` | APAC / JP | Japan NTA Qualified Invoice (適格請求書): fullwidth `nfkc`, Wareki (`令和`) date, T-number Mod-9 CEL, mixed 8%/10% tax |
+| `kr/tax-invoice` | APAC / KR | Korea NTS Electronic Tax Invoice (전자세금계산서): Korean date/KRW, 10-digit BRN weighted CEL checksum, 10% VAT |
 | `logistics/bill-of-lading` | Global | Ocean B/L with dynamic `containers` table, `freight_terms` enum, `memory_key_field: carrier_name`, hazmat review trigger |
+| `sa/zatca-einvoice` | MEA / SA | Saudi ZATCA Fatoora e-Invoice: Arabic-Indic digits, Arabic dates, `ر.س`/`⃀` SAR, 15-digit VAT ID, 15% VAT |
+| `us/sales-invoice` | North America / US | US/CA Sales & AP Invoice: `date_mdy_to_iso` (`MM/DD/YYYY`), IRS EIN regex, multi-state sales tax |
 
 Community templates are auto-discovered from any `templates/<region-or-industry>/*.yaml` directory with zero Go/UI edits, and external community packs can be loaded via `TAPIS_TEMPLATE_DIRS` or installed directly via `tapis init --from https://.../pipeline.yaml`.
 

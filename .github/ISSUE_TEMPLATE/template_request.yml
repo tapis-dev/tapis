@@ -1,0 +1,69 @@
+name: Regional or Industry Template Request
+description: Request or propose a declarative YAML template for a country, tax standard, or industry document.
+title: "[Template]: "
+labels: ["template", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tapis templates are 100% declarative YAML files (`templates/<region-or-industry>/<slug>.yaml`) with zero Go code edits required.
+        Please **do not upload real customer PII or confidential invoices**; use anonymized or synthetic samples only.
+
+  - type: input
+    id: region
+    attributes:
+      label: Country or Region (ISO 3166-1 alpha-2 or GLOBAL)
+      placeholder: "e.g., MX, IN, ID, VN, DE, AU, GLOBAL"
+    validations:
+      required: true
+
+  - type: input
+    id: industry
+    attributes:
+      label: Industry Vertical
+      placeholder: "e.g., finance, logistics, healthcare, hr, customs, legal, manufacturing"
+    validations:
+      required: true
+
+  - type: input
+    id: doc_type
+    attributes:
+      label: Document Type & Official Standard Name
+      placeholder: "e.g., Mexico CFDI 4.0 Factura, India GST E-Invoice, Medical Lab Report"
+    validations:
+      required: true
+
+  - type: textarea
+    id: formatting
+    attributes:
+      label: Locale Formatting Rules (Dates, Numbers, Currencies, Scripts)
+      placeholder: |
+        - Date format / calendar (e.g., DD/MM/YYYY, Buddhist Era, Wareki, Arabic months)
+        - Number & currency format (e.g., 1.250,50 EUR or ₹ 12,34,567.89)
+        - Languages / RTL or CJK notes
+    validations:
+      required: true
+
+  - type: textarea
+    id: validation_rules
+    attributes:
+      label: Deterministic Validation & Compliance Rules
+      placeholder: |
+        - Required tax/entity ID regex or checksum (Mod-11, Luhn, ISO 7064, etc.)
+        - Tax rate bands or conditional rules (e.g., reverse charge, exemptions)
+        - Cross-field math or date comparisons (e.g., subtotal + tax - withholding = total, due_date >= issue_date)
+    validations:
+      required: true
+
+  - type: input
+    id: spec_url
+    attributes:
+      label: Official Documentation / Specification URL (Optional)
+      placeholder: "https://..."
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution Interest
+      options:
+        - label: I would like to open a PR with the YAML template + fixture JSON myself!

@@ -338,16 +338,22 @@ export function computeMathProof(
 
   const activeValidators = validators.filter((v) => conditionMatches(v.when, formData, schema));
 
-  // Prefer an active add_match rule first (e.g. subtotal + tax = total, net + tare = gross)
+  // Prefer an active add_match rule first (e.g. subtotal + tax - discount = total, net + tare = gross)
   const addRule = activeValidators.find(
-    (v) => v.type === "add_match" && Array.isArray(v.left_fields) && v.left_fields.length >= 2 && Boolean(v.target_field),
+    (v) =>
+      v.type === "add_match" &&
+      Array.isArray(v.left_fields) &&
+      v.left_fields.length + (Array.isArray(v.subtract_fields) ? v.subtract_fields.length : 0) >= 2 &&
+      Boolean(v.target_field),
   );
   if (addRule && addRule.left_fields && addRule.target_field) {
     const leftFields = addRule.left_fields;
+    const subtractFields = Array.isArray(addRule.subtract_fields) ? addRule.subtract_fields : [];
     const targetField = addRule.target_field;
     const tol = typeof addRule.tolerance === "number" && addRule.tolerance > 0 ? addRule.tolerance : 0.02;
     const leftVals = leftFields.map((f) => toNum(formData[f], isEUFieldSpec(schema?.[f])));
-    const sumLeft = +leftVals.reduce((a, b) => a + b, 0).toFixed(2);
+    const subVals = subtractFields.map((f) => toNum(formData[f], isEUFieldSpec(schema?.[f])));
+    const sumLeft = +(leftVals.reduce((a, b) => a + b, 0) - subVals.reduce((a, b) => a + b, 0)).toFixed(2);
     const targetVal = toNum(formData[targetField], isEUFieldSpec(schema?.[targetField]));
     const diff = +(targetVal - sumLeft).toFixed(2);
 
@@ -371,10 +377,18 @@ export function computeMathProof(
       }
     }
 
-    let fixField = leftFields[leftFields.length - 1];
-    let suggestedValue = +(targetVal - leftVals.slice(0, -1).reduce((a, b) => a + b, 0)).toFixed(2);
+    let fixField = subtractFields.length > 0 ? subtractFields[subtractFields.length - 1] : leftFields[leftFields.length - 1];
+    let suggestedValue =
+      subtractFields.length > 0
+        ? +(leftVals.reduce((a, b) => a + b, 0) - subVals.slice(0, -1).reduce((a, b) => a + b, 0) - targetVal).toFixed(2)
+        : +(targetVal - leftVals.slice(0, -1).reduce((a, b) => a + b, 0)).toFixed(2);
     let ruleName = addRule.name;
-    let summary = `${leftFields.map((f, i) => `${humanizeField(f)} ${leftVals[i].toFixed(2)}`).join(" + ")} = ${sumLeft.toFixed(2)} vs ${humanizeField(targetField)} ${targetVal.toFixed(2)}`;
+    const leftExpr = leftFields.map((f, i) => `${humanizeField(f)} ${leftVals[i].toFixed(2)}`).join(" + ");
+    const subExpr =
+      subtractFields.length > 0
+        ? ` - ${subtractFields.map((f, i) => `${humanizeField(f)} ${subVals[i].toFixed(2)}`).join(" - ")}`
+        : "";
+    let summary = `${leftExpr}${subExpr} = ${sumLeft.toFixed(2)} vs ${humanizeField(targetField)} ${targetVal.toFixed(2)}`;
 
     // If header addition matches but line items don't match leftFields[0], offer fixing leftFields[0] instead of a no-op!
     if (Math.abs(diff) <= tol && lineMismatch && sumRule) {

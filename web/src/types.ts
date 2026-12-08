@@ -87,6 +87,7 @@ export interface ValidatorRule {
   array_field?: string;
   item_field?: string;
   left_fields?: string[];
+  subtract_fields?: string[];
   target_field?: string;
   tolerance?: number;
   message?: string;

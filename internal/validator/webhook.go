@@ -71,6 +71,27 @@ func evalWebhook(ctx context.Context, pipelineName string, rule pipeline.Validat
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "Tapis-Validator/1.0")
 
+	for hdr, envName := range rule.HeadersEnv {
+		hdrName := strings.TrimSpace(hdr)
+		if hdrName == "" || strings.ContainsAny(hdrName, "\r\n:") {
+			return webhookFailure(rule, fmt.Sprintf("invalid headers_env header name %q", hdr))
+		}
+		lowerHdr := strings.ToLower(hdrName)
+		if lowerHdr == "host" || lowerHdr == "content-length" || lowerHdr == "transfer-encoding" {
+			return webhookFailure(rule, fmt.Sprintf("header %q cannot be overridden via headers_env", hdrName))
+		}
+		val, err := pathguard.ResolveSecretEnv(envName)
+		if err != nil {
+			return webhookFailure(rule, err.Error())
+		}
+		if val = strings.TrimSpace(val); val != "" {
+			if strings.ContainsAny(val, "\r\n") {
+				return webhookFailure(rule, fmt.Sprintf("headers_env[%q] contains invalid newline characters", hdrName))
+			}
+			req.Header.Set(hdrName, val)
+		}
+	}
+
 	if envName := strings.TrimSpace(rule.SecretEnv); envName != "" {
 		secret, err := pathguard.ResolveSecretEnv(envName)
 		if err != nil {

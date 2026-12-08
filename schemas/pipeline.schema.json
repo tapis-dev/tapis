@@ -308,10 +308,14 @@
             "add_match",
             "ratio_in",
             "in_set",
+            "required",
             "gt",
             "gte",
+            "lt",
+            "lte",
             "regex",
             "date_range",
+            "date_compare",
             "lookup",
             "expr",
             "webhook"
@@ -325,9 +329,19 @@
         "array_field": { "type": "string" },
         "item_field": { "type": "string" },
         "left_fields": { "type": "array", "items": { "type": "string" } },
+        "subtract_fields": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional fields subtracted from left_fields in add_match (e.g. discounts, withholding tax, deductions)."
+        },
         "target_field": { "type": "string" },
         "tolerance": { "type": "number", "minimum": 0 },
         "value": { "type": "number" },
+        "op": {
+          "type": "string",
+          "enum": ["lt", "lte", "gt", "gte", "eq"],
+          "description": "Comparison operator for date_compare validators."
+        },
         "pattern": { "type": "string" },
         "max_past_days": { "type": "integer", "minimum": 0 },
         "max_future_days": { "type": "integer", "minimum": 0 },
@@ -348,6 +362,11 @@
         "secret_env": {
           "type": "string",
           "description": "Environment variable for HMAC-SHA256 X-Tapis-Signature header on webhook validator calls."
+        },
+        "headers_env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Map of HTTP header name to environment variable name (sandboxed via pathguard) for authenticated compliance webhooks."
         },
         "timeout_ms": {
           "type": "integer",

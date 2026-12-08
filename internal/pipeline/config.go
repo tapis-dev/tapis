@@ -109,26 +109,29 @@ type ValidatorRule struct {
 	DenominatorField string         `yaml:"denominator_field,omitempty" json:"denominator_field,omitempty"`
 	AllowedRatios    []float64      `yaml:"allowed_ratios,omitempty" json:"allowed_ratios,omitempty"`
 	AllowedValues    []string       `yaml:"allowed_values,omitempty" json:"allowed_values,omitempty"`
-	ArrayField       string         `yaml:"array_field,omitempty" json:"array_field,omitempty"`
-	ItemField        string         `yaml:"item_field,omitempty" json:"item_field,omitempty"`
-	LeftFields       []string       `yaml:"left_fields,omitempty" json:"left_fields,omitempty"`
-	TargetField      string         `yaml:"target_field,omitempty" json:"target_field,omitempty"`
-	Tolerance        float64        `yaml:"tolerance,omitempty" json:"tolerance,omitempty"`
-	Value            float64        `yaml:"value,omitempty" json:"value,omitempty"`
-	Pattern          string         `yaml:"pattern,omitempty" json:"pattern,omitempty"`
-	MaxPastDays      *int           `yaml:"max_past_days,omitempty" json:"max_past_days,omitempty"`
-	MaxFutureDays    *int           `yaml:"max_future_days,omitempty" json:"max_future_days,omitempty"`
-	TargetPipeline   string         `yaml:"target_pipeline,omitempty" json:"target_pipeline,omitempty"`
-	MatchField       string         `yaml:"match_field,omitempty" json:"match_field,omitempty"`
-	CompareField     string         `yaml:"compare_field,omitempty" json:"compare_field,omitempty"`
-	CompareTarget    string         `yaml:"compare_target,omitempty" json:"compare_target,omitempty"`
-	TolerancePct     float64        `yaml:"tolerance_pct,omitempty" json:"tolerance_pct,omitempty"`
-	Expr             string         `yaml:"expr,omitempty" json:"expr,omitempty"`
-	URL              string         `yaml:"url,omitempty" json:"url,omitempty"`
-	SecretEnv        string         `yaml:"secret_env,omitempty" json:"secret_env,omitempty"`
-	TimeoutMS        int            `yaml:"timeout_ms,omitempty" json:"timeout_ms,omitempty"`
-	FailOpen         bool           `yaml:"fail_open,omitempty" json:"fail_open,omitempty"`
-	Message          string         `yaml:"message,omitempty" json:"message,omitempty"`
+	ArrayField       string            `yaml:"array_field,omitempty" json:"array_field,omitempty"`
+	ItemField        string            `yaml:"item_field,omitempty" json:"item_field,omitempty"`
+	LeftFields       []string          `yaml:"left_fields,omitempty" json:"left_fields,omitempty"`
+	SubtractFields   []string          `yaml:"subtract_fields,omitempty" json:"subtract_fields,omitempty"`
+	TargetField      string            `yaml:"target_field,omitempty" json:"target_field,omitempty"`
+	Tolerance        float64           `yaml:"tolerance,omitempty" json:"tolerance,omitempty"`
+	Value            float64           `yaml:"value,omitempty" json:"value,omitempty"`
+	Op               string            `yaml:"op,omitempty" json:"op,omitempty"` // date_compare: lt | lte | gt | gte | eq
+	Pattern          string            `yaml:"pattern,omitempty" json:"pattern,omitempty"`
+	MaxPastDays      *int              `yaml:"max_past_days,omitempty" json:"max_past_days,omitempty"`
+	MaxFutureDays    *int              `yaml:"max_future_days,omitempty" json:"max_future_days,omitempty"`
+	TargetPipeline   string            `yaml:"target_pipeline,omitempty" json:"target_pipeline,omitempty"`
+	MatchField       string            `yaml:"match_field,omitempty" json:"match_field,omitempty"`
+	CompareField     string            `yaml:"compare_field,omitempty" json:"compare_field,omitempty"`
+	CompareTarget    string            `yaml:"compare_target,omitempty" json:"compare_target,omitempty"`
+	TolerancePct     float64           `yaml:"tolerance_pct,omitempty" json:"tolerance_pct,omitempty"`
+	Expr             string            `yaml:"expr,omitempty" json:"expr,omitempty"`
+	URL              string            `yaml:"url,omitempty" json:"url,omitempty"`
+	SecretEnv        string            `yaml:"secret_env,omitempty" json:"secret_env,omitempty"`
+	HeadersEnv       map[string]string `yaml:"headers_env,omitempty" json:"headers_env,omitempty"`
+	TimeoutMS        int               `yaml:"timeout_ms,omitempty" json:"timeout_ms,omitempty"`
+	FailOpen         bool              `yaml:"fail_open,omitempty" json:"fail_open,omitempty"`
+	Message          string            `yaml:"message,omitempty" json:"message,omitempty"`
 }
 
 // ReviewTrigger forces a document into the HITL review queue whenever a policy threshold
@@ -362,9 +365,22 @@ func (c *Config) Validate() error {
 			if len(rule.LeftFields) == 0 || rule.TargetField == "" {
 				return fmt.Errorf("validator %q (add_match) requires left_fields and target_field", rule.Name)
 			}
-		case "gt", "gte":
+		case "required":
+			if rule.Field == "" {
+				return fmt.Errorf("validator %q (required) requires field", rule.Name)
+			}
+		case "gt", "gte", "lt", "lte":
 			if rule.Field == "" {
 				return fmt.Errorf("validator %q (%s) requires field", rule.Name, rule.Type)
+			}
+		case "date_compare":
+			if rule.Field == "" || rule.CompareField == "" {
+				return fmt.Errorf("validator %q (date_compare) requires field and compare_field", rule.Name)
+			}
+			switch strings.ToLower(strings.TrimSpace(rule.Op)) {
+			case "lt", "lte", "gt", "gte", "eq":
+			default:
+				return fmt.Errorf("validator %q (date_compare) has unsupported op %q (use lt, lte, gt, gte, eq)", rule.Name, rule.Op)
 			}
 		case "regex":
 			if rule.Field == "" || rule.Pattern == "" {
@@ -400,6 +416,14 @@ func (c *Config) Validate() error {
 			u := strings.TrimSpace(rule.URL)
 			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 				return fmt.Errorf("validator %q (webhook) requires http:// or https:// url", rule.Name)
+			}
+			for hdr, envName := range rule.HeadersEnv {
+				if strings.TrimSpace(hdr) == "" || strings.ContainsAny(hdr, "\r\n:") {
+					return fmt.Errorf("validator %q (webhook) has invalid headers_env header name %q", rule.Name, hdr)
+				}
+				if strings.TrimSpace(envName) == "" {
+					return fmt.Errorf("validator %q (webhook) headers_env[%q] requires non-empty env var name", rule.Name, hdr)
+				}
 			}
 		default:
 			return fmt.Errorf("validator %q has unsupported type %q", rule.Name, rule.Type)

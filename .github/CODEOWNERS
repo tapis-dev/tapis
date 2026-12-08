@@ -1,0 +1,20 @@
+# Default repository maintainers for Tapis
+* @tapis-dev/maintainers
+
+# Core engine, security boundaries, and deterministic compliance runtime
+/internal/pathguard/ @tapis-dev/maintainers
+/internal/netguard/ @tapis-dev/maintainers
+/internal/pipeline/ @tapis-dev/maintainers
+/internal/validator/ @tapis-dev/maintainers
+/internal/expr/ @tapis-dev/maintainers
+/internal/engine/ @tapis-dev/maintainers
+/internal/api/ @tapis-dev/maintainers
+/internal/mcp/ @tapis-dev/maintainers
+
+# Schema contract, global template registry, and CI/release supply chain
+/schemas/ @tapis-dev/maintainers
+/templates/ @tapis-dev/maintainers
+/.github/ @tapis-dev/maintainers
+/Dockerfile @tapis-dev/maintainers
+/LICENSE @tapis-dev/maintainers
+/NOTICE @tapis-dev/maintainers

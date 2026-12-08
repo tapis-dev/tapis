@@ -68,7 +68,7 @@ compliance:
 
 ## `schema`
 
-Supported field `type` values: `string`, `number`, `date`, `boolean`, `array`.
+Supported field `type` values: `string`, `number`, `date`, `boolean`, `array`. Both top-level fields and nested `array.items` sub-fields enforce `required`, strict scalar `type` (`date`, `number`, `boolean`), and `enum` membership automatically during validation.
 
 ```yaml
 schema:
@@ -147,12 +147,14 @@ when:
 | `type` | Required Keys | Optional Keys | Purpose |
 | :--- | :--- | :--- | :--- |
 | `sum_match` | `array_field`, `item_field`, `target_field` | `tolerance`, `when`, `message` | Sum of `array_field[].item_field` equals `target_field` |
-| `add_match` | `left_fields`, `target_field` | `tolerance`, `when`, `message` | Sum of scalar `left_fields` equals `target_field` |
+| `add_match` | `left_fields`, `target_field` | `subtract_fields`, `tolerance`, `when`, `message` | `sum(left_fields) - sum(subtract_fields)` equals `target_field` (supports discounts, withholding tax, deductions) |
 | `ratio_in` | `field`, `denominator_field`, `allowed_ratios` | `tolerance`, `when`, `message` | `field / denominator_field` matches one of `allowed_ratios` (e.g. `[0.06, 0.08, 0.10]`) |
 | `in_set` | `field`, `allowed_values` | `when`, `message` | Case-insensitive membership check |
-| `gt` / `gte` | `field` | `value`, `when`, `message` | Numeric field `>` or `>=` `value` |
-| `regex` | `field`, `pattern` | `when`, `message` | Go RE2 regular expression match |
+| `required` | `field` | `when`, `message` | Conditional mandatory field (pair with `when` for B2B/regional mandatory rules) |
+| `gt` / `gte` / `lt` / `lte` | `field` | `value`, `when`, `message` | Numeric field `>`, `>=`, `<`, or `<=` `value` |
+| `regex` | `field`, `pattern` | `when`, `message` | Go RE2 regular expression match (skips empty optional fields) |
 | `date_range` | `field` | `max_past_days`, `max_future_days`, `when`, `message` | Bounds ISO date relative to today |
+| `date_compare` | `field`, `op`, `compare_field` | `when`, `message` | Cross-field ISO date ordering (`op`: `lt`, `lte`, `gt`, `gte`, `eq`, e.g. `due_date >= invoice_date`) |
 | `lookup` | `field`, `target_pipeline`, `match_field` | `compare_field`, `compare_target`, `tolerance_pct`, `when`, `message` | Cross-document 2-way / 3-way match against approved records in another pipeline |
 
 ### L2 Sandboxed Google CEL (`type: expr`)
@@ -175,6 +177,8 @@ Expressions are statically compiled at YAML load time and bounded by `CostLimit(
   field: supplier_tin
   url: "https://compliance.internal/verify-tin"
   secret_env: TAPIS_COMPLIANCE_HMAC_SECRET   # Optional HMAC-SHA256 X-Tapis-Signature header (safe prefix or TAPIS_ALLOWED_SECRET_ENVS)
+  headers_env:                               # Optional sandboxed auth headers resolved via pathguard
+    Authorization: TAPIS_COMPLIANCE_API_KEY
   timeout_ms: 4000                           # 100..15000ms (defaults to 5000ms)
   fail_open: false                     # Fail-closed routes to NEEDS_REVIEW on network error
   message: "External supplier registry verification failed"
