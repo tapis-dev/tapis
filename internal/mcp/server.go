@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/tapis-dev/tapis/internal/ctxbundle"
 	"github.com/tapis-dev/tapis/internal/engine"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/sink"
@@ -96,6 +97,26 @@ type toolCallResult struct {
 	IsError bool          `json:"isError,omitempty"`
 }
 
+type resourceDefinition struct {
+	URI         string `json:"uri"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	MimeType    string `json:"mimeType,omitempty"`
+}
+
+type resourceTemplateDefinition struct {
+	URITemplate string `json:"uriTemplate"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	MimeType    string `json:"mimeType,omitempty"`
+}
+
+type resourceContent struct {
+	URI      string `json:"uri"`
+	MimeType string `json:"mimeType,omitempty"`
+	Text     string `json:"text"`
+}
+
 // ServeStdio reads newline-delimited JSON-RPC 2.0 frames from in and writes responses to out until EOF or ctx cancellation.
 func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) error {
 	scanner := bufio.NewScanner(in)
@@ -163,13 +184,14 @@ func (s *Server) handleRequest(ctx context.Context, req rpcRequest) *rpcResponse
 			Result: map[string]any{
 				"protocolVersion": proto,
 				"capabilities": map[string]any{
-					"tools": map[string]any{},
+					"tools":     map[string]any{},
+					"resources": map[string]any{},
 				},
 				"serverInfo": map[string]any{
 					"name":    "tapis",
 					"version": s.opts.Version,
 				},
-				"instructions": "Tapis deterministic document-to-database sync engine. Sensitive sink credentials are redacted and configured compliance.pii_fields are masked automatically. Documents with failed validation checks or require_review_if policy triggers cannot be force-overridden via MCP and must be reviewed by a human in Tapis Studio.",
+				"instructions": "Tapis sovereign document-to-database sync engine. Read live workflow schemas, vendor learning rules, documents, and templates via MCP resources (tapis://...) or tools. Sensitive sink credentials are redacted and configured compliance.pii_fields are masked automatically. Documents with failed validation checks or require_review_if policy triggers cannot be force-overridden via MCP and must be reviewed by a human in Tapis Studio.",
 			},
 		}
 	case "notifications/initialized", "notifications/cancelled":
@@ -202,6 +224,48 @@ func (s *Server) handleRequest(ctx context.Context, req rpcRequest) *rpcResponse
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result:  res,
+		}
+	case "resources/list":
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"resources": s.listResources(),
+			},
+		}
+	case "resources/templates/list":
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"resourceTemplates": s.listResourceTemplates(),
+			},
+		}
+	case "resources/read":
+		var params struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil || strings.TrimSpace(params.URI) == "" {
+			return &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32602, Message: "invalid resources/read params: uri is required"},
+			}
+		}
+		contents, err := s.readResource(ctx, strings.TrimSpace(params.URI))
+		if err != nil {
+			return &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32002, Message: err.Error()},
+			}
+		}
+		return &rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"contents": contents,
+			},
 		}
 	default:
 		return &rpcResponse{
@@ -296,6 +360,18 @@ func (s *Server) toolDefinitions() []toolDefinition {
 				"type": "object",
 				"properties": map[string]any{
 					"pipeline": map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "list_vendor_rules",
+			Description: "List learned per-vendor human correction rules (Vendor Memory) with automatic PII masking. Filterable by pipeline and vendor_key.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"pipeline":   map[string]any{"type": "string", "description": "Optional pipeline name filter"},
+					"vendor_key": map[string]any{"type": "string", "description": "Optional normalized vendor key filter"},
+					"limit":      map[string]any{"type": "integer", "description": "Max items (default 50, max 200)"},
 				},
 			},
 		},
@@ -564,6 +640,28 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		}
 		return jsonOK(m)
 
+	case "list_vendor_rules":
+		var args struct {
+			Pipeline  string `json:"pipeline"`
+			VendorKey string `json:"vendor_key"`
+			Limit     int    `json:"limit"`
+		}
+		_ = json.Unmarshal(rawArgs, &args)
+		if args.Limit <= 0 {
+			args.Limit = 50
+		}
+		if args.Limit > 200 {
+			args.Limit = 200
+		}
+		rules, err := s.maskedVendorRules(ctx, strings.TrimSpace(args.Pipeline), strings.TrimSpace(args.VendorKey), args.Limit)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonOK(map[string]any{
+			"count": len(rules),
+			"rules": rules,
+		})
+
 	case "ingest_file":
 		if s.opts.ReadOnly {
 			return errResult(errors.New("mcp server is running in --read-only mode"))
@@ -749,5 +847,241 @@ func errResult(err error) toolCallResult {
 	return toolCallResult{
 		Content: []toolContent{{Type: "text", Text: err.Error()}},
 		IsError: true,
+	}
+}
+
+func (s *Server) maskedVendorRules(ctx context.Context, pipelineName, vendorKey string, limit int) ([]store.CorrectionRecord, error) {
+	rules, err := s.store.ListCorrectionsFiltered(ctx, pipelineName, vendorKey, limit)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rules {
+		if cfg, ok := s.engine.GetPipeline(rules[i].PipelineName); ok {
+			rules[i] = ctxbundle.MaskCorrectionPII(cfg, rules[i])
+		}
+	}
+	return rules, nil
+}
+
+func (s *Server) listResources() []resourceDefinition {
+	out := []resourceDefinition{
+		{
+			URI:         "tapis://context/overview",
+			Name:        "Workspace Context Overview",
+			Description: "Registered pipelines, workspace KPIs, and vendor rule summary (zero secrets).",
+			MimeType:    "application/json",
+		},
+	}
+	for _, p := range s.engine.ListPipelines() {
+		out = append(out,
+			resourceDefinition{
+				URI:         fmt.Sprintf("tapis://pipelines/%s/schema", p.Pipeline),
+				Name:        fmt.Sprintf("Pipeline Schema & Rules: %s", p.Pipeline),
+				Description: "Redacted declarative schema, normalizers, validators, routing, and instructions.",
+				MimeType:    "application/json",
+			},
+			resourceDefinition{
+				URI:         fmt.Sprintf("tapis://pipelines/%s/vendor-rules", p.Pipeline),
+				Name:        fmt.Sprintf("Vendor Learning Rules (JSON): %s", p.Pipeline),
+				Description: "PII-masked per-vendor human corrections learned for this pipeline.",
+				MimeType:    "application/json",
+			},
+			resourceDefinition{
+				URI:         fmt.Sprintf("tapis://pipelines/%s/vendor-rules.md", p.Pipeline),
+				Name:        fmt.Sprintf("Vendor Learning Rules (Markdown): %s", p.Pipeline),
+				Description: "Human- and agent-readable Markdown knowledge sheet of learned vendor conventions.",
+				MimeType:    "text/markdown",
+			},
+			resourceDefinition{
+				URI:         fmt.Sprintf("tapis://pipelines/%s/records.jsonl", p.Pipeline),
+				Name:        fmt.Sprintf("Synced Records (JSONL): %s", p.Pipeline),
+				Description: "PII-masked DELIVERED structured records for this pipeline.",
+				MimeType:    "application/x-ndjson",
+			},
+		)
+	}
+	return out
+}
+
+func (s *Server) listResourceTemplates() []resourceTemplateDefinition {
+	return []resourceTemplateDefinition{
+		{
+			URITemplate: "tapis://pipelines/{name}/schema",
+			Name:        "Pipeline Schema & Rules",
+			Description: "Redacted pipeline definition by pipeline name.",
+			MimeType:    "application/json",
+		},
+		{
+			URITemplate: "tapis://pipelines/{name}/vendor-rules",
+			Name:        "Pipeline Vendor Learning Rules (JSON)",
+			Description: "PII-masked vendor corrections for a pipeline.",
+			MimeType:    "application/json",
+		},
+		{
+			URITemplate: "tapis://pipelines/{name}/vendor-rules.md",
+			Name:        "Pipeline Vendor Learning Rules (Markdown)",
+			Description: "Portable Markdown summary of learned vendor conventions.",
+			MimeType:    "text/markdown",
+		},
+		{
+			URITemplate: "tapis://pipelines/{name}/records.jsonl",
+			Name:        "Pipeline Synced Records (JSONL)",
+			Description: "PII-masked DELIVERED records in newline-delimited JSON.",
+			MimeType:    "application/x-ndjson",
+		},
+		{
+			URITemplate: "tapis://documents/{document_id}",
+			Name:        "Document Detail",
+			Description: "PII-masked document fields, latest extraction confidences, and validation errors.",
+			MimeType:    "application/json",
+		},
+		{
+			URITemplate: "tapis://templates/{category}/{slug}",
+			Name:        "Embedded Workflow Template YAML",
+			Description: "Built-in global, APAC, EU, or logistics workflow YAML template.",
+			MimeType:    "application/yaml",
+		},
+	}
+}
+
+func (s *Server) readResource(ctx context.Context, uri string) ([]resourceContent, error) {
+	if !strings.HasPrefix(uri, "tapis://") {
+		return nil, fmt.Errorf("unsupported resource URI %q (expected tapis:// scheme)", uri)
+	}
+	path := strings.TrimPrefix(uri, "tapis://")
+
+	if path == "context/overview" {
+		pipes := s.engine.ListPipelines()
+		summaries := make([]map[string]any, 0, len(pipes))
+		for _, p := range pipes {
+			rules, _ := s.store.ListCorrectionsFiltered(ctx, p.Pipeline, "", 0)
+			summaries = append(summaries, map[string]any{
+				"pipeline":          p.Pipeline,
+				"version":           p.Version,
+				"description":       p.Description,
+				"source_type":       p.Source.Type,
+				"sink_type":         p.Sink.Type,
+				"field_count":       len(p.Schema),
+				"validator_count":   len(p.Validators),
+				"vendor_rule_count": len(rules),
+				"local_only":        p.Compliance.LocalOnly,
+			})
+		}
+		metrics, _ := s.store.GetMetrics(ctx, "")
+		b, err := json.MarshalIndent(map[string]any{
+			"format":        ctxbundle.BundleFormatVersion,
+			"tapis_version": s.opts.Version,
+			"read_only":     s.opts.ReadOnly,
+			"pipelines":     summaries,
+			"metrics":       metrics,
+		}, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		return []resourceContent{{URI: uri, MimeType: "application/json", Text: string(b)}}, nil
+	}
+
+	parts := strings.Split(path, "/")
+	switch {
+	case len(parts) == 3 && parts[0] == "pipelines":
+		pipeName, sub := parts[1], parts[2]
+		cfg, ok := s.engine.GetPipeline(pipeName)
+		if !ok {
+			return nil, fmt.Errorf("pipeline %q not found", pipeName)
+		}
+		switch sub {
+		case "schema":
+			b, err := json.MarshalIndent(cfg.Redacted(), "", "  ")
+			if err != nil {
+				return nil, err
+			}
+			return []resourceContent{{URI: uri, MimeType: "application/json", Text: string(b)}}, nil
+		case "vendor-rules":
+			rules, err := s.maskedVendorRules(ctx, pipeName, "", 0)
+			if err != nil {
+				return nil, err
+			}
+			b, err := json.MarshalIndent(map[string]any{
+				"pipeline": pipeName,
+				"count":    len(rules),
+				"rules":    rules,
+			}, "", "  ")
+			if err != nil {
+				return nil, err
+			}
+			return []resourceContent{{URI: uri, MimeType: "application/json", Text: string(b)}}, nil
+		case "vendor-rules.md":
+			rules, err := s.maskedVendorRules(ctx, pipeName, "", 0)
+			if err != nil {
+				return nil, err
+			}
+			md := ctxbundle.RenderVendorRulesMarkdown(pipeName, rules)
+			return []resourceContent{{URI: uri, MimeType: "text/markdown", Text: md}}, nil
+		case "records.jsonl":
+			docs, err := s.store.ListDocumentsForExport(ctx, pipeName, store.StatusDelivered)
+			if err != nil {
+				return nil, err
+			}
+			mask := len(cfg.Compliance.PIIFields) > 0
+			var buf bytes.Buffer
+			for _, d := range docs {
+				data := d.FinalData
+				if mask {
+					data = engine.MaskPII(cfg, data)
+				}
+				b, _ := json.Marshal(map[string]any{
+					"document_id":     d.ID,
+					"idempotency_key": d.IdempotencyKey,
+					"vendor_key":      d.VendorKey,
+					"status":          d.Status,
+					"data":            data,
+				})
+				buf.Write(b)
+				buf.WriteByte('\n')
+			}
+			return []resourceContent{{URI: uri, MimeType: "application/x-ndjson", Text: buf.String()}}, nil
+		default:
+			return nil, fmt.Errorf("unknown pipeline resource %q", sub)
+		}
+
+	case len(parts) == 2 && parts[0] == "documents":
+		docID := parts[1]
+		doc, err := s.store.GetDocument(ctx, docID)
+		if err != nil {
+			return nil, err
+		}
+		ext, _ := s.store.GetLatestExtraction(ctx, docID)
+		cfg, _ := s.engine.GetPipeline(doc.PipelineName)
+		if cfg != nil && len(cfg.Compliance.PIIFields) > 0 {
+			doc.FinalData = engine.MaskPII(cfg, doc.FinalData)
+			if ext != nil {
+				cp := *ext
+				cp.Data = engine.MaskPII(cfg, ext.Data)
+				ext = &cp
+			}
+		}
+		b, err := json.MarshalIndent(map[string]any{
+			"document":   doc,
+			"extraction": ext,
+			"pipeline":   cfg.Redacted(),
+		}, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		return []resourceContent{{URI: uri, MimeType: "application/json", Text: string(b)}}, nil
+
+	case len(parts) == 3 && parts[0] == "templates":
+		tmplID := parts[1] + "/" + parts[2]
+		tmpl, ok, err := templates.Get(tmplID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("template %q not found", tmplID)
+		}
+		return []resourceContent{{URI: uri, MimeType: "application/yaml", Text: tmpl.RawYAML}}, nil
+
+	default:
+		return nil, fmt.Errorf("resource not found: %s", uri)
 	}
 }

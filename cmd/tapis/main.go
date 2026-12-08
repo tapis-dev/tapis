@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/api"
+	"github.com/tapis-dev/tapis/internal/ctxbundle"
 	"github.com/tapis-dev/tapis/internal/engine"
 	"github.com/tapis-dev/tapis/internal/eval"
 	"github.com/tapis-dev/tapis/internal/mcp"
@@ -79,6 +80,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "tapis mcp: %v\n", err)
 			os.Exit(1)
 		}
+	case "context":
+		if err := runContext(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "tapis context: %v\n", err)
+			os.Exit(1)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("tapis %s (tapis.dev)\n", version)
 	case "help", "-h", "--help":
@@ -102,6 +108,7 @@ Usage:
   tapis ingest [flags]      Send a single file or whole directory (--dir) to a running Tapis server
   tapis eval [flags]        Run golden-dataset regression eval against approved documents
   tapis mcp [flags]         Start zero-dependency Model Context Protocol (MCP) stdio server for AI agents
+  tapis context <cmd>       Export or import plain-text sovereign context bundles (pipelines + vendor rules)
   tapis version             Print version information
 
 Examples:
@@ -110,7 +117,9 @@ Examples:
   tapis up --pipeline ./my_invoice.yaml
   tapis validate examples/pipelines/*.yaml templates/*/*.yaml
   tapis ingest --pipeline supplier_invoices --dir ./invoices --concurrency 4
-  tapis eval --pipeline supplier_invoices --provider demo`)
+  tapis eval --pipeline supplier_invoices --provider demo
+  tapis context export --out ./tapis-context
+  tapis context import --dir ./tapis-context`)
 }
 
 type stringSliceFlag []string
@@ -740,5 +749,123 @@ func runMCP(args []string) error {
 	if err := srv.ServeStdio(ctx, os.Stdin, os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
+	return nil
+}
+
+func runContext(args []string) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Println(`tapis context - Export and import sovereign plain-text Tapis context bundles
+
+Usage:
+  tapis context export --out ./my-context [--db ./data/tapis.db] [--pipeline <name>] [--include-records]
+  tapis context import --dir ./my-context [--db ./data/tapis.db] [--dry-run]
+
+Export writes Git-ready YAML pipelines (inline secrets redacted by default), PII-masked
+vendor learning rules (JSON + Markdown), manifest.json, and an agent-ready CONTEXT.md.`)
+		return nil
+	}
+	switch args[0] {
+	case "export":
+		return runContextExport(args[1:])
+	case "import":
+		return runContextImport(args[1:])
+	default:
+		return fmt.Errorf("unknown context subcommand %q (use 'export' or 'import')", args[0])
+	}
+}
+
+func runContextExport(args []string) error {
+	fs := flag.NewFlagSet("context export", flag.ContinueOnError)
+	outDir := fs.String("out", "./tapis-context", "Output directory for the plain-text context bundle")
+	dbPath := fs.String("db", "./data/tapis.db", "SQLite database path")
+	dataDir := fs.String("data-dir", "./data", "Data directory for engine initialization")
+	pipeFilter := fs.String("pipeline", "", "Optional single pipeline name to export")
+	includeRecords := fs.Bool("include-records", false, "Also export DELIVERED records as open JSONL per pipeline")
+	includePII := fs.Bool("include-pii", false, "Include unmasked compliance.pii_fields (default false: masked)")
+	includeSecrets := fs.Bool("include-secrets", false, "Include raw inline sink DSN/headers (default false: redacted)")
+	var pipelines stringSliceFlag
+	fs.Var(&pipelines, "pipeline-file", "Optional additional pipeline YAML file to include before exporting (repeatable)")
+	if help, err := parseFlags(fs, args); err != nil {
+		return err
+	} else if help {
+		return nil
+	}
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	eng := engine.New(st, engine.Options{DataDir: *dataDir})
+	ctx := context.Background()
+	for _, p := range pipelines {
+		cfg, err := pipeline.LoadFile(p)
+		if err != nil {
+			return err
+		}
+		if err := eng.RegisterPipeline(ctx, cfg); err != nil {
+			return fmt.Errorf("register pipeline %s: %w", cfg.Pipeline, err)
+		}
+	}
+	if err := eng.LoadPersistedPipelines(ctx); err != nil {
+		return fmt.Errorf("load persisted pipelines: %w", err)
+	}
+
+	res, err := ctxbundle.Export(ctx, st, eng, ctxbundle.ExportOptions{
+		OutDir:         *outDir,
+		Version:        version,
+		PipelineFilter: *pipeFilter,
+		IncludeRecords: *includeRecords,
+		IncludePII:     *includePII,
+		IncludeSecrets: *includeSecrets,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Exported sovereign context bundle to %s\n", res.OutDir)
+	fmt.Printf("  pipelines        : %d (%s)\n", len(res.Pipelines), strings.Join(res.Pipelines, ", "))
+	fmt.Printf("  vendor rules     : %d\n", res.VendorRuleCount)
+	if *includeRecords {
+		fmt.Printf("  delivered records: %d\n", res.RecordCount)
+	}
+	fmt.Printf("  pii_masked=%v secrets_redacted=%v\n", res.PIIMasked, res.SecretsRedacted)
+	return nil
+}
+
+func runContextImport(args []string) error {
+	fs := flag.NewFlagSet("context import", flag.ContinueOnError)
+	dir := fs.String("dir", "", "Directory containing a Tapis context bundle (pipelines/*.yaml, vendor_rules/*.json)")
+	dbPath := fs.String("db", "./data/tapis.db", "Target SQLite database path")
+	dryRun := fs.Bool("dry-run", false, "Validate bundle without writing to the database")
+	if help, err := parseFlags(fs, args); err != nil {
+		return err
+	} else if help {
+		return nil
+	}
+	if strings.TrimSpace(*dir) == "" {
+		return fmt.Errorf("--dir is required (e.g. tapis context import --dir ./tapis-context)")
+	}
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	res, err := ctxbundle.Import(context.Background(), st, ctxbundle.ImportOptions{
+		Dir:    *dir,
+		DryRun: *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	verb := "Imported"
+	if res.DryRun {
+		verb = "Validated (dry-run)"
+	}
+	fmt.Printf("%s context bundle from %s\n", verb, res.Dir)
+	fmt.Printf("  pipelines    : %d (%s)\n", len(res.Pipelines), strings.Join(res.Pipelines, ", "))
+	fmt.Printf("  vendor rules : %d\n", res.VendorRuleCount)
 	return nil
 }

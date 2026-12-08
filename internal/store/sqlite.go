@@ -206,7 +206,53 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("apply migration %s: %w", name, err)
 		}
 	}
-	return nil
+	return s.ensurePortableCorrectionsTable()
+}
+
+// ensurePortableCorrectionsTable upgrades legacy DBs where corrections.document_id
+// had a foreign key to documents(id), so portable vendor rules can be imported
+// into fresh databases or survive document retention purges.
+func (s *Store) ensurePortableCorrectionsTable() error {
+	var createSQL string
+	err := s.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='corrections'`).Scan(&createSQL)
+	if err != nil || !strings.Contains(strings.ToUpper(createSQL), "REFERENCES DOCUMENTS") {
+		return nil
+	}
+	if _, err := s.db.Exec(`PRAGMA foreign_keys=OFF;`); err != nil {
+		return fmt.Errorf("disable foreign_keys for corrections migration: %w", err)
+	}
+	defer func() { _, _ = s.db.Exec(`PRAGMA foreign_keys=ON;`) }()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	stmts := []string{
+		`CREATE TABLE corrections_portable (
+			id            TEXT PRIMARY KEY,
+			pipeline_name TEXT NOT NULL REFERENCES pipelines(name) ON DELETE CASCADE,
+			vendor_key    TEXT NOT NULL,
+			document_id   TEXT NOT NULL DEFAULT '',
+			before_json   TEXT NOT NULL,
+			after_json    TEXT NOT NULL,
+			diff_fields   TEXT NOT NULL DEFAULT '[]',
+			note          TEXT NOT NULL DEFAULT '',
+			reviewer      TEXT NOT NULL DEFAULT 'human',
+			created_at    TEXT NOT NULL
+		)`,
+		`INSERT INTO corrections_portable (id, pipeline_name, vendor_key, document_id, before_json, after_json, diff_fields, note, reviewer, created_at)
+		 SELECT id, pipeline_name, vendor_key, document_id, before_json, after_json, diff_fields, note, reviewer, created_at FROM corrections`,
+		`DROP TABLE corrections`,
+		`ALTER TABLE corrections_portable RENAME TO corrections`,
+		`CREATE INDEX IF NOT EXISTS idx_corrections_vendor ON corrections(pipeline_name, vendor_key, created_at DESC)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("migrate portable corrections: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 // Fixed-width UTC RFC3339 format guarantees lexicographical SQLite TEXT ordering.
@@ -714,15 +760,69 @@ func (s *Store) GetLatestExtraction(ctx context.Context, docID string) (*Extract
 
 func (s *Store) SaveCorrection(ctx context.Context, rec CorrectionRecord) error {
 	beforeBytes, _ := json.Marshal(rec.BeforeData)
+	if len(beforeBytes) == 0 || string(beforeBytes) == "null" {
+		beforeBytes = []byte("{}")
+	}
 	afterBytes, _ := json.Marshal(rec.AfterData)
+	if len(afterBytes) == 0 || string(afterBytes) == "null" {
+		afterBytes = []byte("{}")
+	}
 	diffBytes, _ := json.Marshal(rec.DiffFields)
+	if len(diffBytes) == 0 || string(diffBytes) == "null" {
+		diffBytes = []byte("[]")
+	}
+	createdAt := strings.TrimSpace(rec.CreatedAt)
+	if createdAt == "" {
+		createdAt = nowUTC()
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO corrections (
 			id, pipeline_name, vendor_key, document_id, before_json, after_json,
 			diff_fields, note, reviewer, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, rec.ID, rec.PipelineName, rec.VendorKey, rec.DocumentID, string(beforeBytes),
-		string(afterBytes), string(diffBytes), rec.Note, rec.Reviewer, nowUTC())
+		string(afterBytes), string(diffBytes), rec.Note, rec.Reviewer, createdAt)
+	return err
+}
+
+// UpsertCorrection idempotently inserts or updates a portable vendor learning rule by ID.
+func (s *Store) UpsertCorrection(ctx context.Context, rec CorrectionRecord) error {
+	beforeBytes, _ := json.Marshal(rec.BeforeData)
+	if len(beforeBytes) == 0 || string(beforeBytes) == "null" {
+		beforeBytes = []byte("{}")
+	}
+	afterBytes, _ := json.Marshal(rec.AfterData)
+	if len(afterBytes) == 0 || string(afterBytes) == "null" {
+		afterBytes = []byte("{}")
+	}
+	diffBytes, _ := json.Marshal(rec.DiffFields)
+	if len(diffBytes) == 0 || string(diffBytes) == "null" {
+		diffBytes = []byte("[]")
+	}
+	createdAt := strings.TrimSpace(rec.CreatedAt)
+	if createdAt == "" {
+		createdAt = nowUTC()
+	}
+	reviewer := strings.TrimSpace(rec.Reviewer)
+	if reviewer == "" {
+		reviewer = "imported"
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO corrections (
+			id, pipeline_name, vendor_key, document_id, before_json, after_json,
+			diff_fields, note, reviewer, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			pipeline_name = excluded.pipeline_name,
+			vendor_key = excluded.vendor_key,
+			document_id = excluded.document_id,
+			before_json = excluded.before_json,
+			after_json = excluded.after_json,
+			diff_fields = excluded.diff_fields,
+			note = excluded.note,
+			reviewer = excluded.reviewer
+	`, rec.ID, rec.PipelineName, rec.VendorKey, rec.DocumentID, string(beforeBytes),
+		string(afterBytes), string(diffBytes), rec.Note, reviewer, createdAt)
 	return err
 }
 
@@ -783,18 +883,35 @@ func (s *Store) ListCorrections(ctx context.Context, pipelineName string, limit 
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
+	return s.ListCorrectionsFiltered(ctx, pipelineName, "", limit)
+}
+
+// ListCorrectionsFiltered lists vendor learning rules with optional pipeline and vendor_key filters.
+// Passing limit <= 0 returns all matching rows (for full context exports).
+func (s *Store) ListCorrectionsFiltered(ctx context.Context, pipelineName, vendorKey string, limit int) ([]CorrectionRecord, error) {
 	query := `
 		SELECT id, pipeline_name, vendor_key, document_id, before_json, after_json,
 		       diff_fields, note, reviewer, created_at
 		FROM corrections
 	`
+	conds := []string{}
 	args := []any{}
-	if pipelineName != "" {
-		query += " WHERE pipeline_name = ?"
-		args = append(args, pipelineName)
+	if strings.TrimSpace(pipelineName) != "" {
+		conds = append(conds, "pipeline_name = ?")
+		args = append(args, strings.TrimSpace(pipelineName))
 	}
-	query += " ORDER BY created_at DESC LIMIT ?"
-	args = append(args, limit)
+	if strings.TrimSpace(vendorKey) != "" {
+		conds = append(conds, "vendor_key = ?")
+		args = append(args, strings.TrimSpace(vendorKey))
+	}
+	if len(conds) > 0 {
+		query += " WHERE " + strings.Join(conds, " AND ")
+	}
+	query += " ORDER BY created_at DESC, id ASC"
+	if limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, limit)
+	}
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -811,6 +928,15 @@ func (s *Store) ListCorrections(ctx context.Context, pipelineName string, limit 
 		_ = json.Unmarshal([]byte(beforeRaw), &r.BeforeData)
 		_ = json.Unmarshal([]byte(afterRaw), &r.AfterData)
 		_ = json.Unmarshal([]byte(diffRaw), &r.DiffFields)
+		if r.BeforeData == nil {
+			r.BeforeData = map[string]any{}
+		}
+		if r.AfterData == nil {
+			r.AfterData = map[string]any{}
+		}
+		if r.DiffFields == nil {
+			r.DiffFields = []string{}
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()

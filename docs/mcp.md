@@ -69,7 +69,7 @@ Optional flags:
 }
 ```
 
-## Available Tools (11)
+## Available Tools (12)
 
 | Tool | Read-Only Safe | Description |
 | :--- | :---: | :--- |
@@ -79,17 +79,33 @@ Optional flags:
 | `dry_run_pipeline` | Yes | Simulate extraction, normalization, QR decode, and validators in memory |
 | `list_documents` | Yes | Query documents by `pipeline`, `status`, and `limit` (PII masked) |
 | `get_document` | Yes | Fetch full extracted fields, confidence scores, and validation errors (PII masked) |
+| `list_vendor_rules` | Yes | List learned per-vendor human correction rules (Vendor Memory, PII masked) |
 | `export_pipeline` | Yes | Export synced records as `csv_flat` or `jsonl` (PII masked) |
 | `get_metrics` | Yes | Read STP auto-approved rate, pending review count, synced count, and AI spend |
 | `ingest_file` | No | Ingest a regular local file into a pipeline or `auto_route: true` (+ `split_pdf: true`) |
 | `approve_document` | No | Validate edited fields and sync a clean document (never force-overrides failed rules) |
 | `reject_document` | No | Reject a pending document with a required audit `reason` |
 
+## Available MCP Resources (`resources/list`, `resources/templates/list`, `resources/read`)
+
+All `tapis://` resources automatically redact sink secrets and mask configured `compliance.pii_fields`:
+
+| Resource URI / Template | MIME Type | Description |
+| :--- | :--- | :--- |
+| `tapis://context/overview` | `application/json` | Workspace summary: pipelines, KPIs, and vendor rule counts |
+| `tapis://pipelines/{name}/schema` | `application/json` | Redacted pipeline schema, normalizers, validators, routing, and instructions |
+| `tapis://pipelines/{name}/vendor-rules` | `application/json` | PII-masked vendor learning rules for the pipeline |
+| `tapis://pipelines/{name}/vendor-rules.md` | `text/markdown` | Portable Markdown knowledge sheet of learned vendor conventions |
+| `tapis://pipelines/{name}/records.jsonl` | `application/x-ndjson` | PII-masked `DELIVERED` structured records |
+| `tapis://documents/{document_id}` | `application/json` | PII-masked document fields, latest extraction, and validation errors |
+| `tapis://templates/{category}/{slug}` | `application/yaml` | Any of the 12 embedded regional/global YAML workflow templates |
+
 ## Smoke-Testing Over Stdio
 
 ```bash
-printf '%s\n%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' \
+printf '%s\n%s\n%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  '{"jsonrpc":"2.0","id":3,"method":"resources/list"}' \
   | ./bin/tapis mcp --read-only
 ```

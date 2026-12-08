@@ -137,12 +137,15 @@ tapis test --fixture templates/fixtures/eu-vat-invoice.json [--pipeline ./custom
 tapis ingest --auto --split --dir ./scans --concurrency 4 [--server http://localhost:8080] [--token ...] [--user ...]
 tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-2.5-flash]
 tapis mcp [--db ./data/tapis.db] [--pipeline ./pipeline.yaml] [--read-only]
+tapis context export --out ./tapis-context [--include-records]
+tapis context import --dir ./tapis-context [--dry-run]
 tapis version
 ```
 
 ## SDKs, MCP Server, OpenAPI & Documentation
 
-- **Model Context Protocol (MCP) Server (`tapis mcp`)**: Zero-dependency stdio JSON-RPC server for Claude Desktop, Cursor, Antigravity, and AI agents with built-in PII masking and policy approval guardrails: [`docs/mcp.md`](docs/mcp.md)
+- **Model Context Protocol (MCP) Server (`tapis mcp`)**: Zero-dependency stdio JSON-RPC server exposing 12 deterministic tools (including `list_vendor_rules`) and standard `tapis://` MCP `resources` for Claude Desktop, Cursor, Antigravity, and AI agents with automatic PII masking and policy guardrails: [`docs/mcp.md`](docs/mcp.md)
+- **Sovereign Interoperable Context & Portable Agent Skill**: Export/import all pipelines and learned vendor rules as Git-friendly plain text (`tapis context export` / `import`), plus a reusable end-user Agent Skill at [`skills/tapis/SKILL.md`](skills/tapis/SKILL.md): [`docs/interoperable-context.md`](docs/interoperable-context.md)
 - **TypeScript / JavaScript SDK** (zero dependencies, `Bearer` + multi-user RBAC auth, typed `TapisError`): [`sdk/typescript/`](sdk/typescript/)
 - **Python SDK** (zero dependencies, `Bearer` + multi-user RBAC auth, typed `TapisAPIError`): [`sdk/python/`](sdk/python/)
 - **OpenAPI 3.1 Specification**: [`docs/openapi.yaml`](docs/openapi.yaml) and live `GET /api/v1/openapi.json`
@@ -242,8 +245,10 @@ internal/sink/        Process-locked CSV/Flat CSV/JSONL, PostgreSQL Parent/Child
 internal/eval/        Golden dataset regression runner (accuracy, validator pass, cost, latency)
 internal/engine/      Document state machine + Vendor Learning Rules Flywheel + Compliance controls
 internal/api/         REST API server, RBAC/Auth, SSE live stream, OpenAPI 3.1 schema, health & metrics
-internal/mcp/         Zero-dependency Model Context Protocol (MCP) stdio server for AI agents
+internal/ctxbundle/   Sovereign plain-text context bundle exporter & idempotent importer (YAML + JSON + Markdown)
+internal/mcp/         Zero-dependency Model Context Protocol (MCP) stdio server (12 tools + tapis:// resources)
 internal/webui/       Go embed wrapper serving the code-split Acid-Swiss React Review Studio
+skills/tapis/         Portable end-user Agent Skill (SKILL.md) for any Agent Skills-compatible client
 web/                  React + Vite + TypeScript Visual HITL Review Studio (EN / 中文 / BM)
 sdk/                  Zero-dependency TypeScript and Python SDKs with auth & tests
 examples/             Starter YAML pipelines + ready-to-run integration stacks

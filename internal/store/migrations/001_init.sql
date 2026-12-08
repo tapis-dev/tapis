@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS corrections (
     id            TEXT PRIMARY KEY,
     pipeline_name TEXT NOT NULL REFERENCES pipelines(name) ON DELETE CASCADE,
     vendor_key    TEXT NOT NULL,
-    document_id   TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    document_id   TEXT NOT NULL DEFAULT '',
     before_json   TEXT NOT NULL,
     after_json    TEXT NOT NULL,
     diff_fields   TEXT NOT NULL DEFAULT '[]',

@@ -76,3 +76,27 @@ func TestUploadSingleFileEscapesPipelineAuthAndHandles207(t *testing.T) {
 		t.Fatalf("expected multi-user headers, got user=%q token=%q", gotUser, gotTok)
 	}
 }
+
+func TestRunContextExportImportCLI(t *testing.T) {
+	tmp := t.TempDir()
+	db1 := filepath.Join(tmp, "src.db")
+	db2 := filepath.Join(tmp, "dst.db")
+	outDir := filepath.Join(tmp, "bundle")
+	pipePath := filepath.Join("..", "..", "examples", "pipelines", "supplier_invoices.yaml")
+
+	if err := runContext([]string{"--help"}); err != nil {
+		t.Fatalf("context --help failed: %v", err)
+	}
+	if err := runContext([]string{"export", "--db", db1, "--data-dir", tmp, "--pipeline-file", pipePath, "--out", outDir}); err != nil {
+		t.Fatalf("context export failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "CONTEXT.md")); err != nil {
+		t.Fatalf("expected CONTEXT.md in exported bundle: %v", err)
+	}
+	if err := runContext([]string{"import", "--db", db2, "--dir", outDir, "--dry-run"}); err != nil {
+		t.Fatalf("context import --dry-run failed: %v", err)
+	}
+	if err := runContext([]string{"import", "--db", db2, "--dir", outDir}); err != nil {
+		t.Fatalf("context import failed: %v", err)
+	}
+}

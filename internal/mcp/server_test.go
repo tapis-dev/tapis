@@ -237,3 +237,94 @@ func TestMCPReadOnlyModeBlocksMutations(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPResourcesAndVendorRulesInteroperability(t *testing.T) {
+	srv, st, _, _ := setupTestMCP(t, Options{Version: "test-ctx", ReadOnly: true})
+	ctx := context.Background()
+
+	// Seed a vendor learning rule with PII (tax_id) + a delivered document
+	if err := st.SaveCorrection(ctx, store.CorrectionRecord{
+		ID:           "cor_mcp_1",
+		PipelineName: "mcp_invoices",
+		VendorKey:    "acme_corp",
+		DocumentID:   "",
+		BeforeData:   map[string]any{"tax_id": "C1122334455", "tax": 0.0},
+		AfterData:    map[string]any{"tax_id": "C1122334455", "tax": 8.0},
+		DiffFields:   []string{"tax"},
+		Note:         "Acme includes 8% SST below subtotal",
+		Reviewer:     "finance-lead",
+	}); err != nil {
+		t.Fatalf("save correction: %v", err)
+	}
+	if err := st.CreateDocument(ctx, store.DocumentRecord{
+		ID:             "doc_res_1",
+		PipelineName:   "mcp_invoices",
+		SHA256:         "deadbeef",
+		Filename:       "acme.pdf",
+		ContentType:    "application/pdf",
+		Status:         store.StatusDelivered,
+		VendorKey:      "acme_corp",
+		IdempotencyKey: "Acme:INV-77",
+		FinalData:      map[string]any{"vendor_name": "Acme", "tax_id": "C1122334455", "invoice_no": "INV-77", "total": 108.0},
+	}); err != nil {
+		t.Fatalf("create document: %v", err)
+	}
+
+	resps := runRPC(t, srv,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/templates/list"}`,
+		`{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"tapis://context/overview"}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"tapis://pipelines/mcp_invoices/schema"}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"tapis://pipelines/mcp_invoices/vendor-rules.md"}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":"tapis://pipelines/mcp_invoices/records.jsonl"}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"tapis://documents/doc_res_1"}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"resources/read","params":{"uri":"tapis://templates/eu/eu-vat-invoice"}}`,
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"list_vendor_rules","arguments":{"pipeline":"mcp_invoices","vendor_key":"acme_corp"}}}`,
+	)
+	if len(resps) != 10 {
+		t.Fatalf("expected 10 responses, got %d", len(resps))
+	}
+
+	// initialize advertises resources capability
+	initRaw, _ := json.Marshal(resps[0].Result)
+	if !strings.Contains(string(initRaw), `"resources"`) {
+		t.Fatalf("initialize must advertise resources capability: %s", string(initRaw))
+	}
+	// resources/list includes overview + pipeline resources
+	listRaw, _ := json.Marshal(resps[1].Result)
+	for _, want := range []string{"tapis://context/overview", "tapis://pipelines/mcp_invoices/schema", "tapis://pipelines/mcp_invoices/vendor-rules.md"} {
+		if !strings.Contains(string(listRaw), want) {
+			t.Fatalf("resources/list missing %s: %s", want, string(listRaw))
+		}
+	}
+	// schema resource must redact sink secret
+	schemaRaw, _ := json.Marshal(resps[4].Result)
+	if strings.Contains(string(schemaRaw), "super-secret-sink-token") {
+		t.Fatalf("schema resource leaked sink secret: %s", string(schemaRaw))
+	}
+	// vendor-rules.md must include learned note & mask PII
+	mdRaw, _ := json.Marshal(resps[5].Result)
+	if !strings.Contains(string(mdRaw), "Acme includes 8% SST") || strings.Contains(string(mdRaw), "C1122334455") {
+		t.Fatalf("vendor-rules.md unexpected content: %s", string(mdRaw))
+	}
+	// records.jsonl and documents/{id} must mask PII
+	recRaw, _ := json.Marshal(resps[6].Result)
+	if !strings.Contains(string(recRaw), "INV-77") || strings.Contains(string(recRaw), "C1122334455") {
+		t.Fatalf("records.jsonl failed PII masking: %s", string(recRaw))
+	}
+	docRaw, _ := json.Marshal(resps[7].Result)
+	if !strings.Contains(string(docRaw), "doc_res_1") || strings.Contains(string(docRaw), "C1122334455") {
+		t.Fatalf("document resource failed PII masking: %s", string(docRaw))
+	}
+	// template resource returns YAML
+	tmplRaw, _ := json.Marshal(resps[8].Result)
+	if !strings.Contains(string(tmplRaw), "eu_vat_invoice") {
+		t.Fatalf("template resource missing eu_vat_invoice: %s", string(tmplRaw))
+	}
+	// list_vendor_rules tool returns rule & masks PII
+	toolRaw, _ := json.Marshal(resps[9].Result)
+	if !strings.Contains(string(toolRaw), "cor_mcp_1") || strings.Contains(string(toolRaw), "C1122334455") {
+		t.Fatalf("list_vendor_rules unexpected output: %s", string(toolRaw))
+	}
+}
