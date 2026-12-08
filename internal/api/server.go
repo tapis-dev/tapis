@@ -361,7 +361,11 @@ func (s *Server) handleGetDocumentFile(w http.ResponseWriter, r *http.Request) {
 		// Prevent stored XSS from inline HTML/XHTML/XML uploads on the Tapis origin.
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+filepath.Base(doc.Filename)+`"`)
+		cd := mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(doc.Filename)})
+		if cd == "" {
+			cd = "attachment"
+		}
+		w.Header().Set("Content-Disposition", cd)
 	}
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	_, _ = w.Write(raw)
@@ -1079,7 +1083,7 @@ func (s *Server) authorizeInboundWebhook(w http.ResponseWriter, r *http.Request,
 		if constantTimeEqual(got, want) {
 			return true
 		}
-		if s.isAuthenticated(r) {
+		if s.authEnabled() && s.isAuthenticated(r) {
 			return true
 		}
 		writeError(w, http.StatusUnauthorized, "invalid webhook secret header "+headerName)

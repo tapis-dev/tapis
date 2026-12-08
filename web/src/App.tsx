@@ -2002,7 +2002,17 @@ export default function App() {
           </Suspense>
         ) : activeTab === "evals" ? (
           <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.evals} t={t.loading} /></main>}>
-            <EvalView activePipeline={activePipeline} t={t.evals} onNotify={notify} />
+            <EvalView
+              activePipeline={activePipeline}
+              t={t.evals}
+              categoryLabels={{
+                cloud: t.settings.catCloud,
+                gateway: t.settings.catGateway,
+                local: t.settings.catLocal,
+                builtin: t.settings.catBuiltin,
+              }}
+              onNotify={notify}
+            />
           </Suspense>
         ) : activeTab === "settings" ? (
           <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.settings} t={t.loading} /></main>}>

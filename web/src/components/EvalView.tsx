@@ -7,10 +7,16 @@ import type { EvalRunRecord, ProviderCatalogItem } from "../types";
 interface EvalViewProps {
   activePipeline: string;
   t: UIStrings["evals"];
+  categoryLabels?: {
+    cloud: string;
+    gateway: string;
+    local: string;
+    builtin: string;
+  };
   onNotify: (msg: string, tone?: "success" | "error") => void;
 }
 
-export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
+export function EvalView({ activePipeline, t, categoryLabels, onNotify }: EvalViewProps) {
   const [runs, setRuns] = useState<EvalRunRecord[]>([]);
   const [providers, setProviders] = useState<ProviderCatalogItem[]>([]);
   const [provider, setProvider] = useState<string>("");
@@ -104,11 +110,29 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
             >
               <option value="">{t.defaultProvider}</option>
               {providers.length > 0 ? (
-                providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))
+                <>
+                  {(["cloud", "gateway", "local", "builtin"] as const).map((cat) => {
+                    const group = providers.filter((p) => p.category === cat);
+                    if (group.length === 0) return null;
+                    const label =
+                      cat === "cloud"
+                        ? (categoryLabels?.cloud ?? "Cloud Providers")
+                        : cat === "gateway"
+                          ? (categoryLabels?.gateway ?? "Gateways & Custom Endpoints")
+                          : cat === "local"
+                            ? (categoryLabels?.local ?? "Local & Self-Hosted ($0)")
+                            : (categoryLabels?.builtin ?? "Built-in");
+                    return (
+                      <optgroup key={cat} label={label}>
+                        {group.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    );
+                  })}
+                </>
               ) : (
                 <>
                   <option value="demo">{t.providerDemo}</option>

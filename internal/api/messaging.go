@@ -287,7 +287,7 @@ func (s *Server) handleInboundWhatsApp(w http.ResponseWriter, r *http.Request) {
 		mac := hmac.New(sha256.New, []byte(secret))
 		mac.Write(bodyBytes)
 		wantSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-		if !hmac.Equal([]byte(gotSig), []byte(wantSig)) && !s.isAuthenticated(r) {
+		if !hmac.Equal([]byte(gotSig), []byte(wantSig)) && !(s.authEnabled() && s.isAuthenticated(r)) {
 			writeError(w, http.StatusUnauthorized, "invalid whatsapp X-Hub-Signature-256")
 			return
 		}

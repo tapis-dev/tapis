@@ -3,6 +3,9 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -169,5 +172,84 @@ func TestInboundTelegramSecretTokenWorksUnderAuthEnabled(t *testing.T) {
 	srv.Handler().ServeHTTP(recValid, reqValid)
 	if recValid.Code != http.StatusOK {
 		t.Fatalf("expected 200 with valid telegram secret header, got %d (%s)", recValid.Code, recValid.Body.String())
+	}
+}
+
+func TestInboundWebhookSecretsEnforcedWithoutTapisAuth(t *testing.T) {
+	// Even when Tapis API auth (TAPIS_API_TOKEN / TAPIS_USERS) is NOT enabled,
+	// explicitly configured inbound webhook secrets must still reject forged requests with 401.
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "tapis.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	eng := engine.New(st, engine.Options{DataDir: tmp})
+	cfg, err := pipeline.Parse([]byte(`
+pipeline: webhook_sec
+version: 1
+extractor:
+  provider: demo
+  model: demo
+schema:
+  vendor_name: { type: string }
+sink:
+  type: jsonl
+  path: ` + filepath.Join(tmp, "out.jsonl") + `
+`))
+	if err != nil {
+		t.Fatalf("pipeline.Parse: %v", err)
+	}
+	if err := eng.RegisterPipeline(context.Background(), cfg); err != nil {
+		t.Fatalf("RegisterPipeline: %v", err)
+	}
+	srv := NewServer(st, eng, "test") // authEnabled() == false
+
+	t.Setenv("INBOUND_EMAIL_SECRET", "email-sec-123")
+	t.Setenv("TELEGRAM_WEBHOOK_SECRET", "tg-sec-456")
+	t.Setenv("WHATSAPP_APP_SECRET", "wa-sec-789")
+
+	// 1. Forged inbound email secret -> 401
+	reqEmail := httptest.NewRequest("POST", "/api/v1/pipelines/webhook_sec/inbound-email", strings.NewReader(`{}`))
+	reqEmail.Header.Set("X-Tapis-Webhook-Secret", "wrong")
+	recEmail := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recEmail, reqEmail)
+	if recEmail.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for forged inbound-email secret without Tapis auth, got %d", recEmail.Code)
+	}
+
+	// 2. Forged Telegram secret -> 401; valid -> 200
+	reqTG := httptest.NewRequest("POST", "/api/v1/route/inbound-telegram", strings.NewReader(`{"message":{}}`))
+	reqTG.Header.Set("X-Telegram-Bot-Api-Secret-Token", "wrong")
+	recTG := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recTG, reqTG)
+	if recTG.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for forged telegram secret without Tapis auth, got %d", recTG.Code)
+	}
+	reqTGValid := httptest.NewRequest("POST", "/api/v1/route/inbound-telegram", strings.NewReader(`{"message":{}}`))
+	reqTGValid.Header.Set("X-Telegram-Bot-Api-Secret-Token", "tg-sec-456")
+	recTGValid := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recTGValid, reqTGValid)
+	if recTGValid.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid telegram secret, got %d", recTGValid.Code)
+	}
+
+	// 3. Forged WhatsApp HMAC -> 401; valid HMAC -> 201
+	waBody := []byte(`{"entry":[]}`)
+	reqWA := httptest.NewRequest("POST", "/api/v1/route/inbound-whatsapp", bytes.NewReader(waBody))
+	reqWA.Header.Set("X-Hub-Signature-256", "sha256=deadbeef")
+	recWA := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recWA, reqWA)
+	if recWA.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for forged whatsapp signature without Tapis auth, got %d", recWA.Code)
+	}
+	mac := hmac.New(sha256.New, []byte("wa-sec-789"))
+	mac.Write(waBody)
+	reqWAValid := httptest.NewRequest("POST", "/api/v1/route/inbound-whatsapp", bytes.NewReader(waBody))
+	reqWAValid.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	recWAValid := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recWAValid, reqWAValid)
+	if recWAValid.Code != http.StatusCreated && recWAValid.Code != http.StatusOK {
+		t.Fatalf("expected 200/201 for valid whatsapp signature, got %d (%s)", recWAValid.Code, recWAValid.Body.String())
 	}
 }
