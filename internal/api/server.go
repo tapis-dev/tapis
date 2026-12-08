@@ -125,6 +125,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/documents", s.handleListDocuments)
 	s.mux.HandleFunc("GET /api/v1/documents/{id}", s.handleGetDocument)
 	s.mux.HandleFunc("GET /api/v1/documents/{id}/file", s.handleGetDocumentFile)
+	s.mux.HandleFunc("GET /api/v1/documents/{id}/preview", s.handleGetDocumentPreview)
 	s.mux.HandleFunc("POST /api/v1/documents/{id}/approve", s.handleApprove)
 	s.mux.HandleFunc("POST /api/v1/documents/{id}/reject", s.handleReject)
 	s.mux.HandleFunc("POST /api/v1/documents/{id}/reextract", s.handleReextract)
@@ -351,6 +352,18 @@ func (s *Server) handleGetDocumentFile(w http.ResponseWriter, r *http.Request) {
 	}
 	mediaType, _, _ := mime.ParseMediaType(ct)
 	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	if r.URL.Query().Get("preview") == "1" && (mediaType == "image/tiff" || mediaType == "image/bmp" || mediaType == "image/heic" || mediaType == "image/heif") {
+		if prepared, pErr := extractor.PrepareDocumentForModel(r.Context(), plugin.RawDocument{
+			Filename:    doc.Filename,
+			ContentType: mediaType,
+			Bytes:       raw,
+		}); pErr == nil && prepared.Kind == "image" && len(prepared.Bytes) > 0 {
+			w.Header().Set("Content-Type", prepared.ContentType)
+			w.Header().Set("Cache-Control", "private, max-age=300")
+			_, _ = w.Write(prepared.Bytes)
+			return
+		}
+	}
 	switch mediaType {
 	case "application/pdf", "image/png", "image/jpeg", "image/webp", "image/gif", "text/plain":
 		w.Header().Set("Content-Type", mediaType)
@@ -369,6 +382,62 @@ func (s *Server) handleGetDocumentFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	_, _ = w.Write(raw)
+}
+
+func (s *Server) handleGetDocumentPreview(w http.ResponseWriter, r *http.Request) {
+	docID := r.PathValue("id")
+	doc, err := s.store.GetDocument(r.Context(), docID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "document not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	raw, err := s.engine.ReadBlob(r.Context(), doc.BlobPath)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "document blob missing")
+		return
+	}
+	ct := doc.ContentType
+	if ct == "" || ct == "application/octet-stream" {
+		ct = detectContentType(doc.Filename, raw)
+	}
+	mediaType, _, _ := mime.ParseMediaType(ct)
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+
+	if mediaType == "application/pdf" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"kind":         "pdf",
+			"content_type": mediaType,
+			"format_label": "PDF",
+		})
+		return
+	}
+	if strings.HasPrefix(mediaType, "image/") && mediaType != "image/svg+xml" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"kind":         "image",
+			"content_type": mediaType,
+			"format_label": strings.ToUpper(strings.TrimPrefix(mediaType, "image/")),
+		})
+		return
+	}
+	if txt, label, truncated, ok := extractor.ExtractReadableText(doc.Filename, mediaType, raw); ok {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"kind":         "text",
+			"content_type": mediaType,
+			"format_label": label,
+			"preview_text": txt,
+			"truncated":    truncated,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"kind":         "binary",
+		"content_type": mediaType,
+		"format_label": mediaType,
+	})
 }
 
 func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
@@ -607,6 +676,10 @@ func (s *Server) handleInboundEmail(w http.ResponseWriter, r *http.Request) {
 		FromCap     string `json:"From"`
 		Subject     string `json:"subject"`
 		SubjectCap  string `json:"Subject"`
+		TextBody    string `json:"text"`
+		TextBodyCap string `json:"TextBody"`
+		HTMLBody    string `json:"html"`
+		HTMLBodyCap string `json:"HtmlBody"`
 		Attachments []struct {
 			Name        string `json:"name"`
 			NameCap     string `json:"Name"`
@@ -636,7 +709,10 @@ func (s *Server) handleInboundEmail(w http.ResponseWriter, r *http.Request) {
 		subject = req.SubjectCap
 	}
 
-	type att struct{ name, ct, b64 string }
+	type att struct {
+		name, ct, b64 string
+		isBody        bool
+	}
 	var all []att
 	for _, a := range req.Attachments {
 		name := a.Filename
@@ -655,16 +731,44 @@ func (s *Server) handleInboundEmail(w http.ResponseWriter, r *http.Request) {
 			b64 = a.ContentCapB
 		}
 		if name != "" && b64 != "" {
-			all = append(all, att{name, ct, b64})
+			all = append(all, att{name: name, ct: ct, b64: b64})
 		}
 	}
 	for _, a := range req.AttachmentsCap {
 		if a.Name != "" && a.Content != "" {
-			all = append(all, att{a.Name, a.ContentType, a.Content})
+			all = append(all, att{name: a.Name, ct: a.ContentType, b64: a.Content})
+		}
+	}
+	// Support attachment-less HTML/plain-text digital receipts & notices (Postmark/Resend/Mailgun body fallback).
+	if len(all) == 0 {
+		htmlBody := strings.TrimSpace(req.HTMLBody)
+		if htmlBody == "" {
+			htmlBody = strings.TrimSpace(req.HTMLBodyCap)
+		}
+		textBody := strings.TrimSpace(req.TextBody)
+		if textBody == "" {
+			textBody = strings.TrimSpace(req.TextBodyCap)
+		}
+		if htmlBody != "" {
+			rawBody := "From: " + from + "\nSubject: " + subject + "\n\n" + htmlBody
+			all = append(all, att{
+				name:   "email_body.html",
+				ct:     "text/html; charset=utf-8",
+				b64:    base64.StdEncoding.EncodeToString([]byte(rawBody)),
+				isBody: true,
+			})
+		} else if textBody != "" {
+			rawBody := "From: " + from + "\nSubject: " + subject + "\n\n" + textBody
+			all = append(all, att{
+				name:   "email_body.txt",
+				ct:     "text/plain; charset=utf-8",
+				b64:    base64.StdEncoding.EncodeToString([]byte(rawBody)),
+				isBody: true,
+			})
 		}
 	}
 	if len(all) == 0 {
-		writeError(w, http.StatusBadRequest, "no base64 attachments found in inbound email payload")
+		writeError(w, http.StatusBadRequest, "no base64 attachments or email body found in inbound email payload")
 		return
 	}
 
@@ -682,7 +786,7 @@ func (s *Server) handleInboundEmail(w http.ResponseWriter, r *http.Request) {
 	ingested := make([]*engine.DocumentDetail, 0, len(all))
 	var attErrors []string
 	for _, a := range all {
-		if len(acceptSet) > 0 {
+		if len(acceptSet) > 0 && !a.isBody {
 			ext := strings.ToLower(filepath.Ext(a.name))
 			if !acceptSet[ext] {
 				continue
@@ -1157,23 +1261,7 @@ func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {
 }
 
 func detectContentType(filename string, raw []byte) string {
-	lower := strings.ToLower(filename)
-	switch {
-	case strings.HasSuffix(lower, ".svg"):
-		return "image/svg+xml"
-	case strings.HasSuffix(lower, ".pdf"):
-		return "application/pdf"
-	case strings.HasSuffix(lower, ".png"):
-		return "image/png"
-	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
-		return "image/jpeg"
-	case strings.HasSuffix(lower, ".webp"):
-		return "image/webp"
-	case strings.HasSuffix(lower, ".txt"):
-		return "text/plain; charset=utf-8"
-	default:
-		return http.DetectContentType(raw)
-	}
+	return extractor.DetectContentType(filename, raw)
 }
 
 func writeJSON(w http.ResponseWriter, code int, payload any) {

@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/tapis-dev/tapis/internal/extractor"
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
 
@@ -215,20 +215,5 @@ func readRegularFileBounded(fullPath string, maxBytes int64) ([]byte, error) {
 }
 
 func detectMIME(filename string, raw []byte) string {
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".pdf":
-		return "application/pdf"
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".webp":
-		return "image/webp"
-	case ".svg":
-		return "image/svg+xml"
-	case ".txt":
-		return "text/plain; charset=utf-8"
-	default:
-		return http.DetectContentType(raw)
-	}
+	return extractor.DetectContentType(filename, raw)
 }

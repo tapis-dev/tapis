@@ -194,6 +194,12 @@ export default function App() {
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [flashedField, setFlashedField] = useState<string | null>(null);
   const [freshDocIds, setFreshDocIds] = useState<Record<string, true>>({});
+  const [docPreview, setDocPreview] = useState<{
+    kind: string;
+    format_label?: string;
+    preview_text?: string;
+    truncated?: boolean;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
@@ -405,6 +411,7 @@ export default function App() {
   useEffect(() => {
     if (!selectedId) {
       setDetail(null);
+      setDocPreview(null);
       setFormData({});
       setInitialSnapshot({});
       setInitialErrorFields([]);
@@ -419,6 +426,20 @@ export default function App() {
       if (!res.ok || !res.data || cancelled) return;
       const d = res.data;
       setDetail(d);
+      setDocPreview(null);
+      const docCT = (d.document.content_type || "").toLowerCase();
+      if (!docCT.includes("pdf") && !docCT.startsWith("image/")) {
+        void apiFetch<{
+          kind: string;
+          format_label?: string;
+          preview_text?: string;
+          truncated?: boolean;
+        }>(`/api/v1/documents/${encodeURIComponent(d.document.id)}/preview`).then((pRes) => {
+          if (!cancelled && pRes.ok && pRes.data) {
+            setDocPreview(pRes.data);
+          }
+        });
+      }
       const initial =
         d.document.final_data && Object.keys(d.document.final_data).length > 0
           ? d.document.final_data
@@ -1214,7 +1235,7 @@ export default function App() {
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,.txt"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.svg,.tif,.tiff,.bmp,.heic,.heif,.xlsx,.docx,.pptx,.eml,.html,.htm,.csv,.tsv,.xml,.json,.md,.txt"
               hidden
               tabIndex={-1}
               aria-hidden="true"
@@ -1429,13 +1450,15 @@ export default function App() {
                             }}
                           />
                         </Suspense>
-                      ) : (
+                      ) : detail.document.content_type.toLowerCase().startsWith("image/") ? (
                         <div
                           className="doc-frame"
                           style={{ transform: `scale(${zoom}) rotate(${rotation}deg)` }}
                         >
                           <img
-                            src={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
+                            src={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file${
+                              /tiff|bmp|heic|heif/i.test(detail.document.content_type) ? "?preview=1" : ""
+                            }`}
                             alt={`${t.a11y.docPreviewPrefix}: ${detail.document.filename}`}
                             draggable={false}
                           />
@@ -1471,6 +1494,24 @@ export default function App() {
                               </button>
                             );
                           })}
+                        </div>
+                      ) : (
+                        <div className="doc-text-preview" dir="auto">
+                          <div className="doc-text-preview-bar">
+                            <span className="badge badge-neutral">
+                              {docPreview?.format_label || detail.document.content_type}
+                            </span>
+                            <a
+                              className="btn btn-ghost"
+                              href={`/api/v1/documents/${encodeURIComponent(detail.document.id)}/file`}
+                              download={detail.document.filename}
+                            >
+                              {detail.document.filename}
+                            </a>
+                          </div>
+                          <pre className="doc-text-preview-body">
+                            {docPreview?.preview_text || "Loading document preview..."}
+                          </pre>
                         </div>
                       )}
                     </div>

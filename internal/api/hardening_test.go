@@ -253,3 +253,43 @@ sink:
 		t.Fatalf("expected 200/201 for valid whatsapp signature, got %d (%s)", recWAValid.Code, recWAValid.Body.String())
 	}
 }
+
+func TestDocumentPreviewEndpointAndAttachmentlessInboundEmail(t *testing.T) {
+	srv, eng := newHardeningTestServer(t)
+
+	// 1. HTML document preview strips scripts and returns structured text, while /file stays sandboxed attachment.
+	d, err := eng.Ingest(context.Background(), "secure_invoices", "receipt.html", "text/html",
+		[]byte("<html><script>alert(1)</script><body><table><tr><td>Vendor</td><td>Straits Trading</td></tr></table></body></html>"), nil)
+	if err != nil {
+		t.Fatalf("Ingest html: %v", err)
+	}
+	prevReq := httptest.NewRequest("GET", "/api/v1/documents/"+d.Document.ID+"/preview", nil)
+	prevReq.Header.Set("Authorization", "Bearer admin-secret")
+	prevRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(prevRec, prevReq)
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("GET preview failed: %d (%s)", prevRec.Code, prevRec.Body.String())
+	}
+	var prev struct {
+		Kind        string `json:"kind"`
+		FormatLabel string `json:"format_label"`
+		PreviewText string `json:"preview_text"`
+	}
+	if err := json.Unmarshal(prevRec.Body.Bytes(), &prev); err != nil {
+		t.Fatalf("decode preview: %v", err)
+	}
+	if prev.Kind != "text" || strings.Contains(prev.PreviewText, "alert(1)") || !strings.Contains(prev.PreviewText, "Straits Trading") {
+		t.Fatalf("unexpected preview payload: %+v", prev)
+	}
+
+	// 2. Attachment-less HTML inbound email webhook ingests cleanly as email_body.html.
+	t.Setenv("INBOUND_EMAIL_SECRET", "mail-sec-1")
+	emailBody := `{"from":"billing@vendor.example","subject":"Invoice 881","html":"<table><tr><td>Total</td><td>RM 120.00</td></tr></table>"}`
+	emailReq := httptest.NewRequest("POST", "/api/v1/pipelines/secure_invoices/inbound-email", strings.NewReader(emailBody))
+	emailReq.Header.Set("X-Tapis-Webhook-Secret", "mail-sec-1")
+	emailRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(emailRec, emailReq)
+	if emailRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for attachment-less HTML inbound email, got %d (%s)", emailRec.Code, emailRec.Body.String())
+	}
+}

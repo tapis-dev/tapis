@@ -107,20 +107,28 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 }
 
 func buildUserContent(ctx context.Context, doc plugin.RawDocument) (any, error) {
-	ct := normalizeMIME(doc.ContentType, doc.Bytes)
-	if strings.HasPrefix(ct, "image/") && ct != "image/svg+xml" {
-		dataURL := fmt.Sprintf("data:%s;base64,%s", ct, base64.StdEncoding.EncodeToString(doc.Bytes))
+	prepared, err := PrepareDocumentForModel(ctx, doc)
+	if err != nil {
+		return nil, err
+	}
+	if prepared.Kind == "image" {
+		dataURL := fmt.Sprintf("data:%s;base64,%s", prepared.ContentType, base64.StdEncoding.EncodeToString(prepared.Bytes))
 		return []map[string]any{
-			{"type": "text", "text": fmt.Sprintf("Extract all schema fields from image %q.", doc.Filename)},
+			{"type": "text", "text": fmt.Sprintf("Extract all schema fields from image %q (%s).", doc.Filename, prepared.FormatLabel)},
 			{"type": "image_url", "image_url": map[string]string{"url": dataURL}},
 		}, nil
 	}
-	if ct == "application/pdf" || strings.HasSuffix(strings.ToLower(doc.Filename), ".pdf") {
-		if pageURLs, err := rasterizePDFWithPoppler(ctx, doc.Bytes); err == nil && len(pageURLs) > 0 {
-			parts := make([]map[string]any, 0, len(pageURLs)+1)
+	if prepared.Kind == "pdf" {
+		totalPages := countPDFPages(ctx, prepared.Bytes)
+		if pageURLs, err := rasterizePDFWithPoppler(ctx, prepared.Bytes); err == nil && len(pageURLs) > 0 {
+			parts := make([]map[string]any, 0, len(pageURLs)+2)
+			intro := fmt.Sprintf("Extract all schema fields from the %d rasterized PDF page(s) of %q.", len(pageURLs), doc.Filename)
+			if totalPages > len(pageURLs) {
+				intro = fmt.Sprintf("Extract all schema fields from PDF %q (%d total pages; first %d pages rasterized below).", doc.Filename, totalPages, len(pageURLs))
+			}
 			parts = append(parts, map[string]any{
 				"type": "text",
-				"text": fmt.Sprintf("Extract all schema fields from the %d rasterized PDF page(s) of %q.", len(pageURLs), doc.Filename),
+				"text": intro,
 			})
 			for _, u := range pageURLs {
 				parts = append(parts, map[string]any{
@@ -128,15 +136,22 @@ func buildUserContent(ctx context.Context, doc plugin.RawDocument) (any, error) 
 					"image_url": map[string]string{"url": u},
 				})
 			}
+			if totalPages > len(pageURLs) {
+				if extraText := extractPDFText(prepared.Bytes); extraText != "" {
+					parts = append(parts, map[string]any{
+						"type": "text",
+						"text": "Additional text extracted across all PDF pages (including pages beyond rasterized cap):\n\n" + truncateUTF8(extraText, maxConvertedTextBytes),
+					})
+				}
+			}
 			return parts, nil
 		}
-		if text := extractPDFText(doc.Bytes); text != "" {
+		if text := extractPDFText(prepared.Bytes); text != "" {
 			return fmt.Sprintf("Extract all schema fields from PDF document %q (text extracted from PDF content streams):\n\n%s", doc.Filename, text), nil
 		}
 		return nil, fmt.Errorf("scanned PDF %q has no selectable text and pdftoppm is unavailable; install poppler-utils or use Gemini/Anthropic", doc.Filename)
 	}
-	snippet := truncateUTF8(string(doc.Bytes), 32000)
-	return fmt.Sprintf("Extract all schema fields from document %q (%s):\n\n%s", doc.Filename, doc.ContentType, snippet), nil
+	return fmt.Sprintf("Extract all schema fields from document %q (%s):\n\n%s", doc.Filename, prepared.FormatLabel, prepared.Text), nil
 }
 
 func (e *OpenAICompatExtractor) postChatCompletion(ctx context.Context, payload map[string]any) ([]byte, error) {

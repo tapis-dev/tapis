@@ -12,6 +12,9 @@ import (
 
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/tiff"
+	_ "golang.org/x/image/webp"
 )
 
 // DecodeQRCodes inspects PNG/JPEG/GIF images (and rasterized PDF pages if pdftoppm is available)

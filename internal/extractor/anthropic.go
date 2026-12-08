@@ -43,32 +43,34 @@ func (a *AnthropicExtractor) Extract(ctx context.Context, doc plugin.RawDocument
 	start := time.Now()
 	sysPrompt := buildSystemPrompt(schema, hints)
 
+	prepared, err := PrepareDocumentForModel(ctx, doc)
+	if err != nil {
+		return plugin.ExtractionResult{}, err
+	}
 	content := make([]map[string]any, 0, 2)
-	ct := normalizeMIME(doc.ContentType, doc.Bytes)
-	switch ct {
-	case "application/pdf":
+	switch prepared.Kind {
+	case "pdf":
 		content = append(content, map[string]any{
 			"type": "document",
 			"source": map[string]string{
 				"type":       "base64",
 				"media_type": "application/pdf",
-				"data":       base64.StdEncoding.EncodeToString(doc.Bytes),
+				"data":       base64.StdEncoding.EncodeToString(prepared.Bytes),
 			},
 		})
-	case "image/jpeg", "image/png", "image/gif", "image/webp":
+	case "image":
 		content = append(content, map[string]any{
 			"type": "image",
 			"source": map[string]string{
 				"type":       "base64",
-				"media_type": ct,
-				"data":       base64.StdEncoding.EncodeToString(doc.Bytes),
+				"media_type": prepared.ContentType,
+				"data":       base64.StdEncoding.EncodeToString(prepared.Bytes),
 			},
 		})
 	default:
-		snippet := truncateUTF8(string(doc.Bytes), 32000)
 		content = append(content, map[string]any{
 			"type": "text",
-			"text": fmt.Sprintf("Document %q (%s):\n\n%s", doc.Filename, doc.ContentType, snippet),
+			"text": fmt.Sprintf("Document %q (%s):\n\n%s", doc.Filename, prepared.FormatLabel, prepared.Text),
 		})
 	}
 	content = append(content, map[string]any{

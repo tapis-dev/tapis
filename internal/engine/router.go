@@ -100,12 +100,8 @@ func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType str
 		corpus.WriteString(strings.ToLower(qr))
 		corpus.WriteByte(' ')
 	}
-	ct := strings.ToLower(contentType)
-	if strings.Contains(ct, "text") || strings.Contains(ct, "svg") || strings.Contains(ct, "json") || strings.Contains(ct, "xml") {
-		corpus.WriteString(strings.ToLower(truncateUTF8Bytes(string(raw), 8000)))
-	} else if ct == "application/pdf" || bytes.HasPrefix(raw, []byte("%PDF-")) {
-		pdfText := extractor.ExtractPDFText(raw)
-		corpus.WriteString(strings.ToLower(truncateUTF8Bytes(pdfText, 8000)))
+	if txt, _, _, ok := extractor.ExtractReadableText(filename, contentType, raw); ok && txt != "" {
+		corpus.WriteString(strings.ToLower(truncateUTF8Bytes(txt, 8000)))
 	}
 	haystack := strings.ToLower(textnorm.FoldUnicodeText(corpus.String()))
 

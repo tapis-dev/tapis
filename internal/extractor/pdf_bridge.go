@@ -11,19 +11,49 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	pdfapi "github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
 
 const (
-	maxPDFRasterPages       = 4
-	maxPDFRasterTotalBytes  = 16 << 20 // 16 MiB cumulative PNG cap
+	defaultPDFRasterPages   = 12
+	hardMaxPDFRasterPages   = 24
+	maxPDFRasterTotalBytes  = 24 << 20 // 24 MiB cumulative PNG cap
 	maxTotalPDFInflateBytes = 8 << 20  // 8 MiB cumulative zlib inflate budget
 	maxPDFStreamCount       = 256
 )
 
-// rasterizePDFWithPoppler converts up to maxPDFRasterPages pages of a PDF into PNG data URLs
+func configuredPDFMaxPages() int {
+	if raw := strings.TrimSpace(os.Getenv("TAPIS_PDF_MAX_PAGES")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			if n > hardMaxPDFRasterPages {
+				return hardMaxPDFRasterPages
+			}
+			return n
+		}
+	}
+	return defaultPDFRasterPages
+}
+
+func countPDFPages(ctx context.Context, pdfBytes []byte) int {
+	if !bytes.HasPrefix(pdfBytes, []byte("%PDF-")) {
+		return 0
+	}
+	conf := model.NewDefaultConfiguration()
+	conf.ValidationMode = model.ValidationRelaxed
+	n, err := pdfapi.PageCount(ctx, bytes.NewReader(pdfBytes), conf)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// rasterizePDFWithPoppler converts up to configuredPDFMaxPages pages of a PDF into PNG data URLs
 // using pdftoppm when poppler-utils is installed on the host/container.
 func rasterizePDFWithPoppler(ctx context.Context, pdfBytes []byte) ([]string, error) {
 	bin, err := exec.LookPath("pdftoppm")
@@ -42,15 +72,16 @@ func rasterizePDFWithPoppler(ctx context.Context, pdfBytes []byte) ([]string, er
 	}
 	outPrefix := filepath.Join(tmpDir, "page")
 
-	rCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	rCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
+	maxPages := configuredPDFMaxPages()
 	cmd := exec.CommandContext(rCtx, bin,
 		"-png",
 		"-r", "150",
 		"-scale-to", "2048",
 		"-f", "1",
-		"-l", fmt.Sprintf("%d", maxPDFRasterPages),
+		"-l", fmt.Sprintf("%d", maxPages),
 		inPath,
 		outPrefix,
 	)

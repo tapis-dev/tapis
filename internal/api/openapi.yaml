@@ -311,7 +311,23 @@ paths:
   /api/v1/documents/{id}/file:
     get:
       tags: [Documents]
-      summary: Stream original uploaded document blob (sandboxed MIME policy)
+      summary: Stream original uploaded document blob (sandboxed MIME policy; ?preview=1 transcodes TIFF/BMP/HEIC to PNG)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: preview
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Binary document stream
+  /api/v1/documents/{id}/preview:
+    get:
+      tags: [Documents]
+      summary: Return clean extracted text/Markdown preview for Office (XLSX/DOCX/PPTX), EML, HTML, CSV, XML, JSON, or text documents
       parameters:
         - name: id
           in: path
@@ -319,7 +335,9 @@ paths:
           schema: { type: string }
       responses:
         "200":
-          description: Binary document stream
+          description: Structured preview payload
+        "404":
+          description: Document not found
   /api/v1/documents/{id}/approve:
     post:
       tags: [Documents]

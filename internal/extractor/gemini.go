@@ -45,20 +45,22 @@ func (g *GeminiExtractor) Extract(ctx context.Context, doc plugin.RawDocument, s
 	start := time.Now()
 	sysPrompt := buildSystemPrompt(schema, hints)
 
-	parts := []map[string]any{
-		{"text": fmt.Sprintf("Extract all schema fields from document %q.", doc.Filename)},
+	prepared, err := PrepareDocumentForModel(ctx, doc)
+	if err != nil {
+		return plugin.ExtractionResult{}, err
 	}
-	ct := normalizeMIME(doc.ContentType, doc.Bytes)
-	if ct == "application/pdf" || (strings.HasPrefix(ct, "image/") && ct != "image/svg+xml") {
+	parts := []map[string]any{
+		{"text": fmt.Sprintf("Extract all schema fields from document %q (%s).", doc.Filename, prepared.FormatLabel)},
+	}
+	if prepared.Kind == "pdf" || prepared.Kind == "image" {
 		parts = append(parts, map[string]any{
 			"inline_data": map[string]string{
-				"mime_type": ct,
-				"data":      base64.StdEncoding.EncodeToString(doc.Bytes),
+				"mime_type": prepared.ContentType,
+				"data":      base64.StdEncoding.EncodeToString(prepared.Bytes),
 			},
 		})
 	} else {
-		snippet := truncateUTF8(string(doc.Bytes), 32000)
-		parts = append(parts, map[string]any{"text": snippet})
+		parts = append(parts, map[string]any{"text": prepared.Text})
 	}
 
 	payload := map[string]any{
