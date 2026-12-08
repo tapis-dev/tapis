@@ -1,41 +1,55 @@
 # Tapis
 
-> **Open-source deterministic AI-to-database sync and guardrail engine. Turn messy PDFs, scans, emails, and chat attachments into strictly verified database rows with zero hallucinated writes and 100% data sovereignty.**
+[![CI](https://github.com/tapis-dev/tapis/actions/workflows/ci.yml/badge.svg)](https://github.com/tapis-dev/tapis/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-52ff00?labelColor=0a120c)](LICENSE)
+[![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white&labelColor=0a120c)](go.mod)
+[![Templates: 28](https://img.shields.io/badge/Templates-28%20Industries%20%26%20Regions-52ff00?labelColor=0a120c)](#built-for-real-industries-not-just-another-invoice-ocr)
+[![Dirty-Record Leakage: 0%](https://img.shields.io/badge/Dirty--Record%20Leakage-0%25%20(24%2F24%20Bench)-52ff00?labelColor=0a120c)](#reproducible-guardrail-benchmark-make-bench)
+[![MCP: 13 Tools](https://img.shields.io/badge/MCP-13%20Tools%20%2B%20Resources-0a120c)](docs/mcp.md)
 
-*Tapis* (Malay for *"sift"* or *"filter"*) sits as a self-hosted, air-gappable verification boundary between any multimodal LLM/VLM and your production systems of record. Whether you process manufacturing Certificates of Analysis (COA), construction progress claims, insurance claims, customs packing lists, commercial leases, bills of lading, or global tax invoices, Tapis never trusts raw LLM confidence scores alone: it enforces deterministic math, spec-range, date, regex, Google CEL, and cross-document lookup rules on every extraction, routes exceptions into a keyboard-first Visual HITL Review Studio, and remembers every human correction to drive up Straight-Through Processing (STP) automatically.
+> **Open-source deterministic AI-to-database sync and guardrail engine. Turn messy PDFs, scans, Office docs, emails, and chat attachments into strictly verified database rows with zero hallucinated writes, prompt-injection defense, tamper-evident SHA-256 audit logs, and 100% data sovereignty.**
+
+*Tapis* (Malay for *"sift"* or *"filter"*) is **not another cloud OCR wrapper**. It sits as a self-hosted, air-gappable **deterministic verification and security boundary** between any multimodal LLM/VLM (24 cloud & local providers) and your production systems of record. Whether you process manufacturing Certificates of Analysis (COA), construction progress claims, insurance claims, customs packing lists, commercial leases, healthcare lab panels, or global tax invoices, Tapis never trusts raw LLM confidence scores alone: it isolates untrusted documents against indirect prompt injection, enforces deterministic math/spec/CEL/webhook rules, auto-repairs validation failures via deterministic error feedback, routes true exceptions into a keyboard-first Visual HITL Review Studio, records every decision in a SHA-256 hash-chained audit ledger, and remembers every human correction to drive up Straight-Through Processing (STP).
 
 ![Tapis Visual HITL Review Workbench with X-Ray bounding boxes and deterministic math guardrails](docs/assets/workbench-preview.png)
 
 ```text
-  [Messy PDFs / Photos / Folder / IMAP / S3 / Inbound Email Webhook]
+  [PDF / Scans / XLSX / DOCX / PPTX / EML / HTML / Folder / IMAP / S3 / Chat]
                                  |
                                  v
         +--------------------------------------------------+
-        |  BYOK Multimodal VLM Extract                     |
-        |  (Gemini / Anthropic / OpenAI / OpenRouter /     |
-        |   Ollama + PDF Bridge + Automatic Fallback)      |
+        |  1. Universal Zero-CGO Format Bridge & Isolation |
+        |     Nonce-bounded <untrusted_document_data> +    |
+        |     Indirect Prompt-Injection & Stego Scanner    |
         +--------------------------------------------------+
                                  |
                                  v
         +--------------------------------------------------+
-        |  3-Layer Deterministic Compliance Engine         |
-        |  L1: sum_match, add_match, ratio_in, regex, enum |
-        |  L2: Sandboxed Google CEL expr (iban_valid,      |
-        |      luhn_valid, sum_product, mixed tax rates)   |
-        |  L3: External Compliance Webhooks (VIES / ERP)   |
+        |  2. BYOK Multimodal VLM Extract (24 Providers)   |
+        |     Gemini / Claude / OpenAI / Azure / Qwen /    |
+        |     Ollama / vLLM + Vendor Memory Hints          |
+        +--------------------------------------------------+
+                                 |
+                                 v
+        +--------------------------------------------------+
+        |  3. 3-Layer Deterministic Compliance Engine      |
+        |     L1: sum_match, add_match, ratio_in, regex    |
+        |     L2: Sandboxed Google CEL (IBAN/Luhn/USCC)    |
+        |     L3: External Compliance Webhooks (VIES/ERP)  |
+        |     + 1-Shot Error-Feedback Self-Correction Loop |
         +--------------------------------------------------+
                      /                        \
-                [Pass]                   [Fail / Policy Trigger / Duplicate]
+                [Pass]             [Fail / Policy / Injection Hold]
                   /                              \
                  v                                v
-          [Auto Approve]            [Visual HITL Review Workbench]
-                 \                    (PDF.js + X-Ray bbox + Dynamic Tables)
+          [Auto Approve]            [Visual HITL Review Studio]
+                 \                 (PDF.js + Security Hold + Diff Fix)
                   \                              /  -> Vendor Memory Flywheel
                    v                            v
         +--------------------------------------------------+
-        |  Idempotent Sinks                                |
-        |  (PostgreSQL Parent/Child ACID / Signed Webhook  |
-        |   / CSV / JSONL + 1-Click Dead-Letter Replay)    |
+        |  4. Idempotent Sinks + SHA-256 Audit Hash Chain  |
+        |     PostgreSQL ACID / Retrying HMAC Webhook /    |
+        |     CSV / JSONL + `tapis audit verify` & MCP     |
         +--------------------------------------------------+
 ```
 
@@ -106,11 +120,15 @@ Open **http://127.0.0.1:8080** in your browser and click **"Load Sample"** in th
 
 Want a public self-resetting sandbox (e.g. `demo.tapis.dev` on Fly.io or Railway)? See [`examples/demo-sandbox/`](examples/demo-sandbox/).
 
-### Option 2: Build single binary from source (Go 1.26+ & pnpm 10+)
+### Option 2: Build single binary from source (Go 1.26+ & pnpm 10+) or Installer Script
 
 ```bash
+# Build from source (embeds the full Visual HITL Review Studio)
 make build
 ./bin/tapis up --pipeline examples/pipelines/supplier_invoices.yaml
+
+# Or once a tagged GitHub Release is published, install with SHA-256 verification:
+# curl -fsSL https://raw.githubusercontent.com/tapis-dev/tapis/main/scripts/install.sh | sh
 ```
 
 ### Option 3: Scaffold from the Embedded Global Template Registry

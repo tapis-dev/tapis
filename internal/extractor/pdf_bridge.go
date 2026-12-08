@@ -114,9 +114,61 @@ func rasterizePDFWithPoppler(ctx context.Context, pdfBytes []byte) ([]string, er
 	return urls, nil
 }
 
-// ExtractPDFText performs a pure-Go scan of PDF content streams to recover readable text.
+// ExtractPDFText recovers readable text from PDF bytes, preferring Poppler's `pdftotext`
+// when installed (for full CMap/Hex/CJK coverage) and falling back to the pure-Go content-stream scanner.
 func ExtractPDFText(pdfBytes []byte) string {
+	if txt := extractPDFTextWithPoppler(pdfBytes); txt != "" {
+		return txt
+	}
 	return extractPDFText(pdfBytes)
+}
+
+func extractPDFTextWithPoppler(pdfBytes []byte) string {
+	if len(pdfBytes) == 0 || len(pdfBytes) > 25<<20 {
+		return ""
+	}
+	bin, err := exec.LookPath("pdftotext")
+	if err != nil {
+		return ""
+	}
+	tmpDir, err := os.MkdirTemp("", "tapis-pdftotext-*")
+	if err != nil {
+		return ""
+	}
+	defer os.RemoveAll(tmpDir)
+
+	inPath := filepath.Join(tmpDir, "input.pdf")
+	if err := os.WriteFile(inPath, pdfBytes, 0o600); err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, bin, "-enc", "UTF-8", "-nopgbrk", "--", inPath, "-")
+	var stdout bytes.Buffer
+	cmd.Stdout = &limitedWriter{w: &stdout, remaining: 512 << 10}
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(stdout.String())
+}
+
+type limitedWriter struct {
+	w         *bytes.Buffer
+	remaining int
+}
+
+func (lw *limitedWriter) Write(p []byte) (int, error) {
+	if lw.remaining <= 0 {
+		return len(p), nil
+	}
+	n := len(p)
+	if len(p) > lw.remaining {
+		p = p[:lw.remaining]
+	}
+	_, _ = lw.w.Write(p)
+	lw.remaining -= len(p)
+	return n, nil
 }
 
 // extractPDFText performs a dependency-free pure-Go scan of PDF content streams
