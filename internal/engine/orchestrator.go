@@ -892,53 +892,69 @@ func (e *Engine) DataDir() string {
 }
 
 func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendorKey, idemKey string, data map[string]any, extRec *store.ExtractionRecord) (*DocumentDetail, error) {
-	_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDelivering, vendorKey, idemKey, data, "")
-	if cfg.Compliance.LocalOnly && cfg.Sink.Type == "webhook" && !netguard.IsLoopbackURL(cfg.Sink.URL) {
-		return nil, fmt.Errorf("compliance.local_only blocks remote webhook sink %q", cfg.Sink.URL)
-	}
-	sinkCfg := cfg.Sink
-	switch sinkCfg.Type {
-	case "jsonl", "csv", "csv_flat":
-		roots := append([]string{e.opts.DataDir, "./data"}, pathguard.ParseDirList("TAPIS_ALLOWED_SINK_DIRS")...)
-		safePath, err := pathguard.ConfinePath(sinkCfg.Path, roots...)
-		if err != nil {
-			return nil, fmt.Errorf("sink path rejected by security policy: %w", err)
+	failDelivery := func(sinkType string, statusCode int, delErr error) (*DocumentDetail, error) {
+		if sinkType == "" {
+			sinkType = cfg.Sink.Type
 		}
-		sinkCfg.Path = safePath
-	}
-	sinkPlugin, err := sink.NewFromConfig(cfg.Pipeline, sinkCfg)
-	if err != nil {
-		return nil, err
-	}
-	if pg, ok := sinkPlugin.(*sink.PostgresSink); ok {
-		pg.LocalOnly = cfg.Compliance.LocalOnly
-	}
-	res, delErr := sinkPlugin.Deliver(ctx, idemKey, data)
-	if delErr != nil {
 		_ = e.store.UpsertDelivery(ctx, store.DeliveryRecord{
 			ID:             newID("del"),
 			DocumentID:     docID,
 			IdempotencyKey: idemKey,
-			SinkType:       sinkPlugin.Name(),
+			SinkType:       sinkType,
 			Status:         store.StatusDeliveryFailed,
 			Attempts:       1,
-			StatusCode:     res.StatusCode,
+			StatusCode:     statusCode,
 			LastError:      delErr.Error(),
 		})
 		_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDeliveryFailed, vendorKey, idemKey, data, delErr.Error())
 		e.recordAudit(ctx, cfg.Pipeline, docID, "delivery_failed", "system", "system", map[string]any{
-			"sink_type": sinkPlugin.Name(),
+			"sink_type": sinkType,
 			"error":     delErr.Error(),
 		})
 		e.dispatchAlert(ctx, cfg, alerts.Event{
 			Type:       "delivery_failed",
 			Pipeline:   cfg.Pipeline,
 			DocumentID: docID,
-			Summary:    fmt.Sprintf("Sink %s delivery failed", sinkPlugin.Name()),
+			Summary:    fmt.Sprintf("Sink %s delivery failed", sinkType),
 			Detail:     delErr.Error(),
 		})
+		e.emitEvent("document_updated", cfg.Pipeline, docID)
 		updated, _ := e.store.GetDocument(ctx, docID)
 		return &DocumentDetail{Document: updated, Extraction: extRec, Pipeline: cfg}, delErr
+	}
+
+	_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDelivering, vendorKey, idemKey, data, "")
+	if cfg.Compliance.LocalOnly && cfg.Sink.Type == "webhook" && !netguard.IsLoopbackURL(cfg.Sink.URL) {
+		return failDelivery("webhook", 0, fmt.Errorf("compliance.local_only blocks remote webhook sink %q", cfg.Sink.URL))
+	}
+	sinkCfg := cfg.Sink
+	switch sinkCfg.Type {
+	case "jsonl", "csv", "csv_flat":
+		// Anchor default relative `./data/...` paths against the configured `--data-dir`
+		// so pipelines work seamlessly regardless of the process working directory.
+		if !filepath.IsAbs(sinkCfg.Path) && strings.TrimSpace(e.opts.DataDir) != "" {
+			cleanRel := filepath.ToSlash(filepath.Clean(sinkCfg.Path))
+			if strings.HasPrefix(cleanRel, "data/") {
+				sinkCfg.Path = filepath.Join(e.opts.DataDir, strings.TrimPrefix(cleanRel, "data/"))
+			}
+		}
+		roots := append([]string{e.opts.DataDir, "./data"}, pathguard.ParseDirList("TAPIS_ALLOWED_SINK_DIRS")...)
+		safePath, err := pathguard.ConfinePath(sinkCfg.Path, roots...)
+		if err != nil {
+			return failDelivery(sinkCfg.Type, 0, fmt.Errorf("sink path rejected by security policy: %w", err))
+		}
+		sinkCfg.Path = safePath
+	}
+	sinkPlugin, err := sink.NewFromConfig(cfg.Pipeline, sinkCfg)
+	if err != nil {
+		return failDelivery(sinkCfg.Type, 0, err)
+	}
+	if pg, ok := sinkPlugin.(*sink.PostgresSink); ok {
+		pg.LocalOnly = cfg.Compliance.LocalOnly
+	}
+	res, delErr := sinkPlugin.Deliver(ctx, idemKey, data)
+	if delErr != nil {
+		return failDelivery(sinkPlugin.Name(), res.StatusCode, delErr)
 	}
 
 	_ = e.store.UpsertDelivery(ctx, store.DeliveryRecord{

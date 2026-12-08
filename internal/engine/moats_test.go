@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -228,5 +229,95 @@ func TestMoat3AuditHashChainDetectsTampering(t *testing.T) {
 	}
 	if badReport.Valid || badReport.FirstTamperedSeq != 2 {
 		t.Fatalf("expected tamper detection at seq=2, got %+v", badReport)
+	}
+}
+
+func TestDeliverResolvesRelativeDataDirAndNeverSticksInDelivering(t *testing.T) {
+	tmp := t.TempDir()
+	customDataDir := filepath.Join(tmp, "custom-data")
+	st, err := store.Open(filepath.Join(tmp, "tapis.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	eng := New(st, Options{DataDir: customDataDir})
+	ctx := context.Background()
+
+	// 1. Default relative ./data/out.jsonl must resolve under --data-dir and deliver cleanly.
+	cfgRel, err := pipeline.Parse([]byte(`
+pipeline: rel_data_test
+version: 1
+extractor: { provider: demo }
+schema:
+  vendor_name: { type: string, required: true }
+  invoice_no:  { type: string, required: true }
+  total:       { type: number, required: true }
+sink:
+  type: jsonl
+  path: ./data/rel_out.jsonl
+`))
+	if err != nil {
+		t.Fatalf("parse rel pipeline: %v", err)
+	}
+	if err := eng.RegisterPipeline(ctx, cfgRel); err != nil {
+		t.Fatalf("register rel pipeline: %v", err)
+	}
+	detail1, err := eng.Ingest(ctx, "rel_data_test", "clean.svg", "image/svg+xml", []byte(`<svg></svg>`), nil)
+	if err != nil {
+		t.Fatalf("Ingest rel_data_test: %v", err)
+	}
+	if detail1.Document.Status != store.StatusDelivered {
+		approved1, err := eng.ApproveHumanWithOptions(ctx, detail1.Document.ID, ApproveOptions{
+			Data:     map[string]any{"vendor_name": "Acme", "invoice_no": "INV-1", "total": 100},
+			Reviewer: "alice",
+		})
+		if err != nil {
+			t.Fatalf("ApproveHuman rel_data_test failed: %v", err)
+		}
+		if approved1.Document.Status != store.StatusDelivered {
+			t.Fatalf("expected DELIVERED, got %s", approved1.Document.Status)
+		}
+	}
+	expectedOut := filepath.Join(customDataDir, "rel_out.jsonl")
+	if _, statErr := os.Stat(expectedOut); statErr != nil {
+		t.Fatalf("expected sink file at %s, got err: %v", expectedOut, statErr)
+	}
+
+	// 2. A blocked sink path must transition cleanly to DELIVERY_FAILED (never stuck in DELIVERING).
+	cfgBad, err := pipeline.Parse([]byte(`
+pipeline: bad_path_test
+version: 1
+extractor: { provider: demo }
+schema:
+  vendor_name: { type: string, required: true }
+  invoice_no:  { type: string, required: true }
+  total:       { type: number, required: true }
+sink:
+  type: jsonl
+  path: /etc/tapis_forbidden_out.jsonl
+`))
+	if err != nil {
+		t.Fatalf("parse bad pipeline: %v", err)
+	}
+	if err := eng.RegisterPipeline(ctx, cfgBad); err != nil {
+		t.Fatalf("register bad pipeline: %v", err)
+	}
+	detail2, _ := eng.Ingest(ctx, "bad_path_test", "bad.svg", "image/svg+xml", []byte(`<svg></svg>`), nil)
+	if detail2 == nil || detail2.Document == nil {
+		t.Fatalf("expected document detail even when delivery fails")
+	}
+	if detail2.Document.Status == store.StatusNeedsReview {
+		_, _ = eng.ApproveHumanWithOptions(ctx, detail2.Document.ID, ApproveOptions{
+			Data:     map[string]any{"vendor_name": "Acme", "invoice_no": "INV-2", "total": 100},
+			Reviewer: "alice",
+		})
+	}
+	afterDoc, err := st.GetDocument(ctx, detail2.Document.ID)
+	if err != nil {
+		t.Fatalf("GetDocument: %v", err)
+	}
+	if afterDoc.Status != store.StatusDeliveryFailed {
+		t.Fatalf("expected status DELIVERY_FAILED (never stuck in DELIVERING), got %s", afterDoc.Status)
 	}
 }

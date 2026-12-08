@@ -119,7 +119,7 @@ export function DeliveriesView({
                   </td>
                   <td>{renderStatusBadge(d.status, statusLabels)}</td>
                   <td className="mono">{d.attempts}</td>
-                  <td dir="auto">
+                  <td className="detail-cell" dir="auto">
                     {d.last_error || d.detail || (d.status_code > 0 ? `HTTP ${d.status_code}` : "-")}
                   </td>
                   <td>
