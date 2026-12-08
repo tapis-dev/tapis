@@ -398,11 +398,22 @@ func (e *Engine) Ingest(ctx context.Context, pipelineName, filename, contentType
 	if err := e.store.CreateDocument(ctx, doc); err != nil {
 		return nil, err
 	}
+	actorType := "system"
+	actor := "system"
+	if sourceMeta != nil && sourceMeta["origin"] == "mcp" {
+		actorType = "mcp_agent"
+		actor = "mcp-agent"
+	}
+	e.recordAudit(ctx, pipelineName, docID, "document_ingested", actor, actorType, map[string]any{
+		"filename":     filename,
+		"content_type": contentType,
+		"sha256":       hashHex,
+	})
 
 	return e.processExtraction(ctx, cfg, &doc, raw, 1, "")
 }
 
-func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, doc *store.DocumentRecord, raw []byte, attempt int, overrideModel string) (*DocumentDetail, error) {
+func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, doc *store.DocumentRecord, raw []byte, attempt int, overrideModel string, feedbackHints ...plugin.CorrectionHint) (*DocumentDetail, error) {
 	_ = e.store.UpdateDocumentState(ctx, doc.ID, store.StatusExtracting, doc.VendorKey, doc.IdempotencyKey, doc.FinalData, "")
 
 	// Load vendor-specific historical corrections only when vendor_key is known
@@ -412,6 +423,9 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	if cfg.Extractor.UseVendorMemory && strings.TrimSpace(doc.VendorKey) != "" {
 		hints, _ = e.store.ListVendorHints(ctx, cfg.Pipeline, doc.VendorKey, 3)
 		hadVendorHints = len(hints) > 0
+	}
+	if len(feedbackHints) > 0 {
+		hints = append(hints, feedbackHints...)
 	}
 
 	failExtraction := func(cause error) error {
@@ -451,6 +465,16 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		res.Data["_qr_first"] = qrCodes[0]
 	}
 
+	// Deterministic indirect prompt-injection & hidden-text smuggling scan on untrusted input.
+	secFlags := extractor.ScanPromptInjection(doc.Filename, doc.ContentType, raw, "")
+	if len(secFlags) > 0 {
+		codes := make([]string, 0, len(secFlags))
+		for _, sf := range secFlags {
+			codes = append(codes, sf.Code)
+		}
+		res.Data["_security_flags"] = codes
+	}
+
 	vendorKey := deriveVendorKey(cfg, res.Data)
 	idemKey := cfg.RenderIdempotencyKey(res.Data, doc.ID)
 
@@ -461,6 +485,17 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	valErrs := validator.EvaluateWithOptions(ctx, cfg, res.Data, validator.Options{Lookup: lookup})
 	reviewTriggers := validator.EvaluateReviewTriggers(cfg, res.Data)
 	valErrs = append(valErrs, reviewTriggers...)
+	for _, sf := range secFlags {
+		msg := sf.Message
+		if sf.Evidence != "" {
+			msg = fmt.Sprintf("%s (matched: %q)", sf.Message, sf.Evidence)
+		}
+		valErrs = append(valErrs, plugin.ValidationError{
+			Rule:    "prompt_injection_guard",
+			Field:   "_security_flags",
+			Message: msg,
+		})
+	}
 
 	// Check business-key duplicate across non-rejected documents.
 	isDup := false
@@ -513,7 +548,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	// Vendor-specific memory retry: once attempt 1 identifies vendor_key, if that exact
 	// vendor has saved learning rules that were not yet injected, automatically re-run once
 	// with ONLY that vendor's rules before escalating or routing to human review.
-	if !autoApprove && attempt == 1 && !hadVendorHints && cfg.Extractor.UseVendorMemory && strings.TrimSpace(vendorKey) != "" {
+	if !autoApprove && attempt == 1 && len(secFlags) == 0 && !hadVendorHints && cfg.Extractor.UseVendorMemory && strings.TrimSpace(vendorKey) != "" {
 		if vendorHints, err := e.store.ListVendorHints(ctx, cfg.Pipeline, vendorKey, 3); err == nil && len(vendorHints) > 0 {
 			doc.VendorKey = vendorKey
 			if memDetail, memErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, overrideModel); memErr == nil {
@@ -522,13 +557,30 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		}
 	}
 
-	// Automatic fallback escalation: if primary real VLM struggled and fallback_model is configured,
-	// try once with the stronger fallback model before routing to human review.
-	if !autoApprove && attempt == 1 && strings.TrimSpace(overrideModel) == "" &&
-		strings.TrimSpace(cfg.Extractor.FallbackModel) != "" && extPlugin.Name() != "demo" {
-		doc.VendorKey = vendorKey
-		if fbDetail, fbErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, cfg.Extractor.FallbackModel); fbErr == nil {
-			return fbDetail, nil
+	// Deterministic Error-Feedback Self-Correction & Escalation Loop:
+	// Feed exact failed deterministic rules (math, ratio, schema, CEL) back to the VLM for a single
+	// targeted repair pass (escalating to fallback_model when configured, or repairing on the same
+	// model when no fallback is set). Skips poisoned prompt-injection docs, duplicates, and demo mode.
+	if !autoApprove && attempt == 1 && len(secFlags) == 0 && !isDup && len(feedbackHints) == 0 && extPlugin.Name() != "demo" {
+		repairHints := buildSelfCorrectionHints(valErrs, res.Data)
+		targetModel := strings.TrimSpace(overrideModel)
+		shouldRetry := false
+		if strings.TrimSpace(cfg.Extractor.FallbackModel) != "" && targetModel == "" {
+			targetModel = strings.TrimSpace(cfg.Extractor.FallbackModel)
+			shouldRetry = true
+		} else if len(repairHints) > 0 && !strings.EqualFold(strings.TrimSpace(os.Getenv("TAPIS_DISABLE_SELF_CORRECTION")), "true") {
+			shouldRetry = true
+		}
+		if shouldRetry {
+			doc.VendorKey = vendorKey
+			e.recordAudit(ctx, cfg.Pipeline, doc.ID, "self_correction_attempted", "system", "system", map[string]any{
+				"from_model":    res.Model,
+				"target_model":  targetModel,
+				"feedback_errs": len(repairHints),
+			})
+			if fbDetail, fbErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, targetModel, repairHints...); fbErr == nil {
+				return fbDetail, nil
+			}
 		}
 	}
 
@@ -536,14 +588,33 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		if err := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusNeedsReview, vendorKey, idemKey, res.Data, ""); err != nil {
 			return nil, err
 		}
-		if len(reviewTriggers) > 0 {
+		if len(secFlags) > 0 {
+			e.recordAudit(ctx, cfg.Pipeline, doc.ID, "prompt_injection_quarantined", "system", "system", map[string]any{
+				"flags":    res.Data["_security_flags"],
+				"filename": doc.Filename,
+			})
 			e.dispatchAlert(ctx, cfg, alerts.Event{
-				Type:       "policy_review_required",
+				Type:       "prompt_injection_detected",
 				Pipeline:   cfg.Pipeline,
 				DocumentID: doc.ID,
 				Filename:   doc.Filename,
-				Summary:    reviewTriggers[0].Message,
+				Summary:    secFlags[0].Message,
 			})
+		} else {
+			e.recordAudit(ctx, cfg.Pipeline, doc.ID, "document_needs_review", "system", "system", map[string]any{
+				"model":            res.Model,
+				"validation_count": len(valErrs),
+				"min_confidence":   res.MinConfidence,
+			})
+			if len(reviewTriggers) > 0 {
+				e.dispatchAlert(ctx, cfg, alerts.Event{
+					Type:       "policy_review_required",
+					Pipeline:   cfg.Pipeline,
+					DocumentID: doc.ID,
+					Filename:   doc.Filename,
+					Summary:    reviewTriggers[0].Message,
+				})
+			}
 		}
 		updated, _ := e.store.GetDocument(ctx, doc.ID)
 		e.emitEvent("document_updated", cfg.Pipeline, doc.ID)
@@ -553,6 +624,11 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	if err := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusApprovedAuto, vendorKey, idemKey, res.Data, ""); err != nil {
 		return nil, err
 	}
+	e.recordAudit(ctx, cfg.Pipeline, doc.ID, "document_auto_approved", "system", "system", map[string]any{
+		"model":          res.Model,
+		"attempt":        attempt,
+		"min_confidence": res.MinConfidence,
+	})
 	return e.deliver(ctx, cfg, doc.ID, vendorKey, idemKey, res.Data, &extRec)
 }
 
@@ -657,6 +733,18 @@ func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts
 	if err := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusApprovedHuman, vendorKey, idemKey, editedData, ""); err != nil {
 		return nil, err
 	}
+	reviewer := strings.TrimSpace(opts.Reviewer)
+	actorType := "human"
+	if reviewer == "" {
+		reviewer = "human"
+	} else if strings.HasPrefix(strings.ToLower(reviewer), "mcp") {
+		actorType = "mcp_agent"
+	}
+	e.recordAudit(ctx, doc.PipelineName, doc.ID, "document_approved", reviewer, actorType, map[string]any{
+		"forced":         opts.Force,
+		"changed_fields": diffFields,
+		"saved_memory":   len(learnedFields) > 0,
+	})
 	detail, err := e.deliver(ctx, cfg, doc.ID, vendorKey, idemKey, editedData, latestExt)
 	if err != nil {
 		return nil, err
@@ -680,6 +768,9 @@ func (e *Engine) RejectDocument(ctx context.Context, docID, reason string) (*Doc
 	if err := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusRejected, doc.VendorKey, doc.IdempotencyKey, doc.FinalData, reason); err != nil {
 		return nil, err
 	}
+	e.recordAudit(ctx, doc.PipelineName, doc.ID, "document_rejected", "human", "human", map[string]any{
+		"reason": reason,
+	})
 	updated, _ := e.store.GetDocument(ctx, docID)
 	ext, _ := e.store.GetLatestExtraction(ctx, docID)
 	cfg, _ := e.GetPipeline(doc.PipelineName)
@@ -792,6 +883,10 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 			LastError:      delErr.Error(),
 		})
 		_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDeliveryFailed, vendorKey, idemKey, data, delErr.Error())
+		e.recordAudit(ctx, cfg.Pipeline, docID, "delivery_failed", "system", "system", map[string]any{
+			"sink_type": sinkPlugin.Name(),
+			"error":     delErr.Error(),
+		})
 		e.dispatchAlert(ctx, cfg, alerts.Event{
 			Type:       "delivery_failed",
 			Pipeline:   cfg.Pipeline,
@@ -814,9 +909,56 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 		Detail:         res.Detail,
 	})
 	_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDelivered, vendorKey, idemKey, data, "")
+	e.recordAudit(ctx, cfg.Pipeline, docID, "document_delivered", "system", "system", map[string]any{
+		"sink_type":       sinkPlugin.Name(),
+		"idempotency_key": idemKey,
+	})
 	updated, _ := e.store.GetDocument(ctx, docID)
 	e.emitEvent("document_delivered", cfg.Pipeline, docID)
 	return &DocumentDetail{Document: updated, Extraction: extRec, Pipeline: cfg}, nil
+}
+
+func (e *Engine) recordAudit(ctx context.Context, pipelineName, docID, action, actor, actorType string, details map[string]any) {
+	if e.store == nil {
+		return
+	}
+	if _, err := e.store.AppendAuditEvent(ctx, store.AuditEvent{
+		PipelineName: pipelineName,
+		DocumentID:   docID,
+		Action:       action,
+		Actor:        actor,
+		ActorType:    actorType,
+		Details:      details,
+	}); err != nil {
+		slog.Warn("audit_event_append_failed", "pipeline", pipelineName, "doc_id", docID, "action", action, "error", err)
+	}
+}
+
+// buildSelfCorrectionHints converts deterministic extraction validation errors into targeted
+// repair instructions for a 1-shot VLM self-correction pass, excluding policy triggers,
+// duplicate checks, external webhooks, and security quarantines.
+func buildSelfCorrectionHints(valErrs []plugin.ValidationError, data map[string]any) []plugin.CorrectionHint {
+	hints := make([]plugin.CorrectionHint, 0, 4)
+	for _, ve := range valErrs {
+		switch ve.Rule {
+		case "require_review_if", "duplicate_business_key", "ambiguous_auto_route", "prompt_injection_guard", "webhook":
+			continue
+		}
+		var prev any
+		if data != nil && ve.Field != "" {
+			prev = data[ve.Field]
+		}
+		hints = append(hints, plugin.CorrectionHint{
+			VendorKey:   "__self_correction__",
+			Field:       ve.Field,
+			BeforeValue: prev,
+			Note:        fmt.Sprintf("Failed deterministic rule %q: %s", ve.Rule, ve.Message),
+		})
+		if len(hints) >= 4 {
+			break
+		}
+	}
+	return hints
 }
 
 // RetryDelivery replays delivery for an approved or failed document.

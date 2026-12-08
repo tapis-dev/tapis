@@ -124,3 +124,19 @@ tar -czf "/backups/tapis-uploads-$(date +%F).tar.gz" -C /data uploads
 - **Inbound Messaging Webhooks**: Always set provider-native verification secrets (`WHATSAPP_APP_SECRET`, `TELEGRAM_WEBHOOK_SECRET`, `INBOUND_EMAIL_SECRET`) when exposing `/inbound-*` endpoints.
 - **SSRF Protection**: Outbound webhooks, alerts, remote template imports (`tapis init --from https://...`), PostgreSQL/IMAP dialers, and media fetches enforce `internal/netguard` (blocks cloud metadata IPs `169.254.169.254`, blocks LAN/loopback on public HTTPS fetches, disables automatic redirect following to internal hosts, and validates allowed CDN origins).
 - **Path & Secret Env Sandboxing**: `internal/pathguard` confines file sinks (`TAPIS_ALLOWED_SINK_DIRS`), `folder` sources (`TAPIS_ALLOWED_SOURCE_DIRS`), `LocalBlobStore`, and MCP `file_path` reads (rejecting symlinks and workspace escapes), and restricts YAML `*_env` references to safe connector prefixes (`TAPIS_SECRET_*`, `TAPIS_PG_*`, `TAPIS_IMAP_*`, `TAPIS_S3_*`, `TAPIS_WEBHOOK_*`, `TAPIS_COMPLIANCE_*`, or explicit `TAPIS_ALLOWED_SECRET_ENVS`) while hard-denying core AI/auth secrets (`GEMINI_API_KEY`, `TAPIS_AUTH_TOKEN`, `TAPIS_MASTER_KEY`, etc.).
+
+## 8. Tamper-Evident Audit Ledger & Indirect Prompt-Injection Defense
+
+- **Cryptographic SHA-256 Audit Chain**: Every document ingestion, prompt-injection quarantine, deterministic self-correction retry, approval, override, rejection, and delivery is written to `audit_events` with sequential SHA-256 hash chaining (`prev_hash -> entry_hash`). Verify chain integrity at any time in CI/cron or compliance audits:
+
+```bash
+# Verify entire audit chain (exits non-zero if any row was modified or deleted)
+tapis audit verify --db /data/tapis.db
+
+# Inspect recent chained audit entries
+tapis audit list --db /data/tapis.db --limit 50
+```
+
+  Admin-authenticated clients can also query `GET /api/v1/audit/verify` (returns `200 OK` when intact or `409 Conflict` with `first_tampered_seq` on tampering) and `GET /api/v1/audit/events`.
+- **Untrusted Document Prompt-Injection Isolation**: Tapis automatically scans incoming text/HTML/Office/email payloads for hidden CSS/HTML smuggling, instruction-override/approval-bypass patterns, and invisible zero-width/Unicode Tag characters, wraps untrusted document text in per-call nonce-bounded `<untrusted_document_data>` delimiters before invoking any VLM, quarantines flagged documents into `NEEDS_REVIEW`, and prevents AI agents from approving quarantined documents over MCP.
+- **Deterministic Error-Feedback Self-Correction**: When a real VLM fails L1/L2/L3 deterministic validation on attempt 1, Tapis runs a single targeted self-correction pass injecting exact validator error feedback (using `fallback_model` if configured). Set `TAPIS_DISABLE_SELF_CORRECTION=true` if you prefer single-pass extraction with immediate HITL routing.

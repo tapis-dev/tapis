@@ -70,7 +70,7 @@ func (a *AnthropicExtractor) Extract(ctx context.Context, doc plugin.RawDocument
 	default:
 		content = append(content, map[string]any{
 			"type": "text",
-			"text": fmt.Sprintf("Document %q (%s):\n\n%s", doc.Filename, prepared.FormatLabel, prepared.Text),
+			"text": WrapUntrustedDocument(doc.Filename, prepared.FormatLabel, prepared.Text),
 		})
 	}
 	content = append(content, map[string]any{

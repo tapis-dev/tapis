@@ -50,6 +50,15 @@ func EvaluateApprovalPolicy(cfg *pipeline.Config, data map[string]any, force boo
 		}
 	}
 
+	// Never allow an automated AI agent to approve a document quarantined by the prompt-injection scanner.
+	if (channel == "mcp" || role == "agent") && hasSecurityFlags(data) {
+		return PolicyDecision{
+			Allowed: false,
+			Code:    "prompt_injection_quarantined",
+			Reason:  "document was quarantined by prompt_injection_guard and requires human inspection in Tapis Studio",
+		}
+	}
+
 	if cfg == nil || len(cfg.Routing.RequireReviewIf) == 0 {
 		return PolicyDecision{Allowed: true}
 	}
@@ -81,6 +90,26 @@ func EvaluateApprovalPolicy(cfg *pipeline.Config, data map[string]any, force boo
 	}
 
 	return PolicyDecision{Allowed: true, TriggeredCount: len(triggers)}
+}
+
+func hasSecurityFlags(data map[string]any) bool {
+	if data == nil {
+		return false
+	}
+	raw, ok := data["_security_flags"]
+	if !ok || raw == nil {
+		return false
+	}
+	switch v := raw.(type) {
+	case []string:
+		return len(v) > 0
+	case []any:
+		return len(v) > 0
+	case string:
+		return strings.TrimSpace(v) != ""
+	default:
+		return false
+	}
 }
 
 // SanitizeDocumentRecord masks compliance.pii_fields on a document record when includePII is false.

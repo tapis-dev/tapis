@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/plugin"
@@ -144,7 +145,8 @@ type Metrics struct {
 
 // Store wraps SQLite persistence for Tapis.
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	auditMu sync.Mutex
 }
 
 // Open initializes a pure-Go SQLite store with WAL mode and runs embedded migrations.

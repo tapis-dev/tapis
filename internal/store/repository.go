@@ -53,6 +53,11 @@ type Repository interface {
 	SaveEvalRun(ctx context.Context, rec EvalRunRecord) error
 	ListEvalRuns(ctx context.Context, pipelineName string, limit int) ([]EvalRunRecord, error)
 	GetMetrics(ctx context.Context, pipelineName string) (Metrics, error)
+
+	// Tamper-Evident Hash-Chained Audit Ledger
+	AppendAuditEvent(ctx context.Context, ev AuditEvent) (AuditEvent, error)
+	ListAuditEvents(ctx context.Context, pipelineName, docID string, limit int) ([]AuditEvent, error)
+	VerifyAuditChain(ctx context.Context) (AuditChainReport, error)
 }
 
 var _ Repository = (*Store)(nil)

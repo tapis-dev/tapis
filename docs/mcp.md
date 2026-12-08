@@ -7,7 +7,8 @@ Tapis ships with a built-in, zero-dependency **Model Context Protocol (MCP)** st
 When AI agents parse PDFs and write directly to databases, silent math errors, duplicate invoices, or PII leaks are hard to prevent. Routing document workflows through `tapis mcp` enforces deterministic guardrails automatically:
 
 - **Deterministic validation before sync**: `approve_document` re-runs every L1 YAML rule, L2 Google CEL expression, and L3 compliance webhook. AI agents can never pass `force: true` to override failed checks.
-- **Policy sign-off protection**: Documents matching `routing.require_review_if` (such as high-value approvals or hazmat cargo) are blocked from agent approval by default and must be signed off by a human reviewer in Tapis Studio (unless you explicitly opt in with `--allow-policy-approval`).
+- **Policy sign-off & prompt-injection quarantine protection**: Documents matching `routing.require_review_if` (such as high-value approvals or hazmat cargo) or quarantined by the indirect prompt-injection scanner (`_security_flags`) are blocked from agent approval and return a structured JSON rejection payload (`allowed: false`, `blocked_by`, `required_role`, `suggested_action`, `review_url`, `validation_errors`) so agents escalate cleanly to a human reviewer in Tapis Studio.
+- **Tamper-evident audit chain verification**: Agents and compliance monitors can call `verify_audit_chain` (read-only safe) to verify the cryptographic SHA-256 hash chain (`prev_hash -> entry_hash`) covering every ingestion, quarantine, self-correction, approval, and delivery event.
 - **Automatic PII masking & secret redaction**: `compliance.pii_fields` are masked before returning data into LLM context, and `sink.dsn` / `sink.headers` / `raw_yaml` are redacted in `list_pipelines` and `get_document`.
 - **Safe local file ingestion**: `ingest_file` and `dry_run_pipeline` reject symlinks, special files, files outside allowed workspace directories (`internal/pathguard`), and files exceeding `25 MiB`.
 - **Optional `--read-only` mode**: Omit and block all mutating tools (`ingest_file`, `approve_document`, `reject_document`) and disable outbound webhook validators during `dry_run_pipeline` for audit or reporting agents.
@@ -69,7 +70,7 @@ Optional flags:
 }
 ```
 
-## Available Tools (12)
+## Available Tools (13)
 
 | Tool | Read-Only Safe | Description |
 | :--- | :---: | :--- |
@@ -82,9 +83,26 @@ Optional flags:
 | `list_vendor_rules` | Yes | List learned per-vendor human correction rules (Vendor Memory, PII masked) |
 | `export_pipeline` | Yes | Export synced records as `csv_flat` or `jsonl` (PII masked) |
 | `get_metrics` | Yes | Read STP auto-approved rate, pending review count, synced count, and AI spend |
+| `verify_audit_chain` | Yes | Cryptographically verify the SHA-256 hash-chained `audit_events` ledger for tampering |
 | `ingest_file` | No | Ingest a regular local file into a pipeline or `auto_route: true` (+ `split_pdf: true`) |
-| `approve_document` | No | Validate edited fields and sync a clean document (never force-overrides failed rules) |
+| `approve_document` | No | Validate edited fields and sync a clean document (returns structured JSON rejection on policy, prompt-injection, or validation blocks) |
 | `reject_document` | No | Reject a pending document with a required audit `reason` |
+
+### Structured Rejection Protocol
+
+When a mutating guardrail blocks an AI agent (such as `read_only_mode`, `prompt_injection_quarantined`, `approval_policy`, or `validation_rules`), `tapis mcp` returns `isError: true` with a structured JSON payload instead of an opaque error string:
+
+```json
+{
+  "allowed": false,
+  "blocked_by": "prompt_injection_quarantined",
+  "document_id": "doc_1234abcd",
+  "required_role": "human_reviewer",
+  "suggested_action": "request_human_review",
+  "review_url": "/?doc=doc_1234abcd",
+  "message": "document is quarantined for suspected indirect prompt injection; a human reviewer must inspect and approve it in Tapis Studio"
+}
+```
 
 ## Available MCP Resources (`resources/list`, `resources/templates/list`, `resources/read`)
 

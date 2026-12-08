@@ -122,6 +122,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/pipelines/{name}/export", s.handleExportPipeline)
 	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/sample", s.handleLoadSample)
 	s.mux.HandleFunc("POST /api/v1/compliance/purge-expired", s.handlePurgeExpired)
+	s.mux.HandleFunc("GET /api/v1/audit/verify", s.handleAuditVerify)
+	s.mux.HandleFunc("GET /api/v1/audit/events", s.handleAuditEvents)
 	s.mux.HandleFunc("GET /api/v1/documents", s.handleListDocuments)
 	s.mux.HandleFunc("GET /api/v1/documents/{id}", s.handleGetDocument)
 	s.mux.HandleFunc("GET /api/v1/documents/{id}/file", s.handleGetDocumentFile)
@@ -1213,6 +1215,42 @@ func (s *Server) handlePurgeExpired(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"purged_blobs": purged})
+}
+
+func (s *Server) handleAuditVerify(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	report, err := s.store.VerifyAuditChain(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	status := http.StatusOK
+	if !report.Valid {
+		status = http.StatusConflict
+	}
+	writeJSON(w, status, report)
+}
+
+func (s *Server) handleAuditEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	pipe := strings.TrimSpace(r.URL.Query().Get("pipeline"))
+	docID := strings.TrimSpace(r.URL.Query().Get("document_id"))
+	limit := 100
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 500 {
+			limit = n
+		}
+	}
+	events, err := s.store.ListAuditEvents(r.Context(), pipe, docID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
 
 func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {

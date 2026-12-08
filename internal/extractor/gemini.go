@@ -60,7 +60,7 @@ func (g *GeminiExtractor) Extract(ctx context.Context, doc plugin.RawDocument, s
 			},
 		})
 	} else {
-		parts = append(parts, map[string]any{"text": prepared.Text})
+		parts = append(parts, map[string]any{"text": WrapUntrustedDocument(doc.Filename, prepared.FormatLabel, prepared.Text)})
 	}
 
 	payload := map[string]any{

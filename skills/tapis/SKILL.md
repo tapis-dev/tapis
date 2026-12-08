@@ -35,11 +35,11 @@ If the user has connected `tapis mcp` as an MCP server, read live context throug
 ### Act via MCP Tools
 
 Read-only tools (available even with `--read-only`):
-- `list_pipelines`, `list_templates`, `validate_pipeline_yaml`, `dry_run_pipeline`, `list_documents`, `get_document`, `list_vendor_rules`, `export_pipeline`, `get_metrics`.
+- `list_pipelines`, `list_templates`, `validate_pipeline_yaml`, `dry_run_pipeline`, `list_documents`, `get_document`, `list_vendor_rules`, `export_pipeline`, `get_metrics`, `verify_audit_chain`.
 
 Mutating tools (omitted when `--read-only` is set):
 - `ingest_file`: Ingest a local regular file (`pipeline` or `auto_route: true`, optional `split_pdf: true`).
-- `approve_document`: Validate corrected fields and sync a clean document (`save_memory: true` only when the human explicitly wants to remember a recurring vendor convention).
+- `approve_document`: Validate corrected fields and sync a clean document (`save_memory: true` only when the human explicitly wants to remember a recurring vendor convention). When blocked by a policy trigger, prompt-injection quarantine, or deterministic validation error, inspect the returned structured JSON (`allowed: false`, `blocked_by`, `required_role`, `suggested_action`, `review_url`) and direct the human reviewer to Tapis Studio.
 - `reject_document`: Reject a pending document with a clear audit `reason`.
 
 ## Preferred Access Path 2: Local CLI & Sovereign Context Bundles
@@ -59,9 +59,10 @@ tapis test --fixture templates/fixtures/my-myinvois-full.json --pipeline ./my_in
 tapis context export --out ./tapis-context [--include-records]
 tapis context import --dir ./tapis-context [--dry-run]
 
-# Batch ingest local files or evaluate candidate AI models on golden documents
+# Batch ingest local files, evaluate candidate AI models, or verify audit chain integrity
 tapis ingest --auto --split --dir ./scans --concurrency 4
 tapis eval --pipeline supplier_invoices --provider demo
+tapis audit verify --db ./data/tapis.db
 ```
 
 ## Typical End-to-End Agent Workflow

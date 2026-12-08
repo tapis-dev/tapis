@@ -550,6 +550,32 @@ paths:
       responses:
         "200":
           description: Count of purged files
+  /api/v1/audit/verify:
+    get:
+      tags: [Settings]
+      summary: Cryptographically verify SHA-256 hash-chained audit ledger integrity (admin)
+      responses:
+        "200":
+          description: Audit chain verified intact
+        "409":
+          description: Audit chain tampering detected
+  /api/v1/audit/events:
+    get:
+      tags: [Settings]
+      summary: List recent SHA-256 hash-chained audit events (admin)
+      parameters:
+        - name: pipeline
+          in: query
+          schema: { type: string }
+        - name: document_id
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Hash-chained audit events list
 components:
   securitySchemes:
     bearerAuth:

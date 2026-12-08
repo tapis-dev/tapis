@@ -379,6 +379,14 @@ func (s *Server) toolDefinitions() []toolDefinition {
 				},
 			},
 		},
+		{
+			Name:        "verify_audit_chain",
+			Description: "Cryptographically verify the SHA-256 hash-chained audit ledger for tamper detection and compliance readiness.",
+			InputSchema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
 	}
 
 	if !s.opts.ReadOnly {
@@ -721,9 +729,21 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		}
 		return jsonOK(map[string]any{"split_count": len(docs), "documents": docs})
 
+	case "verify_audit_chain":
+		report, err := s.store.VerifyAuditChain(ctx)
+		if err != nil {
+			return errResult(err)
+		}
+		return jsonOK(report)
+
 	case "approve_document":
 		if s.opts.ReadOnly {
-			return errResult(errors.New("mcp server is running in --read-only mode"))
+			return structuredErrResult(map[string]any{
+				"allowed":          false,
+				"blocked_by":       "read_only_mode",
+				"reason":           "mcp server is running in --read-only mode",
+				"suggested_action": "Restart MCP server without --read-only or approve via Tapis Studio.",
+			})
 		}
 		var args struct {
 			DocumentID string         `json:"document_id"`
@@ -747,13 +767,49 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		if !ok {
 			return errResult(fmt.Errorf("pipeline %q not found", doc.PipelineName))
 		}
-		decision := engine.EvaluateApprovalPolicy(cfg, args.Data, false, engine.PolicyActor{
+		// Preserve internal security/QR metadata before policy evaluation so agents cannot strip _security_flags.
+		policyData := make(map[string]any, len(args.Data)+2)
+		for k, v := range args.Data {
+			policyData[k] = v
+		}
+		if latest, lErr := s.store.GetLatestExtraction(ctx, docID); lErr == nil && latest != nil {
+			for k, v := range latest.Data {
+				if strings.HasPrefix(k, "_") {
+					if _, exists := policyData[k]; !exists {
+						policyData[k] = v
+					}
+				}
+			}
+		}
+		for k, v := range doc.FinalData {
+			if strings.HasPrefix(k, "_") {
+				if _, exists := policyData[k]; !exists {
+					policyData[k] = v
+				}
+			}
+		}
+		decision := engine.EvaluateApprovalPolicy(cfg, policyData, false, engine.PolicyActor{
 			Channel:             "mcp",
 			Role:                "agent",
 			AllowPolicyApproval: s.opts.AllowPolicyApproval,
 		})
 		if !decision.Allowed {
-			return errResult(errors.New(decision.Reason))
+			reqRole := "manager_or_admin"
+			action := "Escalate to a human reviewer in Tapis Studio to inspect and approve this document."
+			if decision.Code == "prompt_injection_quarantined" {
+				reqRole = "human_reviewer"
+				action = "Quarantined for suspected prompt injection. A human reviewer must inspect the source document in Tapis Studio."
+			}
+			return structuredErrResult(map[string]any{
+				"allowed":          false,
+				"blocked_by":       decision.Code,
+				"document_id":      docID,
+				"pipeline":         doc.PipelineName,
+				"reason":           decision.Reason,
+				"required_role":    reqRole,
+				"suggested_action": action,
+				"review_url":       "/?doc=" + docID,
+			})
 		}
 		reviewer := strings.TrimSpace(args.Reviewer)
 		if reviewer == "" {
@@ -767,6 +823,20 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 			SaveMemory: args.SaveMemory,
 		})
 		if err != nil {
+			var vErr *engine.ValidationFailedError
+			if errors.As(err, &vErr) {
+				return structuredErrResult(map[string]any{
+					"allowed":           false,
+					"blocked_by":        "validation_rules",
+					"document_id":       docID,
+					"pipeline":          doc.PipelineName,
+					"reason":            err.Error(),
+					"validation_errors": vErr.Errors,
+					"required_role":     "manager_or_admin",
+					"suggested_action":  "Fix the failing fields to satisfy deterministic validators or escalate to a human reviewer in Tapis Studio.",
+					"review_url":        "/?doc=" + docID,
+				})
+			}
 			return errResult(err)
 		}
 		redactDetail(detail)
@@ -885,6 +955,14 @@ func textOK(text string) toolCallResult {
 func errResult(err error) toolCallResult {
 	return toolCallResult{
 		Content: []toolContent{{Type: "text", Text: err.Error()}},
+		IsError: true,
+	}
+}
+
+func structuredErrResult(payload any) toolCallResult {
+	b, _ := json.MarshalIndent(payload, "", "  ")
+	return toolCallResult{
+		Content: []toolContent{{Type: "text", Text: string(b)}},
 		IsError: true,
 	}
 }

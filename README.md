@@ -63,7 +63,7 @@ Standard SaaS ERPs only handle generic invoices inside their own cloud. Tapis is
 | **Keyboard-first Visual HITL Review Studio** | Paid per-seat SaaS | None | None | **Built-in (`EN / 中文 / BM`, X-Ray bbox, 1-click fix)** |
 | **Per-vendor correction memory flywheel** | Locked inside SaaS | None | None | **Local SQLite + portable JSON/Markdown rules** |
 | **Model independence & offline air-gap** | Vendor-locked | API-locked | Manual wiring, no evals | **BYOK (Gemini/Claude/OpenAI/Ollama) + `tapis eval`** |
-| **Interoperable Agent Context (zero cloud login)** | Cloud login gate | No context layer | Proprietary JSON | **MCP (12 tools + `tapis://` resources) + `context` bundles + `SKILL.md`** |
+| **Interoperable Agent Context (zero cloud login)** | Cloud login gate | No context layer | Proprietary JSON | **MCP (13 tools + `tapis://` resources) + `context` bundles + `SKILL.md`** |
 
 ## Reproducible Guardrail Benchmark (`make bench`)
 
@@ -88,6 +88,9 @@ Run `make bench` (zero API keys required) to reproduce all **24 hard-document sc
 - **Declarative Normalizers, QR Decoding & Multi-Page PDF Splitting**: Built-in post-extraction field normalizers (`date_dmy_to_iso`, `currency_code`, `number_clean`, `round2`, `round_5sen`, `trim`, `uppercase`), pure-Go QR code decoding (`_qr_codes` + CEL `qr_contains` with 25 MP decompression guard), pipeline-level `extractor.instructions`, and pure-Go multi-page copier PDF splitting (`split_pdf_pages` / `?split=true`).
 - **Declarative Auto-Router & Messaging Webhooks**: Route mixed incoming documents automatically via YAML `routing.match_keywords` (`POST /api/v1/route/ingest`, `tapis ingest --auto`), plus verified Telegram Bot and WhatsApp Cloud API inbound webhooks alongside Email IMAP (`UID BODY.PEEK[]`), AWS SigV4 S3, and folder watchers.
 - **Enterprise Governance, RBAC, Dry-Run & Alerts**: In-memory **Test Preview Sandbox** inside Workflow Studio (`POST /api/v1/pipelines/dry-run`), optional single-token (`TAPIS_AUTH_TOKEN`) or multi-user RBAC (`TAPIS_USERS` with `admin` / `manager` / `clerk` tiered approvals & `422` Exception Override flow), GDPR/PDPA controls (`compliance.retention_days` auto-shredding, `pii_fields` masking, full-egress `local_only` blocker), AES-256-GCM at-rest key encryption (`TAPIS_MASTER_KEY`), Master+Detail `csv_flat` accounting export with CSV formula-injection protection, and Slack / MS Teams / JSON alert webhooks.
+- **Indirect Prompt-Injection Scanner & Data/Control Plane Isolation (`internal/extractor/prompt_guard.go`)**: Automatically scans untrusted documents for hidden HTML/CSS smuggling (`display:none`, `opacity:0`, `font-size:0`), instruction-override/approval-bypass attacks, and invisible zero-width/Unicode Tag steganography; wraps untrusted document text in randomized nonce-bounded `<untrusted_document_data>` blocks across Gemini, Anthropic, and OpenAI-compatible adapters; automatically quarantines flagged documents into `NEEDS_REVIEW` (`_security_flags`) and blocks AI agents from approving them via MCP.
+- **Deterministic Error-Feedback Self-Correction Loop (`internal/engine/orchestrator.go`)**: When a real VLM fails deterministic L1/L2/L3 validation on attempt 1 (e.g. a `$0.01` subtotal/tax misread), Tapis feeds the exact failed rule names, fields, and messages back into the VLM (`SELF-CORRECTION FEEDBACK FROM DETERMINISTIC VALIDATOR`) for a single targeted repair pass (escalating to `fallback_model` when configured, or repairing on the same model), turning near-misses into verified Straight-Through Processing automatically.
+- **Tamper-Evident SHA-256 Hash-Chained Audit Ledger & Structured MCP Rejections (`internal/store/audit.go`, `tapis audit`)**: Every ingestion, prompt-injection quarantine, self-correction pass, approval, override, rejection, and delivery is appended to a sequential SHA-256 hash chain (`prev_hash -> entry_hash`) verifiable via `tapis audit verify`, `tapis audit list`, `GET /api/v1/audit/verify` (`409 Conflict` on tampering), and the `verify_audit_chain` MCP tool. Blocked MCP approvals return structured machine-readable JSON (`allowed: false`, `blocked_by`, `required_role`, `suggested_action`, `review_url`, `validation_errors`) so downstream agents escalate cleanly to human reviewers.
 - **24 Built-in LLM & Vision Providers + Live Model Discovery ([`docs/providers.md`](docs/providers.md))**: Native multimodal PDF/image adapters for **Google Gemini** (`gemini-3.5-flash-lite` -> `gemini-3.8-flash`) and **Anthropic Claude** (`claude-haiku-5-5` -> `claude-sonnet-5-5`), plus zero-config presets for **OpenAI** (`gpt-6-luna` -> `gpt-6.1-terra`), **Azure OpenAI / AI Foundry**, **OpenRouter**, **LiteLLM Proxy** (AWS Bedrock / GCP Vertex AI), **Mistral AI**, **Alibaba Qwen (DashScope)**, **Zhipu AI (GLM)**, **Moonshot AI (Kimi)**, **BytePlus / Volcengine Ark**, **DeepSeek**, **xAI Grok**, **Groq**, **SiliconFlow**, **Together AI**, **Fireworks AI**, **NVIDIA NIM**, **Ollama** (`qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`, `minicpm-v:8b`), **LM Studio**, **vLLM / SGLang**, **llama.cpp Server**, custom OpenAI-compatible endpoints, and zero-key `demo` mode, with 1-click **Fetch Live Models** (`POST /api/v1/settings/models`), `tapis providers` CLI, and `fallback_model` auto-escalation.
 
 ## Quickstart (30 Seconds, Zero API Key Required)
@@ -197,12 +200,14 @@ tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-3.8-fl
 tapis mcp [--db ./data/tapis.db] [--pipeline ./pipeline.yaml] [--read-only]
 tapis context export --out ./tapis-context [--include-records]
 tapis context import --dir ./tapis-context [--dry-run]
+tapis audit verify [--db ./data/tapis.db] [--json]
+tapis audit list [--db ./data/tapis.db] [--document <id>] [--limit 50] [--json]
 tapis version
 ```
 
 ## SDKs, MCP Server, OpenAPI & Documentation
 
-- **Model Context Protocol (MCP) Server (`tapis mcp`)**: Zero-dependency stdio JSON-RPC server exposing 12 deterministic tools (including `list_vendor_rules`) and standard `tapis://` MCP `resources` for Claude Desktop, Cursor, Antigravity, and AI agents with automatic PII masking and policy guardrails: [`docs/mcp.md`](docs/mcp.md)
+- **Model Context Protocol (MCP) Server (`tapis mcp`)**: Zero-dependency stdio JSON-RPC server exposing 13 deterministic tools (including `list_vendor_rules` and `verify_audit_chain`) and standard `tapis://` MCP `resources` for Claude Desktop, Cursor, Antigravity, and AI agents with automatic PII masking, structured JSON policy rejections, and prompt-injection quarantine guardrails: [`docs/mcp.md`](docs/mcp.md)
 - **Sovereign Interoperable Context & Portable Agent Skill**: Export/import all pipelines and learned vendor rules as Git-friendly plain text (`tapis context export` / `import`), plus a reusable end-user Agent Skill at [`skills/tapis/SKILL.md`](skills/tapis/SKILL.md): [`docs/interoperable-context.md`](docs/interoperable-context.md)
 - **TypeScript / JavaScript SDK** (zero dependencies, `Bearer` + multi-user RBAC auth, typed `TapisError`): [`sdk/typescript/`](sdk/typescript/)
 - **Python SDK** (zero dependencies, `Bearer` + multi-user RBAC auth, typed `TapisAPIError`): [`sdk/python/`](sdk/python/)
@@ -306,7 +311,7 @@ internal/eval/        Golden dataset regression runner (accuracy, validator pass
 internal/engine/      Document state machine + Vendor Learning Rules Flywheel + Compliance controls
 internal/api/         REST API server, RBAC/Auth, SSE live stream, OpenAPI 3.1 schema, health & metrics
 internal/ctxbundle/   Sovereign plain-text context bundle exporter & idempotent importer (YAML + JSON + Markdown)
-internal/mcp/         Zero-dependency Model Context Protocol (MCP) stdio server (12 tools + tapis:// resources)
+internal/mcp/         Zero-dependency Model Context Protocol (MCP) stdio server (13 tools + tapis:// resources)
 internal/webui/       Go embed wrapper serving the code-split Acid-Swiss React Review Studio
 skills/tapis/         Portable end-user Agent Skill (SKILL.md) for any Agent Skills-compatible client
 web/                  React + Vite + TypeScript Visual HITL Review Studio (EN / 中文 / BM)

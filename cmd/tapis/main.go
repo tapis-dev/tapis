@@ -91,6 +91,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "tapis context: %v\n", err)
 			os.Exit(1)
 		}
+	case "audit":
+		if err := runAudit(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "tapis audit: %v\n", err)
+			os.Exit(1)
+		}
 	case "version", "-v", "--version":
 		fmt.Printf("tapis %s (tapis.dev)\n", version)
 	case "help", "-h", "--help":
@@ -116,6 +121,7 @@ Usage:
   tapis eval [flags]        Run golden-dataset regression eval against approved documents
   tapis mcp [flags]         Start zero-dependency Model Context Protocol (MCP) stdio server for AI agents
   tapis context <cmd>       Export or import plain-text sovereign context bundles (pipelines + vendor rules)
+  tapis audit <cmd>         Verify SHA-256 hash-chained audit ledger (verify) or inspect entries (list)
   tapis version             Print version information
 
 Examples:
@@ -126,7 +132,8 @@ Examples:
   tapis ingest --pipeline supplier_invoices --dir ./invoices --concurrency 4
   tapis eval --pipeline supplier_invoices --provider demo
   tapis context export --out ./tapis-context
-  tapis context import --dir ./tapis-context`)
+  tapis context import --dir ./tapis-context
+  tapis audit verify --db ./data/tapis.db`)
 }
 
 type stringSliceFlag []string
@@ -952,4 +959,77 @@ func runProviders(args []string) error {
 	}
 	fmt.Printf("\nTotal: %d providers. Use `tapis providers --json` for full model IDs, context windows, and pricing.\n", len(filtered))
 	return nil
+}
+
+func runAudit(args []string) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println(`Usage:
+  tapis audit verify [--db ./data/tapis.db] [--json]
+  tapis audit list   [--db ./data/tapis.db] [--pipeline NAME] [--doc ID] [--limit 50] [--json]`)
+		return nil
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("audit "+sub, flag.ContinueOnError)
+	dbPath := fs.String("db", "./data/tapis.db", "SQLite database path")
+	pipelineFilter := fs.String("pipeline", "", "Filter by pipeline name (list only)")
+	docFilter := fs.String("doc", "", "Filter by document ID (list only)")
+	limit := fs.Int("limit", 50, "Max events to return (list only)")
+	jsonOut := fs.Bool("json", false, "Output JSON")
+	if help, err := parseFlags(fs, args[1:]); err != nil {
+		return err
+	} else if help {
+		return nil
+	}
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		return fmt.Errorf("open db %s: %w", *dbPath, err)
+	}
+	defer st.Close()
+
+	switch sub {
+	case "verify":
+		report, err := st.VerifyAuditChain(context.Background())
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(report)
+		} else if report.Valid {
+			fmt.Printf("AUDIT CHAIN OK: %d event(s) verified intact (head=%s)\n", report.TotalEvents, report.HeadHash)
+		} else {
+			fmt.Printf("AUDIT CHAIN TAMPERED: %s (seq=%d id=%s)\n", report.FailureReason, report.FirstTamperedSeq, report.FirstTamperedID)
+		}
+		if !report.Valid {
+			return fmt.Errorf("audit chain integrity check failed: %s", report.FailureReason)
+		}
+		return nil
+
+	case "list":
+		events, err := st.ListAuditEvents(context.Background(), *pipelineFilter, *docFilter, *limit)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(map[string]any{"events": events})
+		}
+		fmt.Printf("%-5s %-28s %-18s %-14s %-12s %s\n", "SEQ", "ACTION", "PIPELINE", "ACTOR", "HASH", "CREATED_AT")
+		fmt.Println(strings.Repeat("-", 104))
+		for _, ev := range events {
+			shortHash := ev.EntryHash
+			if len(shortHash) > 10 {
+				shortHash = shortHash[:10]
+			}
+			fmt.Printf("%-5d %-28s %-18s %-14s %-12s %s\n", ev.Seq, ev.Action, ev.PipelineName, ev.Actor, shortHash, ev.CreatedAt)
+		}
+		fmt.Printf("\nTotal shown: %d event(s).\n", len(events))
+		return nil
+
+	default:
+		return fmt.Errorf("unknown audit subcommand %q (use verify or list)", sub)
+	}
 }

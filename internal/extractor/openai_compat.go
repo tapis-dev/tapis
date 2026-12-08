@@ -140,18 +140,18 @@ func buildUserContent(ctx context.Context, doc plugin.RawDocument) (any, error) 
 				if extraText := extractPDFText(prepared.Bytes); extraText != "" {
 					parts = append(parts, map[string]any{
 						"type": "text",
-						"text": "Additional text extracted across all PDF pages (including pages beyond rasterized cap):\n\n" + truncateUTF8(extraText, maxConvertedTextBytes),
+						"text": WrapUntrustedDocument(doc.Filename, "PDF remaining pages text", truncateUTF8(extraText, maxConvertedTextBytes)),
 					})
 				}
 			}
 			return parts, nil
 		}
 		if text := extractPDFText(prepared.Bytes); text != "" {
-			return fmt.Sprintf("Extract all schema fields from PDF document %q (text extracted from PDF content streams):\n\n%s", doc.Filename, text), nil
+			return WrapUntrustedDocument(doc.Filename, "PDF text stream", text), nil
 		}
 		return nil, fmt.Errorf("scanned PDF %q has no selectable text and pdftoppm is unavailable; install poppler-utils or use Gemini/Anthropic", doc.Filename)
 	}
-	return fmt.Sprintf("Extract all schema fields from document %q (%s):\n\n%s", doc.Filename, prepared.FormatLabel, prepared.Text), nil
+	return WrapUntrustedDocument(doc.Filename, prepared.FormatLabel, prepared.Text), nil
 }
 
 func (e *OpenAICompatExtractor) postChatCompletion(ctx context.Context, payload map[string]any) ([]byte, error) {
