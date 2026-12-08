@@ -1,4 +1,4 @@
-.PHONY: all build build-web build-go check-copy check-sdk test race vet check up clean
+.PHONY: all build build-web build-go check-copy check-sdk bench test race vet check up clean
 
 BINARY := bin/tapis
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
@@ -13,8 +13,12 @@ check-sdk:
 	./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json --noEmit
 	./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json
 	node --test sdk/typescript/index.test.mjs
+	node --test examples/integrations/xero-webhook/bridge.test.mjs
 	python3 -m py_compile sdk/python/tapis_sdk.py
 	python3 -m unittest discover -s sdk/python -p "test_*.py" -v
+
+bench:
+	go run ./benchmarks/cmd/bench
 
 build-web:
 	cd web && pnpm install --frozen-lockfile || pnpm install

@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=../../../schemas/pipeline.schema.json
+pipeline: xero_ap_invoices
+version: 1
+description: "Validated AP invoices synced as Xero ACCPAY Draft Bills via HMAC-SHA256 webhook bridge"
+
+source:
+  type: upload
+
+extractor:
+  provider: auto
+  model: gemini-2.5-flash
+  fallback_model: gemini-2.5-pro
+  use_vendor_memory: true
+
+schema:
+  vendor_name:
+    type: string
+    required: true
+    normalize: [trim]
+  invoice_number:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  invoice_date:
+    type: date
+    required: true
+    normalize: [date_dmy_to_iso]
+  due_date:
+    type: date
+    normalize: [date_dmy_to_iso]
+  currency:
+    type: string
+    required: true
+    default: "USD"
+    enum: ["USD", "MYR", "SGD", "EUR", "GBP", "AUD"]
+    normalize: [currency_code]
+  subtotal:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  tax:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+  total:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  line_items:
+    type: array
+    items:
+      description: { type: string, normalize: [trim] }
+      qty: { type: number, normalize: [number_clean] }
+      unit_price: { type: number, normalize: [number_clean, round2] }
+      amount: { type: number, normalize: [number_clean, round2] }
+
+validators:
+  - name: line_items_sum_subtotal
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: subtotal
+    tolerance: 0.02
+    message: "Line items must sum to subtotal before syncing to Xero"
+
+  - name: subtotal_plus_tax_equals_total
+    type: add_match
+    left_fields: [subtotal, tax]
+    target_field: total
+    tolerance: 0.02
+    message: "Subtotal + tax must equal grand total before syncing to Xero"
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+  require_review_if:
+    - field: total
+      op: gte
+      value: 10000
+      message: "Bills >= 10,000 require finance manager approval before posting to Xero"
+
+sink:
+  type: webhook
+  url: "http://xero-bridge:8095/tapis/webhook"
+  secret_env: TAPIS_XERO_WEBHOOK_SECRET
+  idempotency_key: "{{ vendor_name }}::{{ invoice_number }}"

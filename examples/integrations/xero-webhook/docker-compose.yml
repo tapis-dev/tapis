@@ -1,0 +1,49 @@
+services:
+  xero-bridge:
+    image: node:22-alpine
+    working_dir: /app
+    volumes:
+      - ./bridge.mjs:/app/bridge.mjs:ro
+    command: ["node", "/app/bridge.mjs"]
+    environment:
+      PORT: "8095"
+      TAPIS_XERO_WEBHOOK_SECRET: "${TAPIS_XERO_WEBHOOK_SECRET:-dev-xero-bridge-secret}"
+      XERO_DRY_RUN: "${XERO_DRY_RUN:-true}"
+      XERO_ACCESS_TOKEN: "${XERO_ACCESS_TOKEN:-}"
+      XERO_TENANT_ID: "${XERO_TENANT_ID:-}"
+      XERO_DEFAULT_ACCOUNT_CODE: "${XERO_DEFAULT_ACCOUNT_CODE:-400}"
+    ports:
+      - "127.0.0.1:8095:8095"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  tapis:
+    build:
+      context: ../../..
+    depends_on:
+      - xero-bridge
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./pipeline.yaml:/app/pipelines/xero_ap_invoices.yaml:ro
+      - tapis_xero_data:/data
+    environment:
+      TAPIS_XERO_WEBHOOK_SECRET: "${TAPIS_XERO_WEBHOOK_SECRET:-dev-xero-bridge-secret}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      TAPIS_API_KEY: "${TAPIS_API_KEY:-}"
+    command:
+      - "up"
+      - "--addr=:8080"
+      - "--db=/data/tapis.db"
+      - "--data-dir=/data"
+      - "--pipeline=/app/pipelines/xero_ap_invoices.yaml"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  tapis_xero_data:

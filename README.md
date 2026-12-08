@@ -39,6 +39,28 @@
         +--------------------------------------------------+
 ```
 
+## How Tapis Compares
+
+| Capability | Cloud OCR SaaS (Rossum / Mindee) | Document Parse APIs (LlamaParse / Reducto) | Workflow Glue (`n8n` + LLM) | **Tapis** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Deterministic math, tax & 3-way match guardrails** | Partial templates, costly customization | None (text/JSON only) | Fragile hand-wired nodes | **3-layer engine (L1 YAML + L2 CEL + L3 Webhook)** |
+| **Keyboard-first Visual HITL Review Studio** | Paid per-seat SaaS | None | None | **Built-in (`EN / 中文 / BM`, X-Ray bbox, 1-click fix)** |
+| **Per-vendor correction memory flywheel** | Locked inside SaaS | None | None | **Local SQLite + portable JSON/Markdown rules** |
+| **Model independence & offline air-gap** | Vendor-locked | API-locked | Manual wiring, no evals | **BYOK (Gemini/Claude/OpenAI/Ollama) + `tapis eval`** |
+| **Interoperable Agent Context (zero cloud login)** | Cloud login gate | No context layer | Proprietary JSON | **MCP (12 tools + `tapis://` resources) + `context` bundles + `SKILL.md`** |
+
+## Reproducible Guardrail Benchmark (`make bench`)
+
+Run `make bench` (zero API keys required) to reproduce all **24 hard-document scenarios** across global, APAC, EU, and logistics templates ([`benchmarks/README.md`](benchmarks/README.md)):
+
+| Metric | Raw High-Confidence VLM -> DB | **Tapis Guardrails** |
+| :--- | :---: | :---: |
+| **Dirty-Record Leakage** (math errors, wrong SST/GST/VAT, spoofed QR, bad IBAN, duplicates, 3-way overbills) | `13 / 13` (`100.0%` leaked) | **`0 / 13` (`0.0%` leaked)** |
+| **Policy Sign-Off Enforced** (`>= SGD 10k` high-value, IMDG hazmat cargo) | `0 / 2` | **`2 / 2` (`100%` held for human review)** |
+| **Regional Normalization Recovery** (Malay/ordinal dates, `MYR (RM)`, 5-sen rounding) | Manual cleanup | **`4 / 4` (`100%` auto-normalized)** |
+| **Clean Straight-Through STP** (zero false positives) | `9 / 9` | **`9 / 9` (`100%` auto-approved)** |
+| **Deterministic Guardrail Latency Overhead** | N/A | **`~42 us` avg / `< 0.1 ms` p95 per doc** |
+
 ## Why Tapis?
 
 - **3-layer deterministic compliance (L1 YAML + L2 Google CEL + L3 Compliance Webhooks)**: Catch a `$0.01` subtotal mismatch, invalid regional tax rate (`ratio_in`), mixed per-line tax totals (`sum_product`), bad SEPA IBAN check digits (`iban_valid`), Luhn digits (`luhn_valid`), external VIES/ERP API checks (`type: webhook`), or high-value sign-off triggers (`routing.require_review_if`) before dirty data ever touches your database.
@@ -51,22 +73,27 @@
 - **Enterprise Governance, RBAC, Dry-Run & Alerts**: In-memory **Test Preview Sandbox** inside Workflow Studio (`POST /api/v1/pipelines/dry-run`), optional single-token (`TAPIS_AUTH_TOKEN`) or multi-user RBAC (`TAPIS_USERS` with `admin` / `manager` / `clerk` tiered approvals & `422` Exception Override flow), GDPR/PDPA controls (`compliance.retention_days` auto-shredding, `pii_fields` masking, full-egress `local_only` blocker), AES-256-GCM at-rest key encryption (`TAPIS_MASTER_KEY`), Master+Detail `csv_flat` accounting export with CSV formula-injection protection, and Slack / MS Teams / JSON alert webhooks.
 - **Native multimodal BYOK extractors**: Built-in adapters for **Google Gemini** (`x-goog-api-key` header auth, Gemini 2.5 thinking-part filtering), **Anthropic Claude** (native PDF/image), **OpenAI-compatible** (OpenAI, OpenRouter, Ollama, vLLM, with automatic `pdftoppm` PDF rasterization + hardened pure-Go PDF text-stream fallback), exponential-backoff retries, zero-API-key Demo extractor, and `fallback_model` auto-escalation.
 
-## Quickstart (30 Seconds)
+## Quickstart (30 Seconds, Zero API Key Required)
 
-### Option 1: Run from source (Go 1.24+ & pnpm)
+### Option 1: Docker Compose (Fastest, zero Go/Node install, `poppler-utils` preinstalled)
 
 ```bash
-git clone https://github.com/tapis-dev/tapis.git
-cd tapis
+git clone https://github.com/tapis-dev/tapis.git && cd tapis
+docker compose up --build
+```
+
+Open **http://127.0.0.1:8080** in your browser and click **"Load Sample"** in the top bar (or drag-and-drop any PDF/PNG/JPG) to watch Tapis extract fields, catch a deterministic math discrepancy, highlight bounding boxes in X-Ray mode, save your fix into Vendor Memory, and sync idempotently to the sink.
+
+Want a public self-resetting sandbox (e.g. `demo.tapis.dev` on Fly.io or Railway)? See [`examples/demo-sandbox/`](examples/demo-sandbox/).
+
+### Option 2: Build single binary from source (Go 1.24+ & pnpm)
+
+```bash
 make build
 ./bin/tapis up --pipeline examples/pipelines/supplier_invoices.yaml
 ```
 
-Open **http://localhost:8080** in your browser.
-
-No API key is required to try it out: click **"Load Sample"** in the top bar (or drag-and-drop any PDF/PNG/JPG) to watch Tapis extract fields, catch a deterministic math discrepancy, highlight bounding boxes in X-Ray mode, save your fix into Vendor Memory, and sync idempotently to the sink.
-
-### Option 2: Scaffold from the Embedded Global Template Registry
+### Option 3: Scaffold from the Embedded Global Template Registry
 
 ```bash
 # List all built-in global, APAC, EU, and logistics templates
@@ -93,12 +120,6 @@ Built-in templates (also installable with 1 click in **YAML Pipeline Studio -> W
 | `apac/my-sg-3way-invoice` | APAC | 3-Way Match AP Invoice demonstrating cross-document `lookup` against PO & DO |
 | `eu/eu-vat-invoice` | EU | EU VAT ID regex, `reverse_charge` boolean, standard EU VAT band `ratio_in` check |
 | `logistics/bill-of-lading` | Logistics | Ocean B/L with dynamic `containers` table, `freight_terms` enum, hazmat review trigger |
-
-### Option 3: Docker Compose (with `poppler-utils` preinstalled)
-
-```bash
-docker compose up --build
-```
 
 ### Option 4: Enable a Real VLM (BYOK) & Optional Self-Hosted Auth Lock
 
@@ -156,7 +177,8 @@ tapis version
   - [Self-Hosting & Security Guide](docs/self-hosting.md)
   - [Architecture Overview](docs/architecture.md)
   - [UX Copy Guidelines & Guardrail Linter](docs/ux-copy-guidelines.md) (`pnpm check:copy`)
-- **Ready-to-Run Integration Stacks**: [`examples/integrations/`](examples/integrations/) (PostgreSQL ACID stack, 100% air-gapped Ollama offline stack, and TS/Python batch SDK scripts)
+- **Reproducible Benchmark Pack**: [`benchmarks/`](benchmarks/) (`make bench`: 24 hard-document scenarios proving 0% dirty-record leakage vs 100% raw confidence-only VLM leakage at `< 0.1 ms` overhead)
+- **Ready-to-Run Integration & Demo Stacks**: [`examples/integrations/`](examples/integrations/) (PostgreSQL ACID stack, 100% air-gapped Ollama offline stack, Xero HMAC webhook bridge, TS/Python batch SDK scripts) and [`examples/demo-sandbox/`](examples/demo-sandbox/) (public zero-egress hourly-reset sandbox)
 - **Homebrew Formula**: [`packaging/homebrew/tapis.rb`](packaging/homebrew/tapis.rb)
 
 ## Declarative Pipeline YAML

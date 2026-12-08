@@ -1,0 +1,24 @@
+# Ready-to-deploy Fly.io config for a public Tapis sandbox (e.g. demo.tapis.dev)
+# Run from the repository root:
+#   fly launch --config examples/demo-sandbox/fly.toml --dockerfile examples/demo-sandbox/Dockerfile
+
+app = "tapis-demo-sandbox"
+primary_region = "sin"
+
+[build]
+  dockerfile = "examples/demo-sandbox/Dockerfile"
+
+[env]
+  PORT = "8080"
+  DEMO_RESET_INTERVAL_SECONDS = "3600"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
