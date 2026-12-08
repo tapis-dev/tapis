@@ -179,55 +179,102 @@ func (e *Engine) ListPipelines() []*pipeline.Config {
 	return out
 }
 
-// SelectExtractor resolves the active ExtractorPlugin honoring persisted runtime BYOK settings.
+// SelectExtractor resolves the active ExtractorPlugin honoring persisted runtime BYOK settings,
+// provider presets (OpenAI, OpenRouter, Mistral, DashScope/Qwen, DeepSeek, xAI, Groq, Ollama, LM Studio, vLLM),
+// and environment credentials.
 func (e *Engine) SelectExtractor(ctx context.Context, cfg *pipeline.Config, overrideProvider, overrideModel string) (plugin.ExtractorPlugin, string) {
 	rt, _ := e.store.GetSettings(ctx)
 
-	provider := firstNonEmpty(overrideProvider, cfg.Extractor.Provider)
-	if provider == "auto" && strings.TrimSpace(rt.DefaultProvider) != "" {
-		provider = rt.DefaultProvider
+	provider := extractor.CanonicalProviderID(firstNonEmpty(overrideProvider, cfg.Extractor.Provider))
+	if (provider == "" || provider == "auto") && strings.TrimSpace(rt.DefaultProvider) != "" {
+		provider = extractor.CanonicalProviderID(rt.DefaultProvider)
 	}
 	model := firstNonEmpty(overrideModel, rt.APIModel, e.opts.APIModel, cfg.Extractor.Model)
 	apiBase := firstNonEmpty(rt.APIBase, e.opts.APIBase)
 	apiKey := firstNonEmpty(rt.APIKey, e.opts.APIKey)
-	geminiKey := firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), apiKey)
+	geminiKey := firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY"), apiKey)
 	anthropicKey := firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY"), apiKey)
 
-	switch provider {
-	case "demo":
-		return extractor.NewDemo(), "tapis-demo-v1"
-	case "gemini":
-		if model == "" || strings.HasPrefix(model, "gpt-") {
-			model = "gemini-2.5-flash"
-		}
-		return extractor.NewGemini(apiBase, geminiKey, model), model
-	case "anthropic":
-		if model == "" || strings.HasPrefix(model, "gpt-") {
-			model = "claude-sonnet-4-5"
-		}
-		return extractor.NewAnthropic(apiBase, anthropicKey, model), model
-	case "openai_compat":
-		return extractor.NewOpenAICompat(apiBase, apiKey, model), model
-	default: // "auto"
-		if strings.TrimSpace(rt.GeminiKey) != "" || strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
-			gmModel := model
-			if gmModel == "" || strings.HasPrefix(gmModel, "gpt-") {
-				gmModel = "gemini-2.5-flash"
+	if spec, ok := extractor.LookupProvider(provider); ok {
+		switch spec.Protocol {
+		case "demo":
+			return extractor.NewDemo(), "tapis-demo-v1"
+		case "gemini":
+			if model == "" || strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "claude-") {
+				model = spec.DefaultModel
 			}
-			return extractor.NewGemini("", firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), gmModel), gmModel
-		}
-		if strings.TrimSpace(rt.AnthropicKey) != "" || strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
-			antModel := model
-			if antModel == "" || strings.HasPrefix(antModel, "gpt-") {
-				antModel = "claude-sonnet-4-5"
+			return extractor.NewGemini(apiBase, geminiKey, model), model
+		case "anthropic":
+			if model == "" || strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "gemini-") {
+				model = spec.DefaultModel
 			}
-			return extractor.NewAnthropic("", firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), antModel), antModel
+			return extractor.NewAnthropic(apiBase, anthropicKey, model), model
+		default: // openai_compat and all curated presets (openai, openrouter, mistral, dashscope, ollama, etc.)
+			resolvedBase := firstNonEmpty(apiBase, spec.DefaultBaseURL)
+			envKeyVal := ""
+			if spec.EnvKey != "" {
+				envKeyVal = os.Getenv(spec.EnvKey)
+			}
+			resolvedKey := firstNonEmpty(apiKey, envKeyVal)
+			resolvedModel := model
+			if resolvedModel == "" || (spec.ID != "openai_compat" && spec.ID != "openrouter" && strings.HasPrefix(resolvedModel, "gemini-")) {
+				resolvedModel = spec.DefaultModel
+			}
+			return extractor.NewOpenAICompat(resolvedBase, resolvedKey, resolvedModel), resolvedModel
 		}
-		if strings.TrimSpace(apiKey) != "" {
-			return extractor.NewOpenAICompat(apiBase, apiKey, model), model
-		}
-		return extractor.NewDemo(), "tapis-demo-v1"
 	}
+
+	// "auto": prefer explicitly configured native/Tapis credentials (never silently hijack
+	// unrelated host env vars like OPENAI_API_KEY unless that provider is explicitly selected).
+	if strings.TrimSpace(rt.GeminiKey) != "" || strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
+		gmModel := model
+		if gmModel == "" || strings.HasPrefix(gmModel, "gpt-") || strings.HasPrefix(gmModel, "claude-") {
+			gmModel = "gemini-3.8-flash"
+		}
+		return extractor.NewGemini("", firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), gmModel), gmModel
+	}
+	if strings.TrimSpace(rt.AnthropicKey) != "" || strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
+		antModel := model
+		if antModel == "" || strings.HasPrefix(antModel, "gpt-") || strings.HasPrefix(antModel, "gemini-") {
+			antModel = "claude-sonnet-5-5"
+		}
+		return extractor.NewAnthropic("", firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), antModel), antModel
+	}
+	if strings.TrimSpace(apiKey) != "" {
+		oaiModel := firstNonEmpty(model, "gpt-6.1-terra")
+		return extractor.NewOpenAICompat(apiBase, apiKey, oaiModel), oaiModel
+	}
+	return extractor.NewDemo(), "tapis-demo-v1"
+}
+
+// ResolveProviderCredentials resolves effective baseURL and API key for live model discovery.
+func (e *Engine) ResolveProviderCredentials(ctx context.Context, providerID, overrideBase, overrideKey string) (spec extractor.ProviderSpec, baseURL, apiKey string) {
+	rt, _ := e.store.GetSettings(ctx)
+	canon := extractor.CanonicalProviderID(providerID)
+	if canon == "" || canon == "auto" {
+		canon = extractor.CanonicalProviderID(rt.DefaultProvider)
+	}
+	var ok bool
+	spec, ok = extractor.LookupProvider(canon)
+	if !ok {
+		spec, _ = extractor.LookupProvider("openai_compat")
+	}
+	baseURL = firstNonEmpty(overrideBase, rt.APIBase, e.opts.APIBase, spec.DefaultBaseURL)
+	switch spec.Protocol {
+	case "gemini":
+		apiKey = firstNonEmpty(overrideKey, rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY"))
+	case "anthropic":
+		apiKey = firstNonEmpty(overrideKey, rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY"))
+	case "demo":
+		apiKey = ""
+	default:
+		envVal := ""
+		if spec.EnvKey != "" {
+			envVal = os.Getenv(spec.EnvKey)
+		}
+		apiKey = firstNonEmpty(overrideKey, rt.APIKey, e.opts.APIKey, envVal)
+	}
+	return spec, baseURL, apiKey
 }
 
 func (e *Engine) selectExtractor(cfg *pipeline.Config, overrideModel string) plugin.ExtractorPlugin {

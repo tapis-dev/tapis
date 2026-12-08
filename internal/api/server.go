@@ -17,6 +17,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/alerts"
 	"github.com/tapis-dev/tapis/internal/engine"
 	"github.com/tapis-dev/tapis/internal/eval"
+	"github.com/tapis-dev/tapis/internal/extractor"
 	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
@@ -104,6 +105,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
 	s.mux.HandleFunc("GET /api/v1/pipelines", s.handleListPipelines)
 	s.mux.HandleFunc("GET /api/v1/templates", s.handleListTemplates)
+	s.mux.HandleFunc("GET /api/v1/providers", s.handleListProviders)
 	s.mux.HandleFunc("POST /api/v1/pipelines", s.handleUpsertPipeline)
 	s.mux.HandleFunc("POST /api/v1/pipelines/dry-run", s.handleDryRunPipeline)
 	s.mux.HandleFunc("DELETE /api/v1/pipelines/{name}", s.handleDeletePipeline)
@@ -133,6 +135,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/settings", s.handleGetSettings)
 	s.mux.HandleFunc("PUT /api/v1/settings", s.handleSaveSettings)
 	s.mux.HandleFunc("POST /api/v1/settings/test", s.handleTestProvider)
+	s.mux.HandleFunc("POST /api/v1/settings/models", s.handleFetchLiveModels)
 	s.mux.HandleFunc("POST /api/v1/settings/test-alert", s.handleTestAlert)
 	s.mux.HandleFunc("GET /api/v1/eval/runs", s.handleListEvalRuns)
 	s.mux.HandleFunc("POST /api/v1/eval/run", s.handleRunEval)
@@ -171,6 +174,12 @@ func (s *Server) handleListTemplates(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"templates": list,
+	})
+}
+
+func (s *Server) handleListProviders(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"providers": extractor.Catalog(),
 	})
 }
 
@@ -723,18 +732,29 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spend, _ := s.store.MonthlySpendUSD(r.Context())
+	detectedEnvs := make([]string, 0)
+	hasCompatEnv := os.Getenv("TAPIS_API_KEY") != ""
+	for _, p := range extractor.Catalog() {
+		if p.EnvKey != "" && strings.TrimSpace(os.Getenv(p.EnvKey)) != "" {
+			detectedEnvs = append(detectedEnvs, p.ID)
+			if p.Protocol == "openai_compat" {
+				hasCompatEnv = true
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"default_provider":   cfg.DefaultProvider,
-		"api_base":           cfg.APIBase,
-		"api_model":          cfg.APIModel,
-		"monthly_cap_usd":    cfg.MonthlyCapUSD,
-		"monthly_spend_usd":  spend,
+		"default_provider":       cfg.DefaultProvider,
+		"api_base":               cfg.APIBase,
+		"api_model":              cfg.APIModel,
+		"monthly_cap_usd":        cfg.MonthlyCapUSD,
+		"monthly_spend_usd":      spend,
 		"alert_webhook_url":      cfg.AlertWebhookURL,
 		"public_base_url":        cfg.PublicBaseURL,
 		"keys_encrypted_at_rest": store.SecretBoxEncryptionEnabled(),
-		"has_api_key":            cfg.APIKey != "" || os.Getenv("TAPIS_API_KEY") != "",
-		"has_gemini_key":     cfg.GeminiKey != "" || os.Getenv("GEMINI_API_KEY") != "",
-		"has_anthropic_key":  cfg.AnthropicKey != "" || os.Getenv("ANTHROPIC_API_KEY") != "",
+		"has_api_key":            cfg.APIKey != "" || hasCompatEnv,
+		"has_gemini_key":         cfg.GeminiKey != "" || os.Getenv("GEMINI_API_KEY") != "" || os.Getenv("GOOGLE_API_KEY") != "",
+		"has_anthropic_key":      cfg.AnthropicKey != "" || os.Getenv("ANTHROPIC_API_KEY") != "",
+		"detected_env_providers": detectedEnvs,
 	})
 }
 
@@ -807,6 +827,51 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 		"provider":   ext.Name(),
 		"model":      res.Model,
 		"latency_ms": res.LatencyMS,
+	})
+}
+
+func (s *Server) handleFetchLiveModels(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	var req struct {
+		Provider string `json:"provider"`
+		APIBase  string `json:"api_base"`
+		APIKey   string `json:"api_key"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req)
+
+	spec, baseURL, apiKey := s.engine.ResolveProviderCredentials(r.Context(), req.Provider, req.APIBase, req.APIKey)
+
+	// Respect compliance.local_only when all registered pipelines are strictly air-gapped.
+	pipes := s.engine.ListPipelines()
+	allLocalOnly := len(pipes) > 0
+	for _, p := range pipes {
+		if !p.Compliance.LocalOnly {
+			allLocalOnly = false
+			break
+		}
+	}
+	if allLocalOnly && spec.Protocol != "demo" && !netguard.IsLoopbackURL(baseURL) {
+		writeError(w, http.StatusForbidden, "compliance.local_only blocks fetching remote models; use a localhost Ollama/LM Studio/vLLM endpoint")
+		return
+	}
+
+	models, err := extractor.FetchLiveModels(r.Context(), spec.ID, baseURL, apiKey, nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"ok":       false,
+			"provider": spec.ID,
+			"base_url": baseURL,
+			"error":    err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"provider": spec.ID,
+		"base_url": baseURL,
+		"models":   models,
 	})
 }
 

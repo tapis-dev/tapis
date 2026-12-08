@@ -77,7 +77,26 @@
       "properties": {
         "provider": {
           "type": "string",
-          "enum": ["auto", "demo", "openai_compat", "gemini", "anthropic"],
+          "enum": [
+            "auto",
+            "demo",
+            "gemini",
+            "anthropic",
+            "openai",
+            "openrouter",
+            "mistral",
+            "dashscope",
+            "qwen",
+            "deepseek",
+            "xai",
+            "groq",
+            "together",
+            "fireworks",
+            "ollama",
+            "lmstudio",
+            "vllm",
+            "openai_compat"
+          ],
           "default": "auto"
         },
         "model": { "type": "string" },

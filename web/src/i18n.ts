@@ -305,6 +305,19 @@ export interface UIStrings {
     purgedPrefix: string;
     purgedSuffix: string;
     purgeFailedPrefix: string;
+    fetchModelsBtn: string;
+    fetchingModels: string;
+    modelsLoadedPrefix: string;
+    modelsLoadedSuffix: string;
+    modelsFailedPrefix: string;
+    recommendedModelsLabel: string;
+    liveModelsLabel: string;
+    localPrivateBadge: string;
+    nativePdfBadge: string;
+    catCloud: string;
+    catGateway: string;
+    catLocal: string;
+    catBuiltin: string;
   };
   auth: {
     connecting: string;
@@ -591,7 +604,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       providerAnthropic: "Anthropic Claude",
       providerOpenAI: "OpenAI-Compatible / Ollama",
       modelLabel: "Model Name Override (optional)",
-      modelPlaceholder: "gemini-2.5-flash / gpt-4o",
+      modelPlaceholder: "gemini-3.8-flash / gpt-4o",
       runBtn: "Run Accuracy Test",
       running: "Testing...",
       colRun: "Test ID",
@@ -660,6 +673,19 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       purgedPrefix: "Cleanup complete:",
       purgedSuffix: "expired original file(s) removed.",
       purgeFailedPrefix: "Cleanup failed:",
+      fetchModelsBtn: "Fetch Live Models",
+      fetchingModels: "Loading models...",
+      modelsLoadedPrefix: "Loaded",
+      modelsLoadedSuffix: "live models from provider.",
+      modelsFailedPrefix: "Model discovery failed:",
+      recommendedModelsLabel: "Curated models (click to apply):",
+      liveModelsLabel: "Live models from endpoint (click to apply):",
+      localPrivateBadge: "Local / Offline",
+      nativePdfBadge: "Native PDF",
+      catCloud: "Cloud Providers",
+      catGateway: "Gateways & Custom Endpoints",
+      catLocal: "Local & Self-Hosted ($0)",
+      catBuiltin: "Built-in",
     },
     auth: {
       connecting: "Connecting to Tapis workbench...",
@@ -950,7 +976,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       providerAnthropic: "Anthropic Claude",
       providerOpenAI: "OpenAI 兼容接口 / Ollama",
       modelLabel: "指定模型名称（选填）",
-      modelPlaceholder: "gemini-2.5-flash / gpt-4o",
+      modelPlaceholder: "gemini-3.8-flash / gpt-4o",
       runBtn: "运行准确率测试",
       running: "评测中...",
       colRun: "测试编号",
@@ -1019,6 +1045,19 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       purgedPrefix: "清理完成：已删除",
       purgedSuffix: "份过期原件。",
       purgeFailedPrefix: "清理失败：",
+      fetchModelsBtn: "拉取实时模型",
+      fetchingModels: "正在获取模型列表...",
+      modelsLoadedPrefix: "已拉取",
+      modelsLoadedSuffix: "个可用实时模型。",
+      modelsFailedPrefix: "拉取模型失败：",
+      recommendedModelsLabel: "推荐模型（点击填入）：",
+      liveModelsLabel: "接口实时模型（点击填入）：",
+      localPrivateBadge: "本地离线",
+      nativePdfBadge: "原生 PDF",
+      catCloud: "云端模型商",
+      catGateway: "聚合网关与自定义接口",
+      catLocal: "本地与自托管（$0）",
+      catBuiltin: "内置",
     },
     auth: {
       connecting: "正在连接 Tapis 工作台...",
@@ -1309,7 +1348,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       providerAnthropic: "Anthropic Claude",
       providerOpenAI: "Serasi OpenAI / Ollama",
       modelLabel: "Nama Model (pilihan)",
-      modelPlaceholder: "gemini-2.5-flash / gpt-4o",
+      modelPlaceholder: "gemini-3.8-flash / gpt-4o",
       runBtn: "Jalankan Ujian Ketepatan",
       running: "Menguji...",
       colRun: "ID Ujian",
@@ -1378,6 +1417,19 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       purgedPrefix: "Pembersihan selesai:",
       purgedSuffix: "fail asal tamat tempoh dipadam.",
       purgeFailedPrefix: "Pembersihan gagal:",
+      fetchModelsBtn: "Muat Model Langsung",
+      fetchingModels: "Memuatkan model...",
+      modelsLoadedPrefix: "Berjaya memuat",
+      modelsLoadedSuffix: "model langsung daripada pembekal.",
+      modelsFailedPrefix: "Gagal memuat model:",
+      recommendedModelsLabel: "Model disyorkan (klik untuk guna):",
+      liveModelsLabel: "Model langsung daripada API (klik untuk guna):",
+      localPrivateBadge: "Tempatan / Luar Talian",
+      nativePdfBadge: "PDF Asli",
+      catCloud: "Pembekal Awan",
+      catGateway: "Gerbang & API Tersuai",
+      catLocal: "Tempatan & Hos Sendiri ($0)",
+      catBuiltin: "Terbina Dalam",
     },
     auth: {
       connecting: "Menyambung ke workbench Tapis...",

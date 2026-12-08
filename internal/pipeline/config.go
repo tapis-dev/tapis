@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tapis-dev/tapis/internal/expr"
+	"github.com/tapis-dev/tapis/internal/extractor"
 	"github.com/tapis-dev/tapis/internal/textnorm"
 	"gopkg.in/yaml.v3"
 )
@@ -227,9 +228,13 @@ func (c *Config) applyDefaults() {
 	}
 	if strings.TrimSpace(c.Extractor.Provider) == "" {
 		c.Extractor.Provider = "auto"
+	} else {
+		c.Extractor.Provider = extractor.CanonicalProviderID(c.Extractor.Provider)
 	}
-	if strings.TrimSpace(c.Extractor.Model) == "" {
-		c.Extractor.Model = "gpt-4o-mini"
+	if strings.TrimSpace(c.Extractor.Model) == "" && c.Extractor.Provider != "auto" {
+		if spec, ok := extractor.LookupProvider(c.Extractor.Provider); ok {
+			c.Extractor.Model = spec.DefaultModel
+		}
 	}
 	if c.Routing.MinConfidence <= 0 {
 		c.Routing.MinConfidence = 0.90
@@ -321,10 +326,8 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
-	switch c.Extractor.Provider {
-	case "auto", "demo", "openai_compat", "gemini", "anthropic":
-	default:
-		return fmt.Errorf("unsupported extractor provider %q", c.Extractor.Provider)
+	if !extractor.IsSupportedProvider(c.Extractor.Provider) {
+		return fmt.Errorf("unsupported extractor provider %q (run `tapis providers` to list supported providers)", c.Extractor.Provider)
 	}
 	if mk := strings.TrimSpace(c.Extractor.MemoryKeyField); mk != "" {
 		if _, exists := c.Schema[mk]; !exists {

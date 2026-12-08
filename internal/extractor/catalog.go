@@ -1,0 +1,568 @@
+package extractor
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/tapis-dev/tapis/internal/netguard"
+)
+
+// ModelSpec describes a curated multimodal or document-extraction model within a provider.
+type ModelSpec struct {
+	ID            string  `json:"id"`
+	Label         string  `json:"label"`
+	Tier          string  `json:"tier"` // recommended | fast | flagship | local | ocr
+	InputPer1M    float64 `json:"input_per_1m_usd"`
+	OutputPer1M   float64 `json:"output_per_1m_usd"`
+	ContextWindow int     `json:"context_window,omitempty"`
+	NativePDF     bool    `json:"native_pdf"`
+	Vision        bool    `json:"vision"`
+	Notes         string  `json:"notes,omitempty"`
+}
+
+// ProviderSpec describes a supported LLM/VLM provider or OpenAI-compatible preset.
+type ProviderSpec struct {
+	ID             string      `json:"id"`
+	Name           string      `json:"name"`
+	Protocol       string      `json:"protocol"` // gemini | anthropic | openai_compat | demo
+	Category       string      `json:"category"` // cloud | gateway | local | builtin
+	DefaultBaseURL string      `json:"default_base_url,omitempty"`
+	DefaultModel   string      `json:"default_model"`
+	FallbackModel  string      `json:"fallback_model,omitempty"`
+	EnvKey         string      `json:"env_key,omitempty"`
+	RequiresAPIKey bool        `json:"requires_api_key"`
+	LocalOnlySafe  bool        `json:"local_only_safe"`
+	NativePDF      bool        `json:"native_pdf"`
+	DocsURL        string      `json:"docs_url,omitempty"`
+	Description    string      `json:"description"`
+	Models         []ModelSpec `json:"models"`
+}
+
+var providerAliases = map[string]string{
+	"google":         "gemini",
+	"google-gemini":  "gemini",
+	"claude":         "anthropic",
+	"qwen":           "dashscope",
+	"alibaba":        "dashscope",
+	"aliyun":         "dashscope",
+	"grok":           "xai",
+	"lm-studio":      "lmstudio",
+	"sglang":         "vllm",
+	"custom":         "openai_compat",
+	"openai-compat":  "openai_compat",
+}
+
+var providerCatalog = []ProviderSpec{
+	{
+		ID:             "gemini",
+		Name:           "Google Gemini",
+		Protocol:       "gemini",
+		Category:       "cloud",
+		DefaultBaseURL: "https://generativelanguage.googleapis.com/v1beta",
+		DefaultModel:   "gemini-3.8-flash",
+		FallbackModel:  "gemini-3.1-pro-preview",
+		EnvKey:         "GEMINI_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      true,
+		DocsURL:        "https://ai.google.dev/gemini-api/docs/models",
+		Description:    "Native PDF and multimodal image extraction with 1M context and thinking-part filtering.",
+		Models: []ModelSpec{
+			{ID: "gemini-3.8-flash", Label: "Gemini 3.8 Flash", Tier: "recommended", InputPer1M: 0.75, OutputPer1M: 3.75, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Primary stable Flash workhorse for complex invoices, tables, and multilingual documents."},
+			{ID: "gemini-3.5-flash-lite", Label: "Gemini 3.5 Flash-Lite", Tier: "fast", InputPer1M: 0.30, OutputPer1M: 2.50, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Ultra-low-cost, high-throughput tier ideal as primary model with fallback_model escalation."},
+			{ID: "gemini-3.6-flash", Label: "Gemini 3.6 Flash", Tier: "fast", InputPer1M: 0.50, OutputPer1M: 3.00, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Balanced previous-increment stable Flash release."},
+			{ID: "gemini-3.1-pro-preview", Label: "Gemini 3.1 Pro", Tier: "flagship", InputPer1M: 2.00, OutputPer1M: 12.00, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Deep reasoning escalation model for dense contracts and multi-page compliance packets."},
+		},
+	},
+	{
+		ID:             "anthropic",
+		Name:           "Anthropic Claude",
+		Protocol:       "anthropic",
+		Category:       "cloud",
+		DefaultBaseURL: "https://api.anthropic.com",
+		DefaultModel:   "claude-sonnet-5-5",
+		FallbackModel:  "claude-opus-5-5",
+		EnvKey:         "ANTHROPIC_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      true,
+		DocsURL:        "https://docs.anthropic.com/en/docs/about-claude/models/overview",
+		Description:    "Native PDF document blocks and high-precision visual layout extraction via Messages API.",
+		Models: []ModelSpec{
+			{ID: "claude-sonnet-5-5", Label: "Claude Sonnet 5.5", Tier: "recommended", InputPer1M: 3.00, OutputPer1M: 15.00, ContextWindow: 200000, NativePDF: true, Vision: true, Notes: "Balanced daily document extraction workhorse with strong table & contract accuracy."},
+			{ID: "claude-haiku-5-5", Label: "Claude Haiku 5.5", Tier: "fast", InputPer1M: 0.80, OutputPer1M: 4.00, ContextWindow: 200000, NativePDF: true, Vision: true, Notes: "High-speed, cost-efficient tier for receipts, slips, and clean invoices."},
+			{ID: "claude-opus-5-5", Label: "Claude Opus 5.5", Tier: "flagship", InputPer1M: 15.00, OutputPer1M: 75.00, ContextWindow: 200000, NativePDF: true, Vision: true, Notes: "Flagship legal, compliance, and complex multi-table reasoning tier."},
+		},
+	},
+	{
+		ID:             "openai",
+		Name:           "OpenAI",
+		Protocol:       "openai_compat",
+		Category:       "cloud",
+		DefaultBaseURL: "https://api.openai.com/v1",
+		DefaultModel:   "gpt-6.1-terra",
+		FallbackModel:  "gpt-6.2-sol",
+		EnvKey:         "OPENAI_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		DocsURL:        "https://platform.openai.com/docs/models",
+		Description:    "Native multimodal vision models via Chat Completions (PDFs auto-rasterized with pdftoppm or pure-Go text bridge).",
+		Models: []ModelSpec{
+			{ID: "gpt-6.1-terra", Label: "GPT-6.1 Terra", Tier: "fast", InputPer1M: 0.30, OutputPer1M: 1.50, ContextWindow: 400000, NativePDF: false, Vision: true, Notes: "High-volume, cost-efficient multimodal extraction tier."},
+			{ID: "gpt-6.2-sol", Label: "GPT-6.2 Sol", Tier: "recommended", InputPer1M: 2.00, OutputPer1M: 8.00, ContextWindow: 400000, NativePDF: false, Vision: true, Notes: "Balanced everyday vision and structured JSON workhorse."},
+			{ID: "gpt-6.2-astra", Label: "GPT-6.2 Astra", Tier: "flagship", InputPer1M: 5.00, OutputPer1M: 20.00, ContextWindow: 400000, NativePDF: false, Vision: true, Notes: "Flagship visual reasoning tier for dense scans and legal agreements."},
+			{ID: "gpt-4.1", Label: "GPT-4.1 (1M)", Tier: "recommended", InputPer1M: 2.00, OutputPer1M: 8.00, ContextWindow: 1047576, NativePDF: false, Vision: true, Notes: "Long-context 1M multimodal model compatible with existing OpenAI deployments."},
+			{ID: "gpt-4.1-mini", Label: "GPT-4.1 Mini", Tier: "fast", InputPer1M: 0.40, OutputPer1M: 1.60, ContextWindow: 1047576, NativePDF: false, Vision: true, Notes: "Lightweight 1M multimodal fallback."},
+		},
+	},
+	{
+		ID:             "openrouter",
+		Name:           "OpenRouter",
+		Protocol:       "openai_compat",
+		Category:       "gateway",
+		DefaultBaseURL: "https://openrouter.ai/api/v1",
+		DefaultModel:   "google/gemini-3.8-flash",
+		FallbackModel:  "anthropic/claude-sonnet-5-5",
+		EnvKey:         "OPENROUTER_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		DocsURL:        "https://openrouter.ai/models",
+		Description:    "Unified multi-provider gateway routing 200+ vision and document models under a single API key.",
+		Models: []ModelSpec{
+			{ID: "google/gemini-3.8-flash", Label: "Gemini 3.8 Flash (via OpenRouter)", Tier: "recommended", InputPer1M: 0.75, OutputPer1M: 3.75, ContextWindow: 1048576, Vision: true},
+			{ID: "google/gemini-3.5-flash-lite", Label: "Gemini 3.5 Flash-Lite (via OpenRouter)", Tier: "fast", InputPer1M: 0.30, OutputPer1M: 2.50, ContextWindow: 1048576, Vision: true},
+			{ID: "anthropic/claude-sonnet-5-5", Label: "Claude Sonnet 5.5 (via OpenRouter)", Tier: "flagship", InputPer1M: 3.00, OutputPer1M: 15.00, ContextWindow: 200000, Vision: true},
+			{ID: "openai/gpt-6.2-sol", Label: "GPT-6.2 Sol (via OpenRouter)", Tier: "recommended", InputPer1M: 2.00, OutputPer1M: 8.00, ContextWindow: 400000, Vision: true},
+			{ID: "qwen/qwen3.7-plus", Label: "Qwen 3.7 Plus (via OpenRouter)", Tier: "recommended", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 1000000, Vision: true},
+			{ID: "mistralai/mistral-large-latest", Label: "Mistral Large (via OpenRouter)", Tier: "flagship", InputPer1M: 2.00, OutputPer1M: 6.00, ContextWindow: 1000000, Vision: true},
+		},
+	},
+	{
+		ID:             "mistral",
+		Name:           "Mistral AI",
+		Protocol:       "openai_compat",
+		Category:       "cloud",
+		DefaultBaseURL: "https://api.mistral.ai/v1",
+		DefaultModel:   "mistral-small-latest",
+		FallbackModel:  "mistral-large-latest",
+		EnvKey:         "MISTRAL_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		DocsURL:        "https://docs.mistral.ai/getting-started/models/",
+		Description:    "European multimodal models (Mistral Small 4 / Large 4 / Ministral) with strong EU language & VAT invoice accuracy.",
+		Models: []ModelSpec{
+			{ID: "mistral-small-latest", Label: "Mistral Small 4", Tier: "recommended", InputPer1M: 0.20, OutputPer1M: 0.60, ContextWindow: 256000, Vision: true, Notes: "Apache-2.0 hybrid MoE with native vision parsing."},
+			{ID: "mistral-large-latest", Label: "Mistral Large 4", Tier: "flagship", InputPer1M: 2.00, OutputPer1M: 6.00, ContextWindow: 1000000, Vision: true, Notes: "Flagship 1M context European multimodal reasoning model."},
+			{ID: "ministral-8b-latest", Label: "Ministral 3 (8B)", Tier: "fast", InputPer1M: 0.10, OutputPer1M: 0.10, ContextWindow: 128000, Vision: true, Notes: "Edge-speed vision model for high-volume receipts and slips."},
+		},
+	},
+	{
+		ID:             "dashscope",
+		Name:           "Alibaba Qwen (DashScope)",
+		Protocol:       "openai_compat",
+		Category:       "cloud",
+		DefaultBaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+		DefaultModel:   "qwen3.6-plus",
+		FallbackModel:  "qwen3.7-plus",
+		EnvKey:         "DASHSCOPE_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		DocsURL:        "https://www.alibabacloud.com/help/en/model-studio/models",
+		Description:    "High-accuracy CJK, APAC, and multilingual vision extraction via DashScope OpenAI-compatible API.",
+		Models: []ModelSpec{
+			{ID: "qwen3.6-plus", Label: "Qwen 3.6 Plus", Tier: "recommended", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 1000000, Vision: true, Notes: "Balanced 1M multimodal model with top CJK & Southeast Asian table accuracy."},
+			{ID: "qwen3.6-flash", Label: "Qwen 3.6 Flash", Tier: "fast", InputPer1M: 0.10, OutputPer1M: 0.40, ContextWindow: 1000000, Vision: true, Notes: "Ultra-fast, low-cost extraction for high-volume receipts."},
+			{ID: "qwen3.7-plus", Label: "Qwen 3.7 Plus", Tier: "flagship", InputPer1M: 0.80, OutputPer1M: 2.40, ContextWindow: 1000000, Vision: true, Notes: "Flagship dense layout and multilingual document understanding."},
+			{ID: "qwen4-max", Label: "Qwen 4 Max", Tier: "flagship", InputPer1M: 1.60, OutputPer1M: 6.40, ContextWindow: 1000000, Vision: true, Notes: "Top-tier complex reasoning and multi-document extraction."},
+		},
+	},
+	{
+		ID:             "deepseek",
+		Name:           "DeepSeek",
+		Protocol:       "openai_compat",
+		Category:       "cloud",
+		DefaultBaseURL: "https://api.deepseek.com/v1",
+		DefaultModel:   "deepseek-chat",
+		FallbackModel:  "deepseek-reasoner",
+		EnvKey:         "DEEPSEEK_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		DocsURL:        "https://api-docs.deepseek.com/",
+		Description:    "Ultra-low-cost structured JSON extraction for digital text PDFs, emails, and OCR pipelines.",
+		Models: []ModelSpec{
+			{ID: "deepseek-chat", Label: "DeepSeek Chat", Tier: "recommended", InputPer1M: 0.27, OutputPer1M: 1.10, ContextWindow: 128000, Vision: false, Notes: "Best value for selectable-text PDFs and JSON/XML/CSV document normalization."},
+			{ID: "deepseek-reasoner", Label: "DeepSeek Reasoner", Tier: "flagship", InputPer1M: 0.55, OutputPer1M: 2.19, ContextWindow: 128000, Vision: false, Notes: "Step-by-step reasoning tier for complex tax/contract clauses."},
+		},
+	},
+	{
+		ID:             "xai",
+		Name:           "xAI Grok",
+		Protocol:       "openai_compat",
+		Category:       "cloud",
+		DefaultBaseURL: "https://api.x.ai/v1",
+		DefaultModel:   "grok-4-fast",
+		FallbackModel:  "grok-4",
+		EnvKey:         "XAI_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		DocsURL:        "https://docs.x.ai/docs/models",
+		Description:    "xAI Grok multimodal vision models via OpenAI-compatible Chat Completions.",
+		Models: []ModelSpec{
+			{ID: "grok-4-fast", Label: "Grok 4 Fast", Tier: "recommended", InputPer1M: 0.20, OutputPer1M: 0.50, ContextWindow: 256000, Vision: true, Notes: "Fast, low-cost vision & structured extraction."},
+			{ID: "grok-4", Label: "Grok 4", Tier: "flagship", InputPer1M: 3.00, OutputPer1M: 15.00, ContextWindow: 256000, Vision: true, Notes: "Flagship reasoning and dense visual understanding."},
+		},
+	},
+	{
+		ID:             "groq",
+		Name:           "Groq Cloud",
+		Protocol:       "openai_compat",
+		Category:       "cloud",
+		DefaultBaseURL: "https://api.groq.com/openai/v1",
+		DefaultModel:   "meta-llama/llama-4-scout-17b-16e-instruct",
+		FallbackModel:  "meta-llama/llama-4-maverick-17b-128e-instruct",
+		EnvKey:         "GROQ_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		DocsURL:        "https://console.groq.com/docs/models",
+		Description:    "Sub-second LPU inference for open-weight Llama 4 vision models.",
+		Models: []ModelSpec{
+			{ID: "meta-llama/llama-4-scout-17b-16e-instruct", Label: "Llama 4 Scout 17B Vision", Tier: "fast", InputPer1M: 0.11, OutputPer1M: 0.34, ContextWindow: 131072, Vision: true, Notes: "Ultra-low-latency vision extraction."},
+			{ID: "meta-llama/llama-4-maverick-17b-128e-instruct", Label: "Llama 4 Maverick 17B Vision", Tier: "recommended", InputPer1M: 0.20, OutputPer1M: 0.60, ContextWindow: 131072, Vision: true, Notes: "Higher-accuracy MoE vision extraction on Groq."},
+		},
+	},
+	{
+		ID:             "together",
+		Name:           "Together AI",
+		Protocol:       "openai_compat",
+		Category:       "cloud",
+		DefaultBaseURL: "https://api.together.xyz/v1",
+		DefaultModel:   "Qwen/Qwen3-VL-32B-Instruct",
+		EnvKey:         "TOGETHER_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		DocsURL:        "https://docs.together.ai/docs/serverless-models",
+		Description:    "Serverless open-weight vision models (Qwen3-VL, Llama 4) with strict JSON mode.",
+		Models: []ModelSpec{
+			{ID: "Qwen/Qwen3-VL-32B-Instruct", Label: "Qwen3-VL 32B Instruct", Tier: "recommended", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 131072, Vision: true},
+			{ID: "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8", Label: "Llama 4 Maverick FP8", Tier: "fast", InputPer1M: 0.27, OutputPer1M: 0.85, ContextWindow: 131072, Vision: true},
+		},
+	},
+	{
+		ID:             "fireworks",
+		Name:           "Fireworks AI",
+		Protocol:       "openai_compat",
+		Category:       "cloud",
+		DefaultBaseURL: "https://api.fireworks.ai/inference/v1",
+		DefaultModel:   "accounts/fireworks/models/qwen3-vl-32b-instruct",
+		EnvKey:         "FIREWORKS_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		DocsURL:        "https://fireworks.ai/models",
+		Description:    "High-throughput serverless open-weight vision inference.",
+		Models: []ModelSpec{
+			{ID: "accounts/fireworks/models/qwen3-vl-32b-instruct", Label: "Qwen3-VL 32B Instruct", Tier: "recommended", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 131072, Vision: true},
+			{ID: "accounts/fireworks/models/llama4-maverick-instruct-basic", Label: "Llama 4 Maverick", Tier: "fast", InputPer1M: 0.22, OutputPer1M: 0.88, ContextWindow: 131072, Vision: true},
+		},
+	},
+	{
+		ID:             "ollama",
+		Name:           "Ollama (Local)",
+		Protocol:       "openai_compat",
+		Category:       "local",
+		DefaultBaseURL: "http://127.0.0.1:11434/v1",
+		DefaultModel:   "qwen3-vl:8b",
+		FallbackModel:  "gemma4:12b",
+		RequiresAPIKey: false,
+		LocalOnlySafe:  true,
+		NativePDF:      false,
+		DocsURL:        "https://ollama.com/search?c=vision",
+		Description:    "100% private air-gapped local vision models ($0.00/doc, compatible with compliance.local_only: true).",
+		Models: []ModelSpec{
+			{ID: "qwen3-vl:8b", Label: "Qwen3-VL 8B", Tier: "recommended", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Best local multilingual document & invoice VLM for 8-16GB VRAM / Apple Silicon."},
+			{ID: "gemma4:12b", Label: "Google Gemma 4 12B", Tier: "local", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Native multimodal open-weight architecture with strong VRAM efficiency."},
+			{ID: "glm-ocr", Label: "GLM-OCR", Tier: "ocr", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Lightweight dedicated document OCR & layout specialist."},
+			{ID: "qwen3.8:27b", Label: "Qwen 3.8 27B", Tier: "flagship", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Workstation-grade local vision accuracy (24GB+ VRAM / unified memory)."},
+		},
+	},
+	{
+		ID:             "lmstudio",
+		Name:           "LM Studio (Local)",
+		Protocol:       "openai_compat",
+		Category:       "local",
+		DefaultBaseURL: "http://127.0.0.1:1234/v1",
+		DefaultModel:   "qwen3-vl-8b",
+		RequiresAPIKey: false,
+		LocalOnlySafe:  true,
+		NativePDF:      false,
+		DocsURL:        "https://lmstudio.ai/docs/api/openai-api",
+		Description:    "Local desktop OpenAI-compatible server ($0.00/doc, compatible with compliance.local_only: true).",
+		Models: []ModelSpec{
+			{ID: "qwen3-vl-8b", Label: "Qwen3-VL 8B", Tier: "recommended", InputPer1M: 0, OutputPer1M: 0, Vision: true},
+			{ID: "gemma-4-12b-it", Label: "Gemma 4 12B IT", Tier: "local", InputPer1M: 0, OutputPer1M: 0, Vision: true},
+		},
+	},
+	{
+		ID:             "vllm",
+		Name:           "vLLM / SGLang (Self-Hosted)",
+		Protocol:       "openai_compat",
+		Category:       "local",
+		DefaultBaseURL: "http://127.0.0.1:8000/v1",
+		DefaultModel:   "Qwen/Qwen3-VL-8B-Instruct",
+		RequiresAPIKey: false,
+		LocalOnlySafe:  true,
+		NativePDF:      false,
+		DocsURL:        "https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html",
+		Description:    "High-throughput self-hosted GPU cluster serving OpenAI-compatible vision endpoints.",
+		Models: []ModelSpec{
+			{ID: "Qwen/Qwen3-VL-8B-Instruct", Label: "Qwen3-VL 8B Instruct", Tier: "recommended", InputPer1M: 0, OutputPer1M: 0, Vision: true},
+			{ID: "google/gemma-4-12b-it", Label: "Gemma 4 12B IT", Tier: "local", InputPer1M: 0, OutputPer1M: 0, Vision: true},
+		},
+	},
+	{
+		ID:             "openai_compat",
+		Name:           "Custom OpenAI-Compatible",
+		Protocol:       "openai_compat",
+		Category:       "gateway",
+		DefaultBaseURL: "https://api.openai.com/v1",
+		DefaultModel:   "gpt-6.1-terra",
+		EnvKey:         "TAPIS_API_KEY",
+		RequiresAPIKey: true,
+		LocalOnlySafe:  false,
+		NativePDF:      false,
+		Description:    "Connect any OpenAI-compatible endpoint (Azure AI Foundry, Vertex AI OpenAI endpoint, LiteLLM Proxy, Bedrock Gateway).",
+		Models: []ModelSpec{
+			{ID: "gpt-6.1-terra", Label: "Custom / Default Model", Tier: "recommended", InputPer1M: 0.30, OutputPer1M: 1.50, Vision: true, Notes: "Set any model ID supported by your custom endpoint or click Fetch Live Models."},
+		},
+	},
+	{
+		ID:             "demo",
+		Name:           "Built-in Demo (No Key)",
+		Protocol:       "demo",
+		Category:       "builtin",
+		DefaultModel:   "tapis-demo-v1",
+		RequiresAPIKey: false,
+		LocalOnlySafe:  true,
+		NativePDF:      true,
+		Description:    "Zero-key deterministic local extractor for instant trials, sandboxes, and CI fixtures.",
+		Models: []ModelSpec{
+			{ID: "tapis-demo-v1", Label: "Tapis Demo Extractor", Tier: "local", InputPer1M: 0, OutputPer1M: 0, NativePDF: true, Vision: true},
+		},
+	},
+}
+
+// Catalog returns a defensive copy of all built-in LLM/VLM providers and curated models.
+func Catalog() []ProviderSpec {
+	out := make([]ProviderSpec, len(providerCatalog))
+	for i, p := range providerCatalog {
+		cp := p
+		cp.Models = append([]ModelSpec(nil), p.Models...)
+		out[i] = cp
+	}
+	return out
+}
+
+// CanonicalProviderID resolves aliases (e.g. "qwen" -> "dashscope", "claude" -> "anthropic").
+func CanonicalProviderID(id string) string {
+	key := strings.ToLower(strings.TrimSpace(id))
+	if key == "" || key == "auto" {
+		return key
+	}
+	if canon, ok := providerAliases[key]; ok {
+		return canon
+	}
+	return key
+}
+
+// LookupProvider finds a ProviderSpec by canonical ID or alias.
+func LookupProvider(id string) (ProviderSpec, bool) {
+	canon := CanonicalProviderID(id)
+	for _, p := range providerCatalog {
+		if p.ID == canon {
+			cp := p
+			cp.Models = append([]ModelSpec(nil), p.Models...)
+			return cp, true
+		}
+	}
+	return ProviderSpec{}, false
+}
+
+// IsSupportedProvider returns true for "auto" and every provider ID / alias in the catalog.
+func IsSupportedProvider(id string) bool {
+	canon := CanonicalProviderID(id)
+	if canon == "auto" {
+		return true
+	}
+	_, ok := LookupProvider(canon)
+	return ok
+}
+
+// LookupModelPricing returns curated USD per-1M token input/output rates if the model ID matches the catalog.
+func LookupModelPricing(modelID string) (inPerM, outPerM float64, ok bool) {
+	target := strings.ToLower(strings.TrimSpace(modelID))
+	if target == "" {
+		return 0, 0, false
+	}
+	for _, p := range providerCatalog {
+		for _, m := range p.Models {
+			if strings.EqualFold(m.ID, target) {
+				return m.InputPer1M, m.OutputPer1M, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// LiveModel represents a model dynamically discovered from a provider's live /models endpoint.
+type LiveModel struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name,omitempty"`
+}
+
+// FetchLiveModels queries the provider's live /models API so operators can discover newly launched
+// models immediately without waiting for a Tapis release. Uses netguard.SafeHTTPClient by default.
+func FetchLiveModels(ctx context.Context, providerID, baseURL, apiKey string, client *http.Client) ([]LiveModel, error) {
+	spec, ok := LookupProvider(providerID)
+	if !ok {
+		spec = ProviderSpec{ID: "openai_compat", Protocol: "openai_compat", DefaultBaseURL: "https://api.openai.com/v1"}
+	}
+	if spec.Protocol == "demo" {
+		return []LiveModel{{ID: "tapis-demo-v1", DisplayName: "Tapis Demo Extractor"}}, nil
+	}
+
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = strings.TrimRight(spec.DefaultBaseURL, "/")
+	}
+	if base == "" {
+		return nil, fmt.Errorf("base URL is required for provider %q", spec.ID)
+	}
+
+	httpClient := client
+	if httpClient == nil {
+		httpClient = netguard.SafeHTTPClient(15 * time.Second)
+	}
+
+	var endpoint string
+	switch spec.Protocol {
+	case "gemini":
+		endpoint = base + "/models"
+	case "anthropic":
+		endpoint = base + "/v1/models"
+	default:
+		endpoint = base + "/models"
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build live models request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	key := strings.TrimSpace(apiKey)
+	switch spec.Protocol {
+	case "gemini":
+		if key != "" {
+			req.Header.Set("x-goog-api-key", key)
+		}
+	case "anthropic":
+		if key != "" {
+			req.Header.Set("x-api-key", key)
+		}
+		req.Header.Set("anthropic-version", "2023-06-01")
+	default:
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+	}
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, sanitizeSecretError(fmt.Errorf("fetch live models from %s: %w", spec.Name, err), key)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, sanitizeSecretError(fmt.Errorf("read live models response: %w", err), key)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet := strings.TrimSpace(string(raw))
+		if len(snippet) > 256 {
+			snippet = snippet[:256] + "..."
+		}
+		return nil, sanitizeSecretError(fmt.Errorf("%s /models returned HTTP %d: %s", spec.ID, resp.StatusCode, snippet), key)
+	}
+
+	var out []LiveModel
+	switch spec.Protocol {
+	case "gemini":
+		var parsed struct {
+			Models []struct {
+				Name                       string   `json:"name"`
+				DisplayName                string   `json:"displayName"`
+				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+		}
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return nil, fmt.Errorf("decode gemini models: %w", err)
+		}
+		for _, m := range parsed.Models {
+			if len(m.SupportedGenerationMethods) > 0 && !containsString(m.SupportedGenerationMethods, "generateContent") {
+				continue
+			}
+			id := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
+			if id == "" {
+				continue
+			}
+			out = append(out, LiveModel{ID: id, DisplayName: strings.TrimSpace(m.DisplayName)})
+		}
+	default: // anthropic & openai_compat share { "data": [ { "id": ..., "display_name": ... } ] }
+		var parsed struct {
+			Data []struct {
+				ID          string `json:"id"`
+				DisplayName string `json:"display_name"`
+				Name        string `json:"name"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return nil, fmt.Errorf("decode %s models: %w", spec.ID, err)
+		}
+		for _, m := range parsed.Data {
+			id := strings.TrimSpace(m.ID)
+			if id == "" {
+				continue
+			}
+			label := strings.TrimSpace(m.DisplayName)
+			if label == "" {
+				label = strings.TrimSpace(m.Name)
+			}
+			out = append(out, LiveModel{ID: id, DisplayName: label})
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func containsString(list []string, target string) bool {
+	for _, s := range list {
+		if strings.EqualFold(strings.TrimSpace(s), target) {
+			return true
+		}
+	}
+	return false
+}

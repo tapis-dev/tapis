@@ -29,7 +29,7 @@ func NewGemini(baseURL, apiKey, model string) *GeminiExtractor {
 		base = "https://generativelanguage.googleapis.com/v1beta"
 	}
 	if strings.TrimSpace(model) == "" {
-		model = "gemini-2.5-flash"
+		model = "gemini-3.8-flash"
 	}
 	return &GeminiExtractor{
 		BaseURL: base,

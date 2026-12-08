@@ -24,6 +24,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/ctxbundle"
 	"github.com/tapis-dev/tapis/internal/engine"
 	"github.com/tapis-dev/tapis/internal/eval"
+	"github.com/tapis-dev/tapis/internal/extractor"
 	"github.com/tapis-dev/tapis/internal/mcp"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/store"
@@ -65,6 +66,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "tapis templates: %v\n", err)
 			os.Exit(1)
 		}
+	case "providers":
+		if err := runProviders(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "tapis providers: %v\n", err)
+			os.Exit(1)
+		}
 	case "init":
 		if err := runInit(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "tapis init: %v\n", err)
@@ -102,6 +108,7 @@ func printUsage() {
 Usage:
   tapis up [flags]          Start Tapis server and embedded Visual HITL Review Workbench
   tapis templates           List embedded global & regional workflow YAML templates
+  tapis providers [flags]   List supported LLM/VLM providers, endpoints, env vars, and curated models
   tapis init [flags]        Scaffold a local pipeline YAML from an embedded template
   tapis validate <file...>  Validate one or more declarative pipeline YAML files
   tapis test [flags]        Run deterministic pass/fail fixture cases against a pipeline YAML
@@ -902,5 +909,47 @@ func runContextImport(args []string) error {
 	fmt.Printf("%s context bundle from %s\n", verb, res.Dir)
 	fmt.Printf("  pipelines    : %d (%s)\n", len(res.Pipelines), strings.Join(res.Pipelines, ", "))
 	fmt.Printf("  vendor rules : %d\n", res.VendorRuleCount)
+	return nil
+}
+
+func runProviders(args []string) error {
+	fs := flag.NewFlagSet("providers", flag.ContinueOnError)
+	category := fs.String("category", "", "Filter by category (cloud | gateway | local | builtin)")
+	jsonOut := fs.Bool("json", false, "Output full provider and model catalog as JSON")
+	if help, err := parseFlags(fs, args); err != nil {
+		return err
+	} else if help {
+		return nil
+	}
+
+	all := extractor.Catalog()
+	filtered := make([]extractor.ProviderSpec, 0, len(all))
+	catFilter := strings.ToLower(strings.TrimSpace(*category))
+	for _, p := range all {
+		if catFilter != "" && strings.ToLower(p.Category) != catFilter {
+			continue
+		}
+		filtered = append(filtered, p)
+	}
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"providers": filtered})
+	}
+
+	fmt.Printf("%-14s %-26s %-13s %-26s %-22s %s\n", "PROVIDER", "NAME", "PROTOCOL", "DEFAULT MODEL", "ENV KEY", "LOCAL-ONLY")
+	fmt.Println(strings.Repeat("-", 116))
+	for _, p := range filtered {
+		env := p.EnvKey
+		if env == "" {
+			env = "(none)"
+		}
+		local := "no"
+		if p.LocalOnlySafe {
+			local = "yes"
+		}
+		fmt.Printf("%-14s %-26s %-13s %-26s %-22s %s\n", p.ID, p.Name, p.Protocol, p.DefaultModel, env, local)
+	}
+	fmt.Printf("\nTotal: %d providers. Use `tapis providers --json` for full model IDs, context windows, and pricing.\n", len(filtered))
 	return nil
 }

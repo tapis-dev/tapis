@@ -16,7 +16,7 @@ source:
 
 extractor:
   provider: auto
-  model: gemini-2.5-flash
+  model: gemini-3.8-flash
   use_vendor_memory: true
   memory_key_field: merchant_name
   instructions: |

@@ -84,7 +84,7 @@ func TestGeminiExtractorWithPDFAndBBoxArray(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := NewGemini(srv.URL, "gm-key", "gemini-2.5-flash")
+	g := NewGemini(srv.URL, "gm-key", "gemini-3.8-flash")
 	res, err := g.Extract(context.Background(), plugin.RawDocument{
 		Filename:    "invoice.pdf",
 		ContentType: "application/pdf",

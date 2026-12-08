@@ -463,6 +463,13 @@ paths:
       responses:
         "201":
           description: Eval run summary and per-document mismatch breakdown
+  /api/v1/providers:
+    get:
+      tags: [Settings]
+      summary: List all built-in LLM/VLM providers, endpoints, env vars, and curated models
+      responses:
+        "200":
+          description: Provider and model catalog
   /api/v1/settings:
     get:
       tags: [Settings]
@@ -490,6 +497,27 @@ paths:
       responses:
         "200":
           description: Connectivity test result
+  /api/v1/settings/models:
+    post:
+      tags: [Settings]
+      summary: Fetch live available model IDs from the selected provider /models endpoint (admin)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                provider: { type: string }
+                api_base: { type: string }
+                api_key: { type: string }
+      responses:
+        "200":
+          description: Live models returned by the provider
+        "403":
+          description: Blocked by compliance.local_only when all pipelines are strictly local
+        "502":
+          description: Upstream provider /models endpoint error
   /api/v1/settings/test-alert:
     post:
       tags: [Settings]

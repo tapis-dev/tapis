@@ -84,7 +84,7 @@ sink: { type: jsonl, path: "` + filepath.Join(dir, "cold.jsonl") + `" }
 	localOnlyYAML := `
 pipeline: strict_local_medical
 version: 1
-extractor: { provider: gemini, model: gemini-2.5-flash }
+extractor: { provider: gemini, model: gemini-3.8-flash }
 schema:
   patient_code: { type: string, required: true }
 compliance:

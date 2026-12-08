@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronRight, FlaskConical, Play, XCircle } from "lucide-react";
 import type { UIStrings } from "../i18n";
 import { apiFetch } from "../lib/api";
-import type { EvalRunRecord } from "../types";
+import type { EvalRunRecord, ProviderCatalogItem } from "../types";
 
 interface EvalViewProps {
   activePipeline: string;
@@ -12,6 +12,7 @@ interface EvalViewProps {
 
 export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
   const [runs, setRuns] = useState<EvalRunRecord[]>([]);
+  const [providers, setProviders] = useState<ProviderCatalogItem[]>([]);
   const [provider, setProvider] = useState<string>("");
   const [model, setModel] = useState<string>("");
   const [running, setRunning] = useState<boolean>(false);
@@ -21,9 +22,15 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
   const modelId = useId();
 
   const loadRuns = useCallback(async () => {
-    const res = await apiFetch<{ runs?: EvalRunRecord[] }>(
-      `/api/v1/eval/runs?pipeline=${encodeURIComponent(activePipeline)}`
-    );
+    const [res, provRes] = await Promise.all([
+      apiFetch<{ runs?: EvalRunRecord[] }>(
+        `/api/v1/eval/runs?pipeline=${encodeURIComponent(activePipeline)}`
+      ),
+      apiFetch<{ providers?: ProviderCatalogItem[] }>("/api/v1/providers"),
+    ]);
+    if (provRes.ok && Array.isArray(provRes.data?.providers)) {
+      setProviders(provRes.data.providers);
+    }
     if (res.ok && res.data) {
       setRuns(res.data.runs || []);
       setInlineErr("");
@@ -96,10 +103,20 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
               onChange={(e) => setProvider(e.target.value)}
             >
               <option value="">{t.defaultProvider}</option>
-              <option value="demo">{t.providerDemo}</option>
-              <option value="gemini">{t.providerGemini}</option>
-              <option value="anthropic">{t.providerAnthropic}</option>
-              <option value="openai_compat">{t.providerOpenAI}</option>
+              {providers.length > 0 ? (
+                providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))
+              ) : (
+                <>
+                  <option value="demo">{t.providerDemo}</option>
+                  <option value="gemini">{t.providerGemini}</option>
+                  <option value="anthropic">{t.providerAnthropic}</option>
+                  <option value="openai_compat">{t.providerOpenAI}</option>
+                </>
+              )}
             </select>
           </div>
           <div className="field-card" style={{ minWidth: "220px" }}>
@@ -107,11 +124,19 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
             <input
               id={modelId}
               type="text"
+              list={`${modelId}-list`}
               disabled={running}
               placeholder={t.modelPlaceholder}
               value={model}
               onChange={(e) => setModel(e.target.value)}
             />
+            <datalist id={`${modelId}-list`}>
+              {(providers.find((p) => p.id === provider)?.models ?? []).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </datalist>
           </div>
           <button type="submit" className="btn btn-neon" disabled={running}>
             <Play size={14} aria-hidden="true" />

@@ -28,7 +28,7 @@ func NewOpenAICompat(baseURL, apiKey, model string) *OpenAICompatExtractor {
 		base = "https://api.openai.com/v1"
 	}
 	if strings.TrimSpace(model) == "" {
-		model = "gpt-4o-mini"
+		model = "gpt-6.1-terra"
 	}
 	return &OpenAICompatExtractor{
 		BaseURL: base,

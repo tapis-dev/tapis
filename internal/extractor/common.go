@@ -234,19 +234,24 @@ func estimateTokenCost(provider, baseURL, model string, inputTokens, outputToken
 	if baseURL != "" && netguard.IsLoopbackURL(baseURL) {
 		return 0
 	}
+	if inM, outM, ok := LookupModelPricing(model); ok {
+		return (float64(inputTokens)*inM + float64(outputTokens)*outM) / 1_000_000.0
+	}
 	m := strings.ToLower(strings.TrimSpace(model))
 	var inPerM, outPerM float64
 	switch provider {
 	case "gemini":
 		switch {
-		case strings.Contains(m, "pro"):
-			inPerM, outPerM = 1.25, 10.0
-		default: // flash / flash-lite
-			inPerM, outPerM = 0.15, 0.60
+		case strings.Contains(m, "flash-lite"):
+			inPerM, outPerM = 0.30, 2.50
+		case strings.Contains(m, "pro") || strings.Contains(m, "gemini-4"):
+			inPerM, outPerM = 2.00, 12.0
+		default: // stable flash (e.g. gemini-3.8-flash, gemini-3.6-flash)
+			inPerM, outPerM = 0.75, 3.75
 		}
 	case "anthropic":
 		switch {
-		case strings.Contains(m, "opus"):
+		case strings.Contains(m, "opus") || strings.Contains(m, "fable"):
 			inPerM, outPerM = 15.0, 75.0
 		case strings.Contains(m, "haiku"):
 			inPerM, outPerM = 0.80, 4.0
@@ -255,12 +260,14 @@ func estimateTokenCost(provider, baseURL, model string, inputTokens, outputToken
 		}
 	default: // openai_compat
 		switch {
-		case strings.Contains(m, "gpt-4o-mini"), strings.Contains(m, "mini"), strings.Contains(m, "nano"):
-			inPerM, outPerM = 0.15, 0.60
-		case strings.Contains(m, "gpt-4o"), strings.Contains(m, "gpt-4.1"):
-			inPerM, outPerM = 2.50, 10.0
+		case strings.Contains(m, "terra"), strings.Contains(m, "luna"), strings.Contains(m, "mini"), strings.Contains(m, "nano"), strings.Contains(m, "flash"):
+			inPerM, outPerM = 0.30, 1.50
+		case strings.Contains(m, "astra"):
+			inPerM, outPerM = 5.00, 20.0
+		case strings.Contains(m, "sol"), strings.Contains(m, "gpt-4o"), strings.Contains(m, "gpt-4.1"):
+			inPerM, outPerM = 2.00, 8.00
 		default:
-			inPerM, outPerM = 0.30, 1.20
+			inPerM, outPerM = 0.40, 1.50
 		}
 	}
 	return (float64(inputTokens)*inPerM + float64(outputTokens)*outPerM) / 1_000_000.0

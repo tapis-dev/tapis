@@ -39,6 +39,6 @@ All 24 scenarios execute directly against Tapis's production `templates`, `inter
 To benchmark real multimodal models (Gemini, Claude, OpenAI, OpenRouter, or local Ollama) against your own approved documents for field accuracy, cost, and latency:
 
 ```bash
-tapis eval --pipeline supplier_invoices --provider gemini --model gemini-2.5-flash
+tapis eval --pipeline supplier_invoices --provider gemini --model gemini-3.8-flash
 tapis eval --pipeline supplier_invoices --provider openai_compat --model qwen2.5vl:7b
 ```

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { Bell, CheckCircle2, Copy, Lock, PlugZap, Save, ShieldCheck, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Bell, CheckCircle2, Copy, Lock, PlugZap, RefreshCw, Save, ShieldCheck, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { UIStrings } from "../i18n";
 import { apiFetch } from "../lib/api";
-import type { RuntimeSettingsView } from "../types";
+import type { LiveModelItem, ProviderCatalogItem, RuntimeSettingsView } from "../types";
 import { ModalDialog } from "./ModalDialog";
 import { PasswordInput } from "./PasswordInput";
 import { ProviderLogo } from "./ProviderLogos";
@@ -27,6 +27,9 @@ function isValidOptionalHTTPURL(val: string): boolean {
 
 export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsViewProps) {
   const [settings, setSettings] = useState<RuntimeSettingsView | null>(null);
+  const [providers, setProviders] = useState<ProviderCatalogItem[]>([]);
+  const [liveModels, setLiveModels] = useState<LiveModelItem[]>([]);
+  const [fetchingModels, setFetchingModels] = useState<boolean>(false);
   const [defaultProvider, setDefaultProvider] = useState<string>("auto");
   const [apiBase, setApiBase] = useState<string>("");
   const [apiModel, setApiModel] = useState<string>("");
@@ -56,7 +59,13 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
   };
 
   const load = useCallback(async () => {
-    const res = await apiFetch<RuntimeSettingsView>("/api/v1/settings");
+    const [res, provRes] = await Promise.all([
+      apiFetch<RuntimeSettingsView>("/api/v1/settings"),
+      apiFetch<{ providers?: ProviderCatalogItem[] }>("/api/v1/providers"),
+    ]);
+    if (provRes.ok && Array.isArray(provRes.data?.providers)) {
+      setProviders(provRes.data.providers);
+    }
     if (res.ok && res.data) {
       const s = res.data;
       setSettings(s);
@@ -77,6 +86,55 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
   useEffect(() => {
     void load();
   }, [load]);
+
+  const activeProviderSpec = useMemo(
+    () => providers.find((p) => p.id === defaultProvider) ?? null,
+    [providers, defaultProvider],
+  );
+
+  const handleSelectProvider = (nextId: string) => {
+    setDefaultProvider(nextId);
+    setLiveModels([]);
+    const spec = providers.find((p) => p.id === nextId);
+    if (!spec) return;
+    if (spec.protocol === "openai_compat" && spec.default_base_url) {
+      setApiBase(spec.default_base_url);
+    }
+    if (spec.default_model) {
+      setApiModel(spec.default_model);
+    }
+  };
+
+  const handleFetchLiveModels = async () => {
+    setFetchingModels(true);
+    setValidationErr("");
+    try {
+      const spec = activeProviderSpec;
+      const keyForProbe =
+        spec?.protocol === "gemini"
+          ? geminiKey
+          : spec?.protocol === "anthropic"
+            ? anthropicKey
+            : apiKey;
+      const res = await apiFetch<{ ok?: boolean; models?: LiveModelItem[]; error?: string }>("/api/v1/settings/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: defaultProvider,
+          api_base: apiBase.trim(),
+          api_key: keyForProbe,
+        }),
+      });
+      if (res.ok && res.data?.ok && Array.isArray(res.data.models)) {
+        setLiveModels(res.data.models);
+        onNotify(`${t.modelsLoadedPrefix} ${res.data.models.length} ${t.modelsLoadedSuffix}`);
+      } else {
+        onNotify(`${t.modelsFailedPrefix} ${res.data?.error || res.errorMessage}`, "error");
+      }
+    } finally {
+      setFetchingModels(false);
+    }
+  };
 
   const hasUnsavedCredentials = useMemo(() => {
     if (!settings) return false;
@@ -284,25 +342,92 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                   id={ids.prov}
                   className="pipeline-select"
                   value={defaultProvider}
-                  onChange={(e) => setDefaultProvider(e.target.value)}
+                  onChange={(e) => handleSelectProvider(e.target.value)}
                 >
                   <option value="auto">{t.optAuto}</option>
-                  <option value="demo">{t.optDemo}</option>
-                  <option value="gemini">{t.optGemini}</option>
-                  <option value="anthropic">{t.optAnthropic}</option>
-                  <option value="openai_compat">{t.optOpenAI}</option>
+                  {providers.length > 0 ? (
+                    <>
+                      {(["cloud", "gateway", "local", "builtin"] as const).map((cat) => {
+                        const group = providers.filter((p) => p.category === cat);
+                        if (group.length === 0) return null;
+                        const label =
+                          cat === "cloud"
+                            ? t.catCloud
+                            : cat === "gateway"
+                              ? t.catGateway
+                              : cat === "local"
+                                ? t.catLocal
+                                : t.catBuiltin;
+                        return (
+                          <optgroup key={cat} label={label}>
+                            {group.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        );
+                      })}
+                    </>
+                  ) : (
+                    <>
+                      <option value="demo">{t.optDemo}</option>
+                      <option value="gemini">{t.optGemini}</option>
+                      <option value="anthropic">{t.optAnthropic}</option>
+                      <option value="openai_compat">{t.optOpenAI}</option>
+                    </>
+                  )}
                 </select>
+                {activeProviderSpec && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginTop: "0.45rem", alignItems: "center" }}>
+                    {activeProviderSpec.local_only_safe && (
+                      <span className="badge badge-neon">{t.localPrivateBadge}</span>
+                    )}
+                    {activeProviderSpec.native_pdf && (
+                      <span className="badge badge-neutral">{t.nativePdfBadge}</span>
+                    )}
+                    {activeProviderSpec.env_key && (
+                      <span className="badge badge-neutral mono">{activeProviderSpec.env_key}</span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="field-card">
-                <label htmlFor={ids.model}>{t.modelOverrideLabel}</label>
+                <div className="field-head">
+                  <label htmlFor={ids.model}>{t.modelOverrideLabel}</label>
+                  {defaultProvider !== "demo" && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      disabled={fetchingModels || busy}
+                      onClick={() => void handleFetchLiveModels()}
+                    >
+                      <RefreshCw size={11} aria-hidden="true" />
+                      {fetchingModels ? t.fetchingModels : t.fetchModelsBtn}
+                    </button>
+                  )}
+                </div>
                 <input
                   id={ids.model}
                   type="text"
-                  placeholder="gemini-2.5-flash / gpt-4o"
+                  list={`${ids.model}-list`}
+                  placeholder={activeProviderSpec?.default_model || "gemini-3.8-flash / claude-sonnet-5-5 / gpt-6.2-sol"}
                   value={apiModel}
                   onChange={(e) => setApiModel(e.target.value)}
                 />
+                <datalist id={`${ids.model}-list`}>
+                  {(activeProviderSpec?.models ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                  {liveModels.map((m) => (
+                    <option key={`live-${m.id}`} value={m.id}>
+                      {m.display_name || m.id}
+                    </option>
+                  ))}
+                </datalist>
               </div>
 
               <div className="field-card">
@@ -318,6 +443,59 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                 />
               </div>
             </div>
+
+            {activeProviderSpec && activeProviderSpec.models.length > 0 && (
+              <div className="field-card" style={{ marginBottom: "0.85rem" }}>
+                <div className="muted" style={{ fontSize: "0.78rem", marginBottom: "0.45rem" }}>
+                  {activeProviderSpec.description}
+                </div>
+                <div style={{ fontSize: "0.75rem", fontWeight: 600, marginBottom: "0.35rem" }}>
+                  {t.recommendedModelsLabel}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+                  {activeProviderSpec.models.map((m) => {
+                    const selected = apiModel.trim() === m.id;
+                    const priceLabel =
+                      m.input_per_1m_usd === 0 && m.output_per_1m_usd === 0
+                        ? "$0"
+                        : `$${m.input_per_1m_usd}/$${m.output_per_1m_usd}`;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`btn btn-sm ${selected ? "btn-ink" : "btn-ghost"}`}
+                        title={m.notes || m.label}
+                        onClick={() => setApiModel(m.id)}
+                      >
+                        <span className="mono">{m.id}</span>
+                        <span className="muted" style={{ fontSize: "0.7rem" }}>
+                          ({priceLabel})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {liveModels.length > 0 && (
+                  <div style={{ marginTop: "0.65rem" }}>
+                    <div style={{ fontSize: "0.75rem", fontWeight: 600, marginBottom: "0.35rem" }}>
+                      {t.liveModelsLabel} ({liveModels.length})
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", maxHeight: "120px", overflowY: "auto" }}>
+                      {liveModels.slice(0, 60).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className={`btn btn-sm ${apiModel.trim() === m.id ? "btn-ink" : "btn-ghost"}`}
+                          onClick={() => setApiModel(m.id)}
+                        >
+                          <span className="mono">{m.id}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="field-grid settings-grid">
               <div className="field-card">

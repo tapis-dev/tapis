@@ -71,7 +71,7 @@ Run `make bench` (zero API keys required) to reproduce all **24 hard-document sc
 - **Declarative Normalizers, QR Decoding & Multi-Page PDF Splitting**: Built-in post-extraction field normalizers (`date_dmy_to_iso`, `currency_code`, `number_clean`, `round2`, `round_5sen`, `trim`, `uppercase`), pure-Go QR code decoding (`_qr_codes` + CEL `qr_contains` with 25 MP decompression guard), pipeline-level `extractor.instructions`, and pure-Go multi-page copier PDF splitting (`split_pdf_pages` / `?split=true`).
 - **Declarative Auto-Router & Messaging Webhooks**: Route mixed incoming documents automatically via YAML `routing.match_keywords` (`POST /api/v1/route/ingest`, `tapis ingest --auto`), plus verified Telegram Bot and WhatsApp Cloud API inbound webhooks alongside Email IMAP (`UID BODY.PEEK[]`), AWS SigV4 S3, and folder watchers.
 - **Enterprise Governance, RBAC, Dry-Run & Alerts**: In-memory **Test Preview Sandbox** inside Workflow Studio (`POST /api/v1/pipelines/dry-run`), optional single-token (`TAPIS_AUTH_TOKEN`) or multi-user RBAC (`TAPIS_USERS` with `admin` / `manager` / `clerk` tiered approvals & `422` Exception Override flow), GDPR/PDPA controls (`compliance.retention_days` auto-shredding, `pii_fields` masking, full-egress `local_only` blocker), AES-256-GCM at-rest key encryption (`TAPIS_MASTER_KEY`), Master+Detail `csv_flat` accounting export with CSV formula-injection protection, and Slack / MS Teams / JSON alert webhooks.
-- **Native multimodal BYOK extractors**: Built-in adapters for **Google Gemini** (`x-goog-api-key` header auth, Gemini 2.5 thinking-part filtering), **Anthropic Claude** (native PDF/image), **OpenAI-compatible** (OpenAI, OpenRouter, Ollama, vLLM, with automatic `pdftoppm` PDF rasterization + hardened pure-Go PDF text-stream fallback), exponential-backoff retries, zero-API-key Demo extractor, and `fallback_model` auto-escalation.
+- **16 Built-in LLM & Vision Providers + Live Model Discovery ([`docs/providers.md`](docs/providers.md))**: Native multimodal PDF/image adapters for **Google Gemini** (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `x-goog-api-key` header auth, thinking-part filtering) and **Anthropic Claude** (`claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-opus-5-5`), plus zero-config presets for **OpenAI** (`gpt-6.2-sol`, `gpt-6.1-terra`), **OpenRouter**, **Mistral AI**, **Alibaba Qwen (DashScope)**, **DeepSeek**, **xAI Grok**, **Groq**, **Together AI**, **Fireworks AI**, **Ollama** (`qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`), **LM Studio**, **vLLM / SGLang**, and custom OpenAI-compatible gateways, plus 1-click **Fetch Live Models** (`POST /api/v1/settings/models`), `tapis providers` CLI, `fallback_model` auto-escalation, and zero-key `demo` mode.
 
 ## Quickstart (30 Seconds, Zero API Key Required)
 
@@ -160,12 +160,13 @@ export TAPIS_AUTH_TOKEN="replace-with-strong-random-token"
 ```bash
 tapis up [--addr :8080] [--db ./data/tapis.db] [--auth-token ...] [--users "alice:pass:admin,..."] [--pipeline ./pipeline.yaml]
 tapis templates [--region JP] [--industry finance] [--query invoice]
+tapis providers [--category cloud|gateway|local|builtin] [--json]
 tapis init --template jp/qualified-invoice [--out ./my_invoice.yaml] [--force]
 tapis init --from https://raw.githubusercontent.com/.../pipeline.yaml [--out ./custom.yaml]
 tapis validate examples/pipelines/*.yaml templates/*/*.yaml
 tapis test --fixture templates/fixtures/eu-vat-invoice.json [--pipeline ./custom.yaml]
 tapis ingest --auto --split --dir ./scans --concurrency 4 [--server http://localhost:8080] [--token ...] [--user ...]
-tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-2.5-flash]
+tapis eval --pipeline supplier_invoices [--provider gemini --model gemini-3.8-flash]
 tapis mcp [--db ./data/tapis.db] [--pipeline ./pipeline.yaml] [--read-only]
 tapis context export --out ./tapis-context [--include-records]
 tapis context import --dir ./tapis-context [--dry-run]
@@ -201,8 +202,8 @@ description: "Malaysia LHDN MyInvois / SST tax invoice with conditional rate and
 
 extractor:
   provider: auto
-  model: gemini-2.5-flash
-  fallback_model: gemini-2.5-pro
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
   use_vendor_memory: true
 
 schema:

@@ -104,6 +104,40 @@ export interface PipelineConfig {
   validators?: ValidatorRule[];
 }
 
+export interface ProviderModelSpec {
+  id: string;
+  label: string;
+  tier: string;
+  input_per_1m_usd: number;
+  output_per_1m_usd: number;
+  context_window?: number;
+  native_pdf: boolean;
+  vision: boolean;
+  notes?: string;
+}
+
+export interface ProviderCatalogItem {
+  id: string;
+  name: string;
+  protocol: string;
+  category: string; // cloud | gateway | local | builtin
+  default_base_url?: string;
+  default_model: string;
+  fallback_model?: string;
+  env_key?: string;
+  requires_api_key: boolean;
+  local_only_safe: boolean;
+  native_pdf: boolean;
+  docs_url?: string;
+  description: string;
+  models: ProviderModelSpec[];
+}
+
+export interface LiveModelItem {
+  id: string;
+  display_name?: string;
+}
+
 export interface RuntimeSettingsView {
   default_provider: string;
   api_base: string;
@@ -116,6 +150,7 @@ export interface RuntimeSettingsView {
   has_api_key: boolean;
   has_gemini_key: boolean;
   has_anthropic_key: boolean;
+  detected_env_providers?: string[];
 }
 
 export interface DryRunResult {

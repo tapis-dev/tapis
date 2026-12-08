@@ -72,7 +72,7 @@ func TestGeminiHeaderAuthRetryAndThinkingParts(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := NewGemini(srv.URL, "secret-gemini-key", "gemini-2.5-flash")
+	g := NewGemini(srv.URL, "secret-gemini-key", "gemini-3.8-flash")
 	res, err := g.Extract(context.Background(), plugin.RawDocument{
 		Filename:    "inv.txt",
 		ContentType: "text/plain; charset=utf-8",
