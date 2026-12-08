@@ -209,25 +209,43 @@ func (e *Engine) SelectExtractor(ctx context.Context, cfg *pipeline.Config, over
 		case "demo":
 			return extractor.NewDemo(), "tapis-demo-v1"
 		case "gemini":
-			if model == "" || strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "claude-") {
-				model = spec.DefaultModel
+			if model == "" || isForeignModelForProvider(spec.ID, model) {
+				if overrideModel != "" && spec.FallbackModel != "" {
+					model = spec.FallbackModel
+				} else {
+					model = spec.DefaultModel
+				}
 			}
 			return extractor.NewGemini(apiBase, geminiKey, model), model
 		case "anthropic":
-			if model == "" || strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "gemini-") {
-				model = spec.DefaultModel
+			if model == "" || isForeignModelForProvider(spec.ID, model) {
+				if overrideModel != "" && spec.FallbackModel != "" {
+					model = spec.FallbackModel
+				} else {
+					model = spec.DefaultModel
+				}
 			}
 			return extractor.NewAnthropic(apiBase, anthropicKey, model), model
-		default: // openai_compat and all curated presets (openai, openrouter, mistral, dashscope, ollama, etc.)
+		default: // openai_compat and all curated presets (openai, deepseek, openrouter, mistral, dashscope, ollama, etc.)
 			resolvedBase := firstNonEmpty(apiBase, spec.DefaultBaseURL)
 			envKeyVal := ""
 			if spec.EnvKey != "" {
 				envKeyVal = os.Getenv(spec.EnvKey)
 			}
 			resolvedKey := firstNonEmpty(apiKey, envKeyVal)
+			effectiveSpec := spec
+			if effectiveSpec.ID == "openai_compat" {
+				if inferred, found := inferProviderFromBaseURL(resolvedBase); found {
+					effectiveSpec = inferred
+				}
+			}
 			resolvedModel := model
-			if resolvedModel == "" || (spec.ID != "openai_compat" && spec.ID != "openrouter" && strings.HasPrefix(resolvedModel, "gemini-")) {
-				resolvedModel = spec.DefaultModel
+			if resolvedModel == "" || isForeignModelForProvider(effectiveSpec.ID, resolvedModel) {
+				if overrideModel != "" && effectiveSpec.FallbackModel != "" {
+					resolvedModel = effectiveSpec.FallbackModel
+				} else {
+					resolvedModel = firstNonEmpty(rt.APIModel, e.opts.APIModel, effectiveSpec.DefaultModel)
+				}
 			}
 			return extractor.NewOpenAICompat(resolvedBase, resolvedKey, resolvedModel), resolvedModel
 		}
@@ -237,23 +255,78 @@ func (e *Engine) SelectExtractor(ctx context.Context, cfg *pipeline.Config, over
 	// unrelated host env vars like OPENAI_API_KEY unless that provider is explicitly selected).
 	if strings.TrimSpace(rt.GeminiKey) != "" || strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
 		gmModel := model
-		if gmModel == "" || strings.HasPrefix(gmModel, "gpt-") || strings.HasPrefix(gmModel, "claude-") {
-			gmModel = "gemini-3.5-flash-lite"
+		if gmModel == "" || isForeignModelForProvider("gemini", gmModel) {
+			if overrideModel != "" {
+				gmModel = "gemini-3.8-flash"
+			} else {
+				gmModel = "gemini-3.5-flash-lite"
+			}
 		}
 		return extractor.NewGemini("", firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), gmModel), gmModel
 	}
 	if strings.TrimSpace(rt.AnthropicKey) != "" || strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
 		antModel := model
-		if antModel == "" || strings.HasPrefix(antModel, "gpt-") || strings.HasPrefix(antModel, "gemini-") {
-			antModel = "claude-haiku-5-5"
+		if antModel == "" || isForeignModelForProvider("anthropic", antModel) {
+			if overrideModel != "" {
+				antModel = "claude-sonnet-5-5"
+			} else {
+				antModel = "claude-haiku-5-5"
+			}
 		}
 		return extractor.NewAnthropic("", firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), antModel), antModel
 	}
 	if strings.TrimSpace(apiKey) != "" {
 		oaiModel := firstNonEmpty(model, "gpt-6-luna")
+		if inferred, found := inferProviderFromBaseURL(apiBase); found && isForeignModelForProvider(inferred.ID, oaiModel) {
+			if overrideModel != "" && inferred.FallbackModel != "" {
+				oaiModel = inferred.FallbackModel
+			} else {
+				oaiModel = firstNonEmpty(rt.APIModel, e.opts.APIModel, inferred.DefaultModel)
+			}
+		}
 		return extractor.NewOpenAICompat(apiBase, apiKey, oaiModel), oaiModel
 	}
 	return extractor.NewDemo(), "tapis-demo-v1"
+}
+
+func inferProviderFromBaseURL(baseURL string) (extractor.ProviderSpec, bool) {
+	norm := strings.ToLower(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
+	if norm == "" {
+		return extractor.ProviderSpec{}, false
+	}
+	for _, p := range extractor.Catalog() {
+		if p.DefaultBaseURL != "" && strings.ToLower(strings.TrimRight(p.DefaultBaseURL, "/")) == norm {
+			return p, true
+		}
+	}
+	return extractor.ProviderSpec{}, false
+}
+
+// isForeignModelForProvider returns true when a pipeline YAML default/fallback model
+// belongs to a different single-vendor provider than the active provider preset.
+func isForeignModelForProvider(providerID, model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return true
+	}
+	switch providerID {
+	case "openai_compat", "openrouter", "litellm", "siliconflow", "together", "fireworks", "nvidia":
+		// Multi-vendor routers and custom OpenAI-compat gateways accept arbitrary model IDs.
+		return false
+	case "gemini":
+		return !strings.HasPrefix(m, "gemini")
+	case "anthropic":
+		return !strings.HasPrefix(m, "claude")
+	case "openai", "azure":
+		return strings.HasPrefix(m, "gemini") || strings.HasPrefix(m, "claude") || strings.HasPrefix(m, "deepseek")
+	case "deepseek":
+		return !strings.HasPrefix(m, "deepseek")
+	default:
+		// Dedicated single-vendor or local runtimes (mistral, dashscope, zhipu, moonshot, xai, ollama, etc.)
+		// should never receive hardcoded OpenAI/Gemini/Anthropic template defaults.
+		return strings.HasPrefix(m, "gpt-") || strings.HasPrefix(m, "o1") || strings.HasPrefix(m, "o3") ||
+			strings.HasPrefix(m, "o4") || strings.HasPrefix(m, "gemini") || strings.HasPrefix(m, "claude")
+	}
 }
 
 // ResolveProviderCredentials resolves effective baseURL and API key for live model discovery.
@@ -605,9 +678,10 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		}
 		if shouldRetry {
 			doc.VendorKey = vendorKey
+			_, resolvedTarget := e.SelectExtractor(ctx, cfg, "", targetModel)
 			e.recordAudit(ctx, cfg.Pipeline, doc.ID, "self_correction_attempted", "system", "system", map[string]any{
 				"from_model":    res.Model,
-				"target_model":  targetModel,
+				"target_model":  resolvedTarget,
 				"feedback_errs": len(repairHints),
 			})
 			if fbDetail, fbErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, targetModel, repairHints...); fbErr == nil {

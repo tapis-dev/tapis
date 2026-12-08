@@ -32,7 +32,7 @@ curl http://127.0.0.1:8080/api/v1/providers
 | `zhipu` (`glm`, `zai`) | Zhipu AI (GLM / Z.ai) | `openai_compat` | `https://api.z.ai/api/paas/v4` | `glm-4.6v-flash` | `ZHIPU_API_KEY` | Via `pdftoppm` / text | No |
 | `moonshot` (`kimi`) | Moonshot AI (Kimi) | `openai_compat` | `https://api.moonshot.ai/v1` | `kimi-k2.5` | `MOONSHOT_API_KEY` | Via `pdftoppm` / text | No |
 | `volcengine` (`doubao`, `ark`) | BytePlus / Volcengine Ark | `openai_compat` | `https://ark.ap-southeast.bytepluses.com/api/v3` | `doubao-seed-1-6-vision` | `ARK_API_KEY` | Via `pdftoppm` / text | No |
-| `deepseek` | DeepSeek | `openai_compat` | `https://api.deepseek.com/v1` | `deepseek-chat` | `DEEPSEEK_API_KEY` | Selectable PDF / Office | No |
+| `deepseek` | DeepSeek | `openai_compat` | `https://api.deepseek.com/v1` | `deepseek-flash` | `DEEPSEEK_API_KEY` | Selectable PDF / Office | No |
 | `xai` (`grok`) | xAI Grok | `openai_compat` | `https://api.x.ai/v1` | `grok-4-fast` | `XAI_API_KEY` | Via `pdftoppm` / text | No |
 | `groq` | Groq Cloud | `openai_compat` | `https://api.groq.com/openai/v1` | `meta-llama/llama-4-scout-17b-16e-instruct` | `GROQ_API_KEY` | Via `pdftoppm` / text | No |
 | `siliconflow` | SiliconFlow | `openai_compat` | `https://api.siliconflow.com/v1` | `Qwen/Qwen3-VL-8B-Instruct` | `SILICONFLOW_API_KEY` | Via `pdftoppm` / text | No |
