@@ -149,21 +149,41 @@ func ListWithExternalDirs(extraDirs []string) ([]Template, error) {
 	return out, nil
 }
 
-// Get resolves a single template by ID (e.g. "jp/qualified-invoice") or pipeline name.
+// Get resolves a single template by ID (e.g. "jp/qualified-invoice") or pipeline name
+// using prioritized matching: exact ID -> exact pipeline name -> unique suffix match.
 func Get(id string) (Template, bool, error) {
-	needle := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(strings.ToLower(id)), ".yaml"), ".yml")
+	needle := stripYAMLExt(strings.TrimSpace(strings.ToLower(id)))
 	all, err := List()
 	if err != nil {
 		return Template{}, false, err
 	}
 	for _, t := range all {
-		if strings.ToLower(t.ID) == needle ||
-			strings.ToLower(t.Pipeline) == needle ||
-			strings.HasSuffix(strings.ToLower(t.ID), "/"+needle) {
+		if strings.ToLower(t.ID) == needle {
+			return t, true, nil
+		}
+	}
+	for _, t := range all {
+		if strings.ToLower(t.Pipeline) == needle {
+			return t, true, nil
+		}
+	}
+	for _, t := range all {
+		if strings.HasSuffix(strings.ToLower(t.ID), "/"+needle) {
 			return t, true, nil
 		}
 	}
 	return Template{}, false, nil
+}
+
+func stripYAMLExt(s string) string {
+	lower := strings.ToLower(s)
+	if strings.HasSuffix(lower, ".yaml") {
+		return s[:len(s)-5]
+	}
+	if strings.HasSuffix(lower, ".yml") {
+		return s[:len(s)-4]
+	}
+	return s
 }
 
 // LoadFromSource loads and validates a community template from either a local YAML file
@@ -225,7 +245,7 @@ func buildTemplate(relPath string, raw []byte, source string) (Template, error) 
 		return Template{}, err
 	}
 	cleanRel := strings.TrimPrefix(path.Clean(filepath.ToSlash(relPath)), "./")
-	id := strings.TrimSuffix(strings.TrimSuffix(cleanRel, ".yaml"), ".yml")
+	id := stripYAMLExt(cleanRel)
 	category := "custom"
 	if idx := strings.IndexByte(id, '/'); idx > 0 {
 		category = strings.ToLower(id[:idx])

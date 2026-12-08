@@ -79,7 +79,12 @@ func getEnv() (*cel.Env, error) {
 						if !exists || isNullValue(raw) {
 							return types.DefaultTypeAdapter.NativeToValue([]any{})
 						}
-						return types.DefaultTypeAdapter.NativeToValue(raw)
+						switch raw.(type) {
+						case []any, []map[string]any, []string, []ref.Val:
+							return types.DefaultTypeAdapter.NativeToValue(raw)
+						default:
+							return types.DefaultTypeAdapter.NativeToValue([]any{})
+						}
 					}),
 				),
 			),
@@ -247,6 +252,69 @@ func getEnv() (*cel.Env, error) {
 					}),
 				),
 			),
+			cel.Function("distinct_chars",
+				cel.Overload("distinct_chars_str",
+					[]*cel.Type{cel.StringType}, cel.IntType,
+					cel.UnaryBinding(func(sVal ref.Val) ref.Val {
+						s := textnorm.FoldUnicodeText(anyToString(sVal.Value()))
+						seen := make(map[rune]struct{}, len(s))
+						for _, r := range s {
+							seen[r] = struct{}{}
+						}
+						return types.Int(len(seen))
+					}),
+				),
+			),
+			cel.Function("char_at",
+				cel.Overload("char_at_str_int",
+					[]*cel.Type{cel.StringType, cel.IntType}, cel.StringType,
+					cel.BinaryBinding(func(sVal, idxVal ref.Val) ref.Val {
+						runes := []rune(textnorm.FoldUnicodeText(anyToString(sVal.Value())))
+						idx, ok := idxVal.Value().(int64)
+						if !ok || idx < 0 || int(idx) >= len(runes) {
+							return types.String("")
+						}
+						return types.String(string(runes[idx]))
+					}),
+				),
+			),
+			cel.Function("weighted_sum_alphabet",
+				cel.Overload("weighted_sum_alphabet_str_str_list_int",
+					[]*cel.Type{cel.StringType, cel.StringType, cel.ListType(cel.IntType)}, cel.IntType,
+					cel.FunctionBinding(func(args ...ref.Val) ref.Val {
+						if len(args) != 3 {
+							return types.Int(-1)
+						}
+						sRunes := []rune(strings.ToUpper(textnorm.FoldUnicodeText(anyToString(args[0].Value()))))
+						alphaRunes := []rune(strings.ToUpper(textnorm.FoldUnicodeText(anyToString(args[1].Value()))))
+						weights, ok := extractInt64Slice(args[2])
+						if !ok || len(weights) == 0 || len(alphaRunes) == 0 || len(sRunes) < len(weights) {
+							return types.Int(-1)
+						}
+						pos := make(map[rune]int64, len(alphaRunes))
+						for i, r := range alphaRunes {
+							pos[r] = int64(i)
+						}
+						var sum int64
+						for i, w := range weights {
+							v, exists := pos[sRunes[i]]
+							if !exists {
+								return types.Int(-1)
+							}
+							sum += v * w
+						}
+						return types.Int(sum)
+					}),
+				),
+			),
+			cel.Function("luhn_mod_n",
+				cel.Overload("luhn_mod_n_str_str",
+					[]*cel.Type{cel.StringType, cel.StringType}, cel.BoolType,
+					cel.BinaryBinding(func(sVal, alphaVal ref.Val) ref.Val {
+						return types.Bool(ValidateLuhnModN(anyToString(sVal.Value()), anyToString(alphaVal.Value())))
+					}),
+				),
+			),
 		)
 	})
 	return sharedEnv, sharedEnvErr
@@ -338,18 +406,24 @@ func ValidateIBAN(raw string) bool {
 	return rem == 1
 }
 
-// ValidateLuhn verifies ISO/IEC 7812 Luhn check digits on numeric strings.
+// ValidateLuhn verifies ISO/IEC 7812 Luhn check digits on numeric strings
+// and rejects trivial all-identical-digit placeholders (e.g. "0000000000").
 func ValidateLuhn(raw string) bool {
 	cleaned := strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(textnorm.FoldUnicodeText(raw)))
 	if len(cleaned) < 2 {
 		return false
 	}
+	allSame := true
+	first := cleaned[0]
 	sum := 0
 	double := false
 	for i := len(cleaned) - 1; i >= 0; i-- {
 		ch := cleaned[i]
 		if ch < '0' || ch > '9' {
 			return false
+		}
+		if ch != first {
+			allSame = false
 		}
 		d := int(ch - '0')
 		if double {
@@ -361,7 +435,45 @@ func ValidateLuhn(raw string) bool {
 		sum += d
 		double = !double
 	}
-	return sum%10 == 0
+	return !allSame && sum%10 == 0
+}
+
+// ValidateLuhnModN verifies ISO/IEC 7064 Luhn Mod N check characters over any alphabet
+// (e.g. Base-36 "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" for India 15-char GSTIN).
+func ValidateLuhnModN(raw, alphabet string) bool {
+	sRunes := []rune(strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(textnorm.FoldUnicodeText(raw)))))
+	alphaRunes := []rune(strings.ToUpper(textnorm.FoldUnicodeText(alphabet)))
+	n := len(alphaRunes)
+	if len(sRunes) < 2 || n < 2 {
+		return false
+	}
+	pos := make(map[rune]int, n)
+	for i, r := range alphaRunes {
+		pos[r] = i
+	}
+	allSame := true
+	first := sRunes[0]
+	sum := 0
+	factor := 1
+	for i := len(sRunes) - 1; i >= 0; i-- {
+		r := sRunes[i]
+		if r != first {
+			allSame = false
+		}
+		codePoint, ok := pos[r]
+		if !ok {
+			return false
+		}
+		addend := factor * codePoint
+		if factor == 2 {
+			factor = 1
+		} else {
+			factor = 2
+		}
+		addend = (addend / n) + (addend % n)
+		sum += addend
+	}
+	return !allSame && sum%n == 0
 }
 
 func isNullValue(v any) bool {

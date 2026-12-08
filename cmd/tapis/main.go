@@ -568,9 +568,9 @@ func runEval(args []string) error {
 func runTemplates(args []string) error {
 	fs := flag.NewFlagSet("templates", flag.ContinueOnError)
 	category := fs.String("category", "", "Optional folder category filter")
-	region := fs.String("region", "", "Filter by region/country code (e.g. GLOBAL, MY, SG, JP, KR, EU)")
-	industry := fs.String("industry", "", "Filter by industry vertical (e.g. finance, logistics, legal)")
-	query := fs.String("query", "", "Optional keyword search across title, description, and tags")
+	region := fs.String("region", "", "Filter by region/country code (e.g. GLOBAL, AR, BR, EU, JP, KR, MY, SA, SG, US)")
+	industry := fs.String("industry", "", "Filter by industry vertical (e.g. finance, logistics, legal, procurement, retail)")
+	query := fs.String("query", "", "Optional keyword search across ID, title, description, tags, and languages")
 	if help, err := parseFlags(fs, args); err != nil {
 		return err
 	} else if help {
@@ -598,7 +598,7 @@ func runTemplates(args []string) error {
 			continue
 		}
 		if qFilter != "" {
-			haystack := strings.ToLower(t.ID + " " + t.Title + " " + t.Description + " " + strings.Join(t.Tags, " "))
+			haystack := strings.ToLower(t.ID + " " + t.Pipeline + " " + t.Title + " " + t.Description + " " + t.Region + " " + t.Industry + " " + strings.Join(t.Tags, " ") + " " + strings.Join(t.Languages, " "))
 			if !strings.Contains(haystack, qFilter) {
 				continue
 			}
@@ -627,7 +627,9 @@ func runInit(args []string) error {
 		err  error
 	)
 	if strings.TrimSpace(*fromSource) != "" {
-		tmpl, err = templates.LoadFromSource(context.Background(), *fromSource)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		tmpl, err = templates.LoadFromSource(ctx, *fromSource)
 		if err != nil {
 			return err
 		}

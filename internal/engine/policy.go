@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tapis-dev/tapis/internal/normalizer"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/store"
 	"github.com/tapis-dev/tapis/internal/validator"
@@ -52,7 +53,8 @@ func EvaluateApprovalPolicy(cfg *pipeline.Config, data map[string]any, force boo
 	if cfg == nil || len(cfg.Routing.RequireReviewIf) == 0 {
 		return PolicyDecision{Allowed: true}
 	}
-	triggers := validator.EvaluateReviewTriggers(cfg, data)
+	normData := normalizer.Apply(cfg, data)
+	triggers := validator.EvaluateReviewTriggers(cfg, normData)
 	if len(triggers) == 0 {
 		return PolicyDecision{Allowed: true}
 	}

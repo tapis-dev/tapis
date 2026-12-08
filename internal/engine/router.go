@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/tapis-dev/tapis/internal/extractor"
@@ -125,10 +126,20 @@ func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType str
 			}
 		}
 
-		metaTokens := strings.Fields(strings.NewReplacer("_", " ", "-", " ", ",", " ", ".", " ").Replace(strings.ToLower(p.Pipeline + " " + p.Description)))
+		metaRaw := strings.ToLower(textnorm.FoldUnicodeText(
+			p.Pipeline + " " + p.Description + " " + p.Meta.Title + " " + strings.Join(p.Meta.Tags, " "),
+		))
+		metaTokens := strings.FieldsFunc(metaRaw, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
 		seenTok := make(map[string]bool)
 		for _, tok := range metaTokens {
-			if len(tok) < 4 || seenTok[tok] {
+			runes := utf8.RuneCountInString(tok)
+			minRunes := 3
+			if len(tok) > runes { // non-ASCII CJK / Arabic / Hangul / Cyrillic token
+				minRunes = 2
+			}
+			if runes < minRunes || seenTok[tok] {
 				continue
 			}
 			seenTok[tok] = true

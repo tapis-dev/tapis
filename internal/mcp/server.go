@@ -284,11 +284,14 @@ func (s *Server) toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "list_templates",
-			Description: "List built-in global, APAC, EU, and logistics declarative YAML workflow templates.",
+			Description: "List built-in and external community declarative YAML workflow templates across all regions and industries.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"category": map[string]any{"type": "string", "description": "Optional filter: global | apac | eu | logistics"},
+					"region":   map[string]any{"type": "string", "description": "Optional ISO country/region filter (e.g. GLOBAL, AR, BR, EU, JP, KR, MY, SA, SG, US)"},
+					"industry": map[string]any{"type": "string", "description": "Optional industry filter (e.g. finance, logistics, procurement, retail, legal, healthcare)"},
+					"query":    map[string]any{"type": "string", "description": "Optional keyword search across title, description, tags, languages, and pipeline"},
+					"category": map[string]any{"type": "string", "description": "Optional top-level folder filter (backwards-compatible)"},
 				},
 			},
 		},
@@ -437,6 +440,9 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 	case "list_templates":
 		var args struct {
 			Category string `json:"category"`
+			Region   string `json:"region"`
+			Industry string `json:"industry"`
+			Query    string `json:"query"`
 		}
 		_ = json.Unmarshal(rawArgs, &args)
 		all, err := templates.List()
@@ -444,10 +450,25 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 			return errResult(err)
 		}
 		cat := strings.ToLower(strings.TrimSpace(args.Category))
+		reg := strings.ToUpper(strings.TrimSpace(args.Region))
+		ind := strings.ToLower(strings.TrimSpace(args.Industry))
+		q := strings.ToLower(strings.TrimSpace(args.Query))
 		out := make([]templates.Template, 0, len(all))
 		for _, item := range all {
 			if cat != "" && strings.ToLower(item.Category) != cat {
 				continue
+			}
+			if reg != "" && strings.ToUpper(item.Region) != reg {
+				continue
+			}
+			if ind != "" && strings.ToLower(item.Industry) != ind {
+				continue
+			}
+			if q != "" {
+				hay := strings.ToLower(item.ID + " " + item.Pipeline + " " + item.Title + " " + item.Description + " " + item.Region + " " + item.Industry + " " + strings.Join(item.Tags, " ") + " " + strings.Join(item.Languages, " "))
+				if !strings.Contains(hay, q) {
+					continue
+				}
 			}
 			out = append(out, item)
 		}
@@ -1059,8 +1080,8 @@ func (s *Server) readResource(ctx context.Context, uri string) ([]resourceConten
 		}
 		return []resourceContent{{URI: uri, MimeType: "application/json", Text: string(b)}}, nil
 
-	case len(parts) == 3 && parts[0] == "templates":
-		tmplID := parts[1] + "/" + parts[2]
+	case len(parts) >= 2 && parts[0] == "templates":
+		tmplID := strings.Join(parts[1:], "/")
 		tmpl, ok, err := templates.Get(tmplID)
 		if err != nil {
 			return nil, err

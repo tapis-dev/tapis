@@ -7,6 +7,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/tapis-dev/tapis/internal/textnorm"
 )
 
 var fileLockRegistry sync.Map // map[string]*sync.Mutex
@@ -25,17 +29,29 @@ func lockSinkPath(path string) func() {
 }
 
 // sanitizeCSVCell defends spreadsheet/accounting imports (Excel, AutoCount, Xero, Bukku)
-// against CSV formula injection while preserving valid negative/positive numbers like -125.50.
+// against CSV formula injection (including leading whitespace/newlines, fullwidth operators,
+// and Unicode minus) while preserving valid negative/positive numbers like -125.50.
 func sanitizeCSVCell(s string) string {
 	if s == "" {
 		return s
 	}
-	first := s[0]
-	if first == '=' || first == '@' || first == '\t' || first == '\r' {
+	if s[0] == '\t' || s[0] == '\r' || s[0] == '\n' || s[0] == '\v' {
 		return "'" + s
 	}
-	if first == '+' || first == '-' {
-		if _, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err != nil {
+	trimmed := strings.TrimLeftFunc(s, unicode.IsSpace)
+	if trimmed == "" {
+		return s
+	}
+	first, _ := utf8.DecodeRuneInString(trimmed)
+	switch first {
+	case '=', '@', '\uFF1D', '\uFF20': // =, @, fullwidth ＝, ＠
+		return "'" + s
+	case '+', '-', '\u2212', '\uFF0B', '\uFF0D': // +, -, Unicode −, fullwidth ＋, －
+		if _, ok := textnorm.CleanNumber(trimmed); !ok {
+			return "'" + s
+		}
+		// Reject formula-looking strings even if trimmed starts with +/- unless pure Go float.
+		if _, err := strconv.ParseFloat(strings.TrimSpace(textnorm.FoldUnicodeText(trimmed)), 64); err != nil {
 			return "'" + s
 		}
 	}
@@ -71,7 +87,7 @@ func formatSQLScalar(v any) any {
 	}
 	switch t := v.(type) {
 	case string:
-		return t
+		return strings.ReplaceAll(t, "\x00", "")
 	case float64:
 		return strconv.FormatFloat(t, 'f', -1, 64)
 	case float32:

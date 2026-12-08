@@ -113,8 +113,8 @@ type ValidatorRule struct {
 	Tolerance        float64        `yaml:"tolerance,omitempty" json:"tolerance,omitempty"`
 	Value            float64        `yaml:"value,omitempty" json:"value,omitempty"`
 	Pattern          string         `yaml:"pattern,omitempty" json:"pattern,omitempty"`
-	MaxPastDays      int            `yaml:"max_past_days,omitempty" json:"max_past_days,omitempty"`
-	MaxFutureDays    int            `yaml:"max_future_days,omitempty" json:"max_future_days,omitempty"`
+	MaxPastDays      *int           `yaml:"max_past_days,omitempty" json:"max_past_days,omitempty"`
+	MaxFutureDays    *int           `yaml:"max_future_days,omitempty" json:"max_future_days,omitempty"`
 	TargetPipeline   string         `yaml:"target_pipeline,omitempty" json:"target_pipeline,omitempty"`
 	MatchField       string         `yaml:"match_field,omitempty" json:"match_field,omitempty"`
 	CompareField     string         `yaml:"compare_field,omitempty" json:"compare_field,omitempty"`
@@ -278,6 +278,11 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("array schema field %q must declare items", field)
 			}
 			for col, colSpec := range spec.Items {
+				switch colSpec.Type {
+				case "string", "number", "date", "boolean":
+				default:
+					return fmt.Errorf("schema field %q item %q has unsupported type %q", field, col, colSpec.Type)
+				}
 				for _, op := range colSpec.Normalize {
 					key := strings.ToLower(strings.TrimSpace(op))
 					if !textnorm.SupportedNormalizeOps[key] {
@@ -300,6 +305,9 @@ func (c *Config) Validate() error {
 	for i, rule := range c.Validators {
 		if strings.TrimSpace(rule.Name) == "" {
 			return fmt.Errorf("validator[%d] missing name", i)
+		}
+		if rule.When != nil && strings.TrimSpace(rule.When.Field) == "" {
+			return fmt.Errorf("validator %q has when condition with empty field", rule.Name)
 		}
 		switch rule.Type {
 		case "sum_match":
@@ -408,7 +416,7 @@ func (c *Config) Validate() error {
 		}
 		fkCol := strings.ToLower(strings.TrimSpace(c.Sink.ChildForeignKey))
 		if fkCol == "" {
-			fkCol = "parent_key"
+			fkCol = "parent_idempotency_key"
 		}
 		childReserved := map[string]bool{
 			fkCol:          true,

@@ -31,7 +31,7 @@ export function CorrectionsView({ corrections, deleting, t, onRequestDelete }: C
             {corrections.map((c) => (
               <article className="memory-card" key={c.id}>
                 <div className="field-head">
-                  <span className="hash-chip">{c.vendor_key}</span>
+                  <span className="hash-chip"><bdi dir="auto">{c.vendor_key}</bdi></span>
                   <button
                     type="button"
                     className="btn btn-sm btn-danger-outline"
@@ -45,14 +45,14 @@ export function CorrectionsView({ corrections, deleting, t, onRequestDelete }: C
                 {c.diff_fields.map((f) => (
                   <div className="diff-chip" key={f}>
                     <strong>{humanizeField(f)}:</strong>
-                    <span className="diff-old">{fmt(c.before_data?.[f])}</span>
+                    <span className="diff-old"><bdi dir="auto">{fmt(c.before_data?.[f])}</bdi></span>
                     <ArrowRight size={12} aria-hidden="true" />
-                    <span className="diff-new">{fmt(c.after_data?.[f])}</span>
+                    <span className="diff-new"><bdi dir="auto">{fmt(c.after_data?.[f])}</bdi></span>
                   </div>
                 ))}
                 {c.note && (
-                  <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--ink-secondary)" }}>
-                    {t.notePrefix} {c.note}
+                  <p dir="auto" style={{ margin: 0, fontSize: "0.82rem", color: "var(--ink-secondary)" }}>
+                    {t.notePrefix} <bdi dir="auto">{c.note}</bdi>
                   </p>
                 )}
                 <span className="conf-pill">

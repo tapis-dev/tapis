@@ -111,9 +111,8 @@ routing:
   match_keywords: ["ZATCA", "فاتورة ضريبية", "ضريبة القيمة المضافة", "الرقم الضريبي", "Fatoora", "SAR", "ر.س"]
   require_review_if:
     - field: total
-      op: gte
-      value: 50000
-      message: "Invoices >= 50,000 SAR require finance manager approval"
+      expr: '(get_str(doc, "currency") == "SAR" && get_num(doc, "total") >= 50000.0) || (get_str(doc, "currency") != "SAR" && get_num(doc, "total") >= 10000.0)'
+      message: "Invoices >= 50,000 SAR (or >= 10,000 USD/AED) require finance manager approval"
 
 sink:
   type: csv_flat

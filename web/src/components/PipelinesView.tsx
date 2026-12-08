@@ -469,8 +469,8 @@ export function PipelinesView({
                           <span className="badge badge-neutral mono">{tmpl.field_count} {t.fieldsSuffix}</span>
                         )}
                       </div>
-                      <h3 className="template-card-title">{tmpl.title}</h3>
-                      <p className="template-card-desc">{tmpl.description}</p>
+                      <h3 className="template-card-title" dir="auto">{tmpl.title}</h3>
+                      <p className="template-card-desc" dir="auto">{tmpl.description}</p>
                       <div className="template-card-foot">
                         <span className="mono" style={{ fontSize: "0.7rem", color: "var(--ink-muted)" }}>
                           {tmpl.rule_count} {t.rulesSuffix}

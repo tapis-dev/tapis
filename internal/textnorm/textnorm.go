@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // SupportedNormalizeOps lists all declarative normalizer operations allowed in schema.<field>.normalize.
@@ -27,14 +29,25 @@ var SupportedNormalizeOps = map[string]bool{
 	"round_5sen":      true,
 }
 
-// FoldUnicodeText normalizes Unicode fullwidth ASCII, non-breaking/ideographic spaces,
-// regional decimal digits (Arabic-Indic, Eastern Arabic/Persian, Thai, Devanagari, Bengali),
+// FoldUnicodeText strips invisible Unicode BiDi/BOM/NUL control characters, converts
+// decomposed accents to NFC, and folds fullwidth ASCII, non-breaking/ideographic spaces,
+// regional decimal digits (Arabic-Indic, Persian, Thai, Devanagari, Bengali),
 // Arabic decimal/thousands marks, and mathematical minus signs into ASCII equivalents.
 func FoldUnicodeText(s string) string {
+	if s == "" {
+		return ""
+	}
+	// Precompose NFD accents (common in macOS PDFKit / OCR) to NFC first.
+	s = norm.NFC.String(s)
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
 		switch {
+		// Strip invisible BiDi directional marks, BOM, zero-width spaces, soft hyphens, and NUL bytes.
+		case r == 0 || r == '\uFEFF' || r == '\u00AD' || r == '\u061C' ||
+			r == '\u200B' || r == '\u200E' || r == '\u200F' || r == '\u2060' ||
+			(r >= '\u202A' && r <= '\u202E') || (r >= '\u2066' && r <= '\u2069'):
+			continue
 		case r == '\u3000' || r == '\u00A0' || r == '\u202F' || r == '\u2009' || r == '\u2007':
 			b.WriteByte(' ')
 		case r >= 0xFF01 && r <= 0xFF5E: // Fullwidth ASCII variants
@@ -66,6 +79,15 @@ func FoldUnicodeText(s string) string {
 	return b.String()
 }
 
+// FoldNFKC applies full Unicode NFKC compatibility normalization (halfwidth Katakana,
+// ligatures, superscripts, compatibility CJK) followed by FoldUnicodeText.
+func FoldNFKC(s string) string {
+	if s == "" {
+		return ""
+	}
+	return FoldUnicodeText(norm.NFKC.String(s))
+}
+
 // DigitsOnly folds all regional Unicode numerals to ASCII and strips all non-digit characters.
 func DigitsOnly(s string) string {
 	folded := FoldUnicodeText(s)
@@ -87,7 +109,7 @@ var rawCurrencyStripTokens = []string{
 	"CHF", "PLN", "CZK", "SEK", "NOK", "DKK", "HUF", "RON", "TRY", "RUB", "UAH",
 	"SAR", "AED", "QAR", "KWD", "BHD", "OMR", "EGP", "ILS", "NIS", "ZAR", "NGN", "KES",
 	// Multi-character symbols & local abbreviations
-	"SG$", "US$", "AU$", "CA$", "NZ$", "HK$", "NT$", "AR$", "MX$", "CL$", "CO$", "$AR", "$U",
+	"SG$", "US$", "U$S", "AU$", "CA$", "NZ$", "HK$", "NT$", "AR$", "MX$", "CL$", "CO$", "$AR", "$U",
 	"SFR.", "SFR", "FR.", "S/.", "S/", "RP.", "RP", "RS.", "RS", "RM", "R$", "S$", "A$", "C$",
 	"E£", "DHS", "DH", "SR", "TL", "KR.", "KR", "FT", "LEI", "KSH", "TK.",
 	"ZŁ", "ZL", "KČ", "KC", "VNĐ",
@@ -95,7 +117,7 @@ var rawCurrencyStripTokens = []string{
 	"ر.س.", "ر.س", "د.إ.", "د.إ", "ر.ق", "د.ك", "د.ب", "ر.ع", "ج.م",
 	"ريال", "درهم", "บาท", "人民币",
 	// Single-character currency symbols
-	"$", "€", "£", "¥", "₩", "฿", "₫", "Đ", "₱", "₹", "₺", "₽", "₴", "₪", "₦", "৳", "﷼",
+	"$", "€", "£", "¥", "₩", "฿", "₫", "Đ", "₱", "₹", "₺", "₽", "₴", "₪", "₦", "৳", "﷼", "⃀",
 	"円", "원", "元",
 }
 
@@ -112,10 +134,10 @@ func init() {
 }
 
 // CleanNumber parses formatted monetary strings across global locale conventions:
-// Anglo ("$1,240.50"), EU/LATAM ("AR$ 1.240,50", "1.234.567,89 €"), French NBSP ("1 234,50 €"),
-// Swiss apostrophe ("CHF 1'234'567.89"), multi-dot integer ("Rp 1.250.000"),
-// Indian ("₹ 12,34,567.89"), Arabic-Indic ("١٬٢٥٠٫٥٠ ر.س"), parenthesized negatives ("(1.240,50)"),
-// and SAP/German trailing minus ("1.240,50-").
+// Anglo ("$1,240.50"), EU/LATAM ("AR$ 1.240,50", "1.234.567,89 €"), DACH/Swiss dash-cents
+// ("1.250,- €", "CHF 1'250.-"), French NBSP ("1 234,50 €"), Swiss apostrophe ("CHF 1'234'567.89"),
+// multi-dot integer ("Rp 1.250.000"), Indian ("₹ 12,34,567.89"), Arabic-Indic ("١٬٢٥٠٫٥٠ ر.س"),
+// parenthesized negatives ("(1.240,50)"), and SAP/German trailing minus ("1.240,50-").
 func CleanNumber(v any) (float64, bool) {
 	return cleanNumber(v, false)
 }
@@ -165,6 +187,28 @@ func cleanNumber(v any, preferEU bool) (float64, bool) {
 	}
 }
 
+// expandDashCents normalizes European/Swiss zero-cents dash notation ("1.250,-", "1.250,–",
+// "CHF 1'250.-") into explicit ".00" / ",00" BEFORE trailing-minus sign detection, preserving
+// whether comma or dot was the decimal separator.
+func expandDashCents(cur string) string {
+	for _, suf := range []struct{ tail, repl string }{
+		{",-", ",00"},
+		{",\u2013", ",00"},
+		{",\u2014", ",00"},
+		{".-", ".00"},
+		{".\u2013", ".00"},
+		{".\u2014", ".00"},
+	} {
+		if strings.HasSuffix(cur, suf.tail) {
+			prefix := cur[:len(cur)-len(suf.tail)]
+			if len(prefix) > 0 && prefix[len(prefix)-1] >= '0' && prefix[len(prefix)-1] <= '9' {
+				return prefix + suf.repl
+			}
+		}
+	}
+	return cur
+}
+
 func parseLocaleNumber(raw string, preferEU bool) (float64, bool) {
 	s := strings.TrimSpace(FoldUnicodeText(raw))
 	if s == "" {
@@ -172,21 +216,23 @@ func parseLocaleNumber(raw string, preferEU bool) (float64, bool) {
 	}
 	neg := false
 	stripSigns := func(in string) string {
-		cur := strings.TrimSpace(in)
+		cur := expandDashCents(strings.TrimSpace(in))
 		for {
 			before := cur
 			if strings.HasPrefix(cur, "(") && strings.HasSuffix(cur, ")") && len(cur) > 2 {
-				neg = !neg
-				cur = strings.TrimSpace(cur[1 : len(cur)-1])
+				neg = true
+				cur = expandDashCents(strings.TrimSpace(cur[1 : len(cur)-1]))
 			}
 			if strings.HasPrefix(cur, "-") {
-				neg = !neg
+				neg = true
 				cur = strings.TrimSpace(cur[1:])
 			} else if strings.HasPrefix(cur, "+") {
 				cur = strings.TrimSpace(cur[1:])
 			}
-			if strings.HasSuffix(cur, "-") {
-				neg = !neg
+			cur = expandDashCents(cur)
+			// SAP/German trailing minus (e.g. "1.240,50-"): only treat as negative when preceded by a digit.
+			if len(cur) >= 2 && strings.HasSuffix(cur, "-") && cur[len(cur)-2] >= '0' && cur[len(cur)-2] <= '9' {
+				neg = true
 				cur = strings.TrimSpace(cur[:len(cur)-1])
 			}
 			if cur == before {
@@ -200,21 +246,28 @@ func parseLocaleNumber(raw string, preferEU bool) (float64, bool) {
 	upper := strings.ToUpper(s)
 	for pass := 0; pass < 3; pass++ {
 		changed := false
-		for _, tok := range sortedCurrencyStripTokens {
-			if strings.HasPrefix(upper, tok) {
-				rest := upper[len(tok):]
-				if tokenPrefixBoundaryOK(tok, rest) {
-					upper = strings.TrimSpace(rest)
-					changed = true
-					break
+		// Handle South African Rand "R " prefix only when followed by whitespace to avoid stripping arbitrary "R123" codes.
+		if strings.HasPrefix(upper, "R ") {
+			upper = strings.TrimSpace(upper[2:])
+			changed = true
+		}
+		if !changed {
+			for _, tok := range sortedCurrencyStripTokens {
+				if strings.HasPrefix(upper, tok) {
+					rest := upper[len(tok):]
+					if tokenPrefixBoundaryOK(tok, rest) {
+						upper = strings.TrimSpace(rest)
+						changed = true
+						break
+					}
 				}
-			}
-			if strings.HasSuffix(upper, tok) {
-				rest := upper[:len(upper)-len(tok)]
-				if tokenSuffixBoundaryOK(tok, rest) {
-					upper = strings.TrimSpace(rest)
-					changed = true
-					break
+				if strings.HasSuffix(upper, tok) {
+					rest := upper[:len(upper)-len(tok)]
+					if tokenSuffixBoundaryOK(tok, rest) {
+						upper = strings.TrimSpace(rest)
+						changed = true
+						break
+					}
 				}
 			}
 		}
@@ -224,9 +277,13 @@ func parseLocaleNumber(raw string, preferEU bool) (float64, bool) {
 		}
 	}
 
-	// Strip space and Swiss apostrophe thousands separators.
-	upper = strings.NewReplacer(" ", "", "'", "", "\u2019", "").Replace(upper)
+	// Strip space and Swiss/French apostrophe thousands separators.
+	upper = strings.NewReplacer(" ", "", "'", "", "\u2019", "", "\u2018", "", "\u02BC", "", "\u2032", "").Replace(upper)
 	if upper == "" {
+		return 0, false
+	}
+	// Reject Go strconv.ParseFloat non-decimal extensions (hex floats "0x1p4", digit underscores "2026_01").
+	if strings.ContainsAny(upper, "_XP") {
 		return 0, false
 	}
 
@@ -283,12 +340,17 @@ func normalizeNumericSeparators(s string, preferEU bool) string {
 
 	case commaCount > 0:
 		if commaCount > 1 {
-			return strings.ReplaceAll(s, ",", "")
+			// Validate Western (1,234,567) or Indian (12,34,567) thousands grouping so garbage like "1,2,3" is rejected.
+			parts := strings.Split(s, ",")
+			if isValidCommaGrouping(parts) {
+				return strings.Join(parts, "")
+			}
+			return s
 		}
 		idx := strings.IndexByte(s, ',')
 		intPart := s[:idx]
 		fracPart := s[idx+1:]
-		if !preferEU && len(fracPart) == 3 && len(intPart) > 0 && intPart != "0" && isAllDigits(intPart) && isAllDigits(fracPart) {
+		if !preferEU && len(fracPart) == 3 && len(intPart) >= 1 && len(intPart) <= 3 && intPart != "0" && isAllDigits(intPart) && isAllDigits(fracPart) {
 			return intPart + fracPart
 		}
 		return intPart + "." + fracPart
@@ -324,6 +386,33 @@ func normalizeNumericSeparators(s string, preferEU bool) string {
 	default:
 		return s
 	}
+}
+
+func isValidCommaGrouping(parts []string) bool {
+	if len(parts) < 3 {
+		return false
+	}
+	if len(parts[0]) < 1 || len(parts[0]) > 3 || !isAllDigits(parts[0]) {
+		return false
+	}
+	last := parts[len(parts)-1]
+	if len(last) != 3 || !isAllDigits(last) {
+		return false
+	}
+	allThree := true
+	allTwo := true
+	for i := 1; i < len(parts)-1; i++ {
+		if !isAllDigits(parts[i]) {
+			return false
+		}
+		if len(parts[i]) != 3 {
+			allThree = false
+		}
+		if len(parts[i]) != 2 {
+			allTwo = false
+		}
+	}
+	return allThree || allTwo
 }
 
 func isAllDigits(s string) bool {

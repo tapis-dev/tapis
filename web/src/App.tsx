@@ -36,7 +36,10 @@ import {
   ORDERED_FIELDS,
   computeMathProof,
   humanizeField,
+  isEUFieldSpec,
+  isValidISODate,
   orderedItemColumns,
+  parseLocaleNumber,
   toBool,
   toNum,
 } from "./lib/workbenchUtils";
@@ -621,16 +624,27 @@ export default function App() {
         const schema = detail.pipeline?.schema ?? {};
         for (const [k, spec] of Object.entries(schema)) {
           if (spec.type === "number" && typeof payload[k] === "string") {
-            const parsed = Number(String(payload[k]).replace(/,/g, "").trim());
-            if (!Number.isNaN(parsed)) payload[k] = parsed;
+            const rawStr = String(payload[k]).trim();
+            if (rawStr === "") {
+              payload[k] = "";
+            } else {
+              const parsed = parseLocaleNumber(rawStr, isEUFieldSpec(spec));
+              payload[k] = parsed !== null ? parsed : rawStr;
+            }
           } else if (spec.type === "boolean") {
             payload[k] = toBool(payload[k]);
           } else if (spec.type === "array" && Array.isArray(payload[k]) && spec.items) {
             payload[k] = (payload[k] as Array<Record<string, unknown>>).map((row) => {
               const cleaned: Record<string, unknown> = { ...row };
               for (const [ck, cspec] of Object.entries(spec.items ?? {})) {
-                if (cspec.type === "number") {
-                  cleaned[ck] = toNum(cleaned[ck]);
+                if (cspec.type === "number" && typeof cleaned[ck] === "string") {
+                  const rawCell = String(cleaned[ck]).trim();
+                  if (rawCell === "") {
+                    cleaned[ck] = "";
+                  } else {
+                    const parsed = parseLocaleNumber(rawCell, isEUFieldSpec(cspec));
+                    cleaned[ck] = parsed !== null ? parsed : rawCell;
+                  }
                 } else if (cspec.type === "boolean") {
                   cleaned[ck] = toBool(cleaned[ck]);
                 }
@@ -826,8 +840,9 @@ export default function App() {
       } else if (colSpec.type === "number") {
         row[colKey] = rawVal;
         if ((colKey === "qty" || colKey === "unit_price") && "amount" in row) {
-          const q = toNum(colKey === "qty" ? rawVal : row.qty);
-          const u = toNum(colKey === "unit_price" ? rawVal : row.unit_price);
+          const preferEU = isEUFieldSpec(colSpec);
+          const q = toNum(colKey === "qty" ? rawVal : row.qty, preferEU);
+          const u = toNum(colKey === "unit_price" ? rawVal : row.unit_price, preferEU);
           row.amount = +(q * u).toFixed(2);
         }
       } else {
@@ -1637,6 +1652,7 @@ export default function App() {
                                 <select
                                   id={inputId}
                                   name={field}
+                                  dir="auto"
                                   disabled={isReadOnly}
                                   required={Boolean(spec?.required)}
                                   aria-invalid={hasErr ? "true" : undefined}
@@ -1703,7 +1719,16 @@ export default function App() {
                                   name={field}
                                   dir="auto"
                                   disabled={isReadOnly}
-                                  type={spec?.type === "date" ? "date" : "text"}
+                                  type={
+                                    spec?.type === "date" &&
+                                    (formData[field] === undefined ||
+                                      formData[field] === null ||
+                                      String(formData[field]).trim() === "" ||
+                                      isValidISODate(String(formData[field])))
+                                      ? "date"
+                                      : "text"
+                                  }
+                                  placeholder={spec?.type === "date" ? "YYYY-MM-DD" : undefined}
                                   inputMode={spec?.type === "number" ? "decimal" : undefined}
                                   spellCheck={false}
                                   required={Boolean(spec?.required)}
@@ -1730,7 +1755,7 @@ export default function App() {
                               {fieldChanged && !isReadOnly && (
                                 <div className="field-diff-row">
                                   <span className="field-diff-pill">
-                                    {t.inspector.editedFromPrefix} {String(origVal ?? "")})
+                                    {t.inspector.editedFromPrefix} <bdi dir="auto">{String(origVal ?? "")}</bdi>)
                                   </span>
                                   <button
                                     type="button"
@@ -1819,7 +1844,16 @@ export default function App() {
                                             />
                                           ) : (
                                             <input
-                                              type={colSpec.type === "date" ? "date" : "text"}
+                                              type={
+                                                colSpec.type === "date" &&
+                                                (row[colKey] === undefined ||
+                                                  row[colKey] === null ||
+                                                  String(row[colKey]).trim() === "" ||
+                                                  isValidISODate(String(row[colKey])))
+                                                  ? "date"
+                                                  : "text"
+                                              }
+                                              placeholder={colSpec.type === "date" ? "YYYY-MM-DD" : undefined}
                                               dir="auto"
                                               spellCheck={false}
                                               disabled={isReadOnly}
@@ -1881,6 +1915,7 @@ export default function App() {
                         <textarea
                           id={noteId}
                           name="review_note"
+                          dir="auto"
                           rows={2}
                           disabled={detail.document.status === "DELIVERED"}
                           placeholder={t.inspector.memoryNotePlaceholder}
@@ -2002,6 +2037,7 @@ export default function App() {
           <label htmlFor={rejectReasonId}>{t.a11y.rejectReasonLabel}</label>
           <textarea
             id={rejectReasonId}
+            dir="auto"
             rows={3}
             autoFocus
             placeholder={t.inspector.rejectReasonPlaceholder}

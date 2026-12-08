@@ -94,3 +94,29 @@ sink:
 		t.Fatalf("expected ic_number masked, got %+v", sanitized)
 	}
 }
+
+func TestEvaluateApprovalPolicyNormalizesBeforeTriggerCheck(t *testing.T) {
+	cfg, err := pipeline.Parse([]byte(`
+pipeline: norm_policy_test
+version: 1
+schema:
+  currency: { type: string, normalize: [currency_code] }
+  total:    { type: number, normalize: [number_clean_eu] }
+routing:
+  require_review_if:
+    - expr: 'get_str(doc, "currency") == "ARS" && get_num(doc, "total") >= 5000000.0'
+      message: "Invoices >= 5,000,000 ARS require finance manager sign-off"
+sink:
+  type: jsonl
+  path: ./data/out.jsonl
+`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	// Un-normalized symbol "AR$" and EU thousands "5.250.000,00" MUST still trigger policy guardrail!
+	unnormalized := map[string]any{"currency": "AR$", "total": "AR$ 5.250.000,00"}
+	dec := EvaluateApprovalPolicy(cfg, unnormalized, false, PolicyActor{Channel: "mcp", Role: "agent"})
+	if dec.Allowed || dec.Code != "policy_signoff_required" {
+		t.Fatalf("expected un-normalized AR$ 5.250.000,00 to be blocked by policy guardrail, got %+v", dec)
+	}
+}

@@ -97,6 +97,7 @@ validators:
     field: issuer_cnpj
     expr: >-
       size(digits_only(get_str(doc, "issuer_cnpj"))) == 14 &&
+      distinct_chars(digits_only(get_str(doc, "issuer_cnpj"))) > 1 &&
       (
         (weighted_sum(get_str(doc, "issuer_cnpj"), [5,4,3,2,9,8,7,6,5,4,3,2]) % 11 < 2 ? 0 :
         11 - (weighted_sum(get_str(doc, "issuer_cnpj"), [5,4,3,2,9,8,7,6,5,4,3,2]) % 11))
@@ -136,9 +137,8 @@ routing:
   match_keywords: ["DANFE", "NF-e", "Nota Fiscal", "CNPJ", "Chave de Acesso", "ICMS", "CFOP", "SEFAZ"]
   require_review_if:
     - field: total
-      op: gte
-      value: 50000
-      message: "NF-e invoices >= 50,000 BRL require controller approval"
+      expr: '(get_str(doc, "currency") == "BRL" && get_num(doc, "total") >= 50000.0) || (get_str(doc, "currency") != "BRL" && get_num(doc, "total") >= 10000.0)'
+      message: "NF-e invoices >= 50,000 BRL (or >= 10,000 USD) require controller approval"
 
 sink:
   type: csv_flat

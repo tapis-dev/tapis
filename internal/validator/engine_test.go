@@ -177,3 +177,59 @@ sink:
 		t.Fatalf("expected 0 errors for Factura M 21%% IVA, got %+v", errs)
 	}
 }
+
+func TestDateRangeOptionalFutureAndSchemaTypeChecks(t *testing.T) {
+	yamlCfg := `
+pipeline: date_type_test
+schema:
+  issue_date: { type: date, required: true }
+  due_date:   { type: date, required: false }
+  subtotal:   { type: number, required: true }
+  vat:        { type: number, default: 0 }
+validators:
+  - name: due_date_past_only
+    type: date_range
+    field: due_date
+    max_past_days: 30
+  - name: vat_ratio
+    type: ratio_in
+    field: vat
+    denominator_field: subtotal
+    allowed_ratios: [0.15]
+sink:
+  type: jsonl
+  path: ./data/date_type_test.jsonl
+`
+	cfg, err := pipeline.Parse([]byte(yamlCfg))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	// Omitting max_future_days MUST allow future due dates (e.g. Net 30/90).
+	if errs := Evaluate(cfg, map[string]any{
+		"issue_date": "2026-12-08",
+		"due_date":   "2027-03-08",
+		"subtotal":   100.0,
+		"vat":        15.0,
+	}); len(errs) != 0 {
+		t.Fatalf("expected 0 errors when max_future_days omitted, got %+v", errs)
+	}
+
+	// Hijri year 1448 or invalid calendar date caught by schema_type!
+	if errs := Evaluate(cfg, map[string]any{
+		"issue_date": "1448-06-28",
+		"subtotal":   100.0,
+		"vat":        15.0,
+	}); len(errs) == 0 || errs[0].Rule != "schema_type" {
+		t.Fatalf("expected schema_type error for Hijri date 1448-06-28, got %+v", errs)
+	}
+
+	// Non-zero VAT with zero subtotal MUST fail ratio_in (not silently pass).
+	if errs := Evaluate(cfg, map[string]any{
+		"issue_date": "2026-12-08",
+		"subtotal":   0.0,
+		"vat":        500.0,
+	}); len(errs) == 0 || errs[0].Rule != "vat_ratio" {
+		t.Fatalf("expected vat_ratio error for zero subtotal with non-zero VAT, got %+v", errs)
+	}
+}

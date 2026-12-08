@@ -94,6 +94,25 @@
       },
       "expect_pass": false,
       "expect_rules": ["ar_iva_rate_on_a_m"]
+    },
+    {
+      "name": "invalid_cuit_rem_equals_1_and_all_zero_rejected",
+      "data": {
+        "issuer_name": "Fake Corp",
+        "issuer_cuit": "20-00000001-9",
+        "invoice_type": "C",
+        "point_of_sale": "00001",
+        "invoice_number": "00000001",
+        "issue_date": "08/12/2026",
+        "cae_number": "74491827364512",
+        "currency": "ARS",
+        "net_subtotal": "1.000,00",
+        "iva_amount": "0",
+        "other_taxes": "0",
+        "total": "1.000,00"
+      },
+      "expect_pass": false,
+      "expect_rules": ["ar_issuer_cuit_mod11"]
     }
   ]
 }

@@ -96,9 +96,11 @@ func RunFixtureSuite(ctx context.Context, cfg *pipeline.Config, suite *FixtureSu
 		}
 		for k, want := range tc.ExpectNormalized {
 			got := normData[k]
-			if wf, okW := toFloat(want); okW {
-				if gf, okG := toFloat(got); okG && math.Abs(wf-gf) <= 1e-6 {
-					continue
+			if isNumericValue(want) {
+				if wf, okW := toFloat(want); okW {
+					if gf, okG := toFloat(got); okG && math.Abs(wf-gf) <= 1e-6 {
+						continue
+					}
 				}
 			}
 			if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -120,4 +122,13 @@ func RunFixtureSuite(ctx context.Context, cfg *pipeline.Config, suite *FixtureSu
 		})
 	}
 	return results
+}
+
+func isNumericValue(v any) bool {
+	switch v.(type) {
+	case float64, float32, int, int32, int64, uint, uint32, uint64, json.Number:
+		return true
+	default:
+		return false
+	}
 }

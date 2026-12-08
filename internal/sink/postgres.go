@@ -153,11 +153,12 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 	if err != nil {
 		return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, err
 	}
+	safePayloadJSON := strings.ReplaceAll(string(payloadJSON), `\u0000`, "")
 
 	insertCols := []string{`"idempotency_key"`, `"pipeline_name"`, `"payload"`}
 	placeholders := []string{"$1", "$2", "$3::jsonb"}
 	updates := []string{`"payload" = EXCLUDED."payload"`, `"delivered_at" = NOW()`}
-	args := []any{idempotencyKey, p.PipelineName, string(payloadJSON)}
+	args := []any{strings.ReplaceAll(idempotencyKey, "\x00", ""), p.PipelineName, safePayloadJSON}
 
 	for _, col := range extraCols {
 		srcField := p.ColumnMap[col]

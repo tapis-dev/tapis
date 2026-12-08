@@ -524,10 +524,28 @@ func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts
 	}
 	latestExt, _ := e.store.GetLatestExtraction(ctx, docID)
 
-	editedData := opts.Data
-	if editedData == nil {
-		editedData = doc.FinalData
+	rawEdited := opts.Data
+	if rawEdited == nil {
+		rawEdited = doc.FinalData
 	}
+	mergedEdited := make(map[string]any, len(rawEdited)+2)
+	for k, v := range rawEdited {
+		mergedEdited[k] = v
+	}
+	// Preserve internal extraction metadata (e.g. _qr_codes, _qr_first) when callers submit only schema fields
+	// so QR compliance validators cannot be bypassed on human/API/MCP approval.
+	metaSource := doc.FinalData
+	if latestExt != nil && len(latestExt.Data) > 0 {
+		metaSource = latestExt.Data
+	}
+	for k, v := range metaSource {
+		if strings.HasPrefix(k, "_") {
+			if _, exists := mergedEdited[k]; !exists {
+				mergedEdited[k] = v
+			}
+		}
+	}
+	editedData := normalizer.Apply(cfg, mergedEdited)
 	lookup := func(targetPipe, matchField, matchVal string) (map[string]any, bool, error) {
 		return e.store.LookupApprovedField(ctx, targetPipe, matchField, matchVal)
 	}
@@ -844,10 +862,14 @@ func deriveVendorKey(cfg *pipeline.Config, data map[string]any) string {
 func computeDiffFields(before, after map[string]any) []string {
 	seen := map[string]struct{}{}
 	for k := range before {
-		seen[k] = struct{}{}
+		if !strings.HasPrefix(k, "_") {
+			seen[k] = struct{}{}
+		}
 	}
 	for k := range after {
-		seen[k] = struct{}{}
+		if !strings.HasPrefix(k, "_") {
+			seen[k] = struct{}{}
+		}
 	}
 	diff := make([]string, 0)
 	for k := range seen {

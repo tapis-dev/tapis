@@ -71,7 +71,7 @@ export function DeliveriesView({
                   </td>
                   <td>
                     <span className="hash-chip key-chip" title={d.idempotency_key}>
-                      {d.idempotency_key}
+                      <bdi dir="auto">{d.idempotency_key}</bdi>
                     </span>
                   </td>
                   <td>
@@ -79,7 +79,7 @@ export function DeliveriesView({
                   </td>
                   <td>{renderStatusBadge(d.status, statusLabels)}</td>
                   <td className="mono">{d.attempts}</td>
-                  <td>
+                  <td dir="auto">
                     {d.last_error || d.detail || (d.status_code > 0 ? `HTTP ${d.status_code}` : "-")}
                   </td>
                   <td>

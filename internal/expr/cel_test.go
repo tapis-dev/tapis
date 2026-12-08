@@ -98,6 +98,31 @@ func TestCELFinancialAndComplianceFunctions(t *testing.T) {
 			expr: `abs(num("AR$ 1.240,50") - 1240.50) < 0.001`,
 			want: true,
 		},
+		{
+			name: "Luhn rejects all-zero placeholder",
+			expr: `luhn_valid("0000000000000000")`,
+			want: false,
+		},
+		{
+			name: "distinct_chars catches all-zero CNPJ placeholder",
+			expr: `distinct_chars(digits_only("00.000.000/0000-00")) > 1`,
+			want: false,
+		},
+		{
+			name: "Spain NIF Mod-23 alphanumeric check via char_at",
+			expr: `char_at("TRWAGMYFPDXBNJZSQVHLCKE", int(digits_only("12345678Z")) % 23) == char_at("12345678Z", 8)`,
+			want: true,
+		},
+		{
+			name: "weighted_sum_alphabet Base-36 alphanumeric ID",
+			expr: `weighted_sum_alphabet("A1B", "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", [1, 2, 3]) == (10*1 + 1*2 + 11*3)`,
+			want: true,
+		},
+		{
+			name: "luhn_mod_n Base-36 rejects all-same and validates genuine check char",
+			expr: `luhn_mod_n("27AAPFU0939F1ZV", "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") && !luhn_mod_n("000000000000000", "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")`,
+			want: true,
+		},
 	}
 
 	for _, tc := range cases {

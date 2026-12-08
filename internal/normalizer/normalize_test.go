@@ -247,3 +247,123 @@ func TestDigitsOnlyNormalizer(t *testing.T) {
 		t.Fatalf("expected 300012345600003, got %v", got["vat"])
 	}
 }
+
+func TestForensicAuditLocaleRegressions(t *testing.T) {
+	// P0-3: DACH / Swiss dash-cents MUST stay positive, never flip to negative!
+	numCases := []struct {
+		name     string
+		in       string
+		eu       bool
+		want     float64
+		wantFail bool
+	}{
+		{"German dash-cents", "1.250,-", false, 1250.0, false},
+		{"German dash-cents Euro suffix", "1.250,- €", false, 1250.0, false},
+		{"German en-dash cents", "1.250,\u2013 €", false, 1250.0, false},
+		{"Swiss dot-dash cents", "CHF 1'250.-", false, 1250.0, false},
+		{"Bare dash-cents", "250,-", false, 250.0, false},
+		{"Negative dash-cents", "-1.250,- €", false, -1250.0, false},
+		{"Double negative (-100) stays negative", "(-100.00)", false, -100.0, false},
+		{"BiDi RLM + Arabic-Indic + Riyal", "\u200F١٬٢٥٠٫٥٠\u200F ر.س", false, 1250.50, false},
+		{"UTF-8 BOM + US number", "\uFEFF1,250.50", false, 1250.50, false},
+		{"BiDi embedding + number", "\u202A1,250.50\u202C", false, 1250.50, false},
+		{"4-digit EU comma decimal", "1234,567", false, 1234.567, false},
+		{"Argentina USD U$S", "U$S 1.250,00", false, 1250.0, false},
+		{"South African Rand R space", "R 1 250,00", false, 1250.0, false},
+		{"Saudi 2025 Riyal symbol", "⃀ 1,250.50", false, 1250.50, false},
+		{"Garbage multi-comma 1,2,3 rejected", "1,2,3", false, 0, true},
+		{"Go hex float rejected", "0x1p4", false, 0, true},
+		{"Go underscore float rejected", "2026_01", false, 0, true},
+		{"Non-currency code R123 rejected", "R123", false, 0, true},
+	}
+	for _, tc := range numCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got float64
+			var ok bool
+			if tc.eu {
+				got, ok = CleanNumberEU(tc.in)
+			} else {
+				got, ok = CleanNumber(tc.in)
+			}
+			if tc.wantFail {
+				if ok {
+					t.Fatalf("expected failure for %q, got %v", tc.in, got)
+				}
+				return
+			}
+			if !ok || math.Abs(got-tc.want) > 1e-6 {
+				t.Fatalf("CleanNumber(%q) = (%v, %v), want (%v, true)", tc.in, got, ok, tc.want)
+			}
+		})
+	}
+
+	// P0-2/P0-3/P0-4/P0-5/P1-3: BiDi, NFD, trailing dots, CJK weekdays, Korean 2-digit year, Cyrillic/Hebrew/Greek/Thai BE 2-digit
+	dateCases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"Arabic BiDi RLM wrapped", "\u200F٠٨ ديسمبر ٢٠٢٦\u200F", "2026-12-08"},
+		{"Arabic hamza-less Levantine", "08 كانون الاول 2026", "2026-12-08"},
+		{"Arabic hamza-below April", "15 إبريل 2026", "2026-04-15"},
+		{"macOS NFD French", "08 de\u0301cembre 2026", "2026-12-08"},
+		{"macOS NFD German", "15. Ma\u0308rz 2026", "2026-03-15"},
+		{"macOS NFD Portuguese", "8 de marc\u0327o de 2026", "2026-03-08"},
+		{"Korean trailing dot", "2026.12.08.", "2026-12-08"},
+		{"Korean spaced trailing dot", "2026. 12. 8.", "2026-12-08"},
+		{"Austrian/Croatian DMY trailing dot", "08.12.2026.", "2026-12-08"},
+		{"Japanese weekday suffix", "2026年12月8日(火)", "2026-12-08"},
+		{"Japanese Wareki dot", "R.8.12.8", "2026-12-08"},
+		{"Japanese Wareki kanji slash", "令和8/12/8", "2026-12-08"},
+		{"Japanese Wareki R-gannen", "R元.5.1", "2019-05-01"},
+		{"Korean weekday suffix", "2026년 12월 8일 (화)", "2026-12-08"},
+		{"Korean 2-digit Hangul NOT ROC 1937", "26년 12월 8일", "2026-12-08"},
+		{"Compact YYYYMMDD", "20261208", "2026-12-08"},
+		{"2-digit year 1999 pivot", "31/12/99", "1999-12-31"},
+		{"Thai 2-digit BE year", "8 ธ.ค. 69", "2026-12-08"},
+		{"Russian Cyrillic + г.", "08 декабря 2026 г.", "2026-12-08"},
+		{"Ukrainian Cyrillic + р.", "8 грудня 2026 р.", "2026-12-08"},
+		{"Hebrew with b-prefix", "08 בדצמבר 2026", "2026-12-08"},
+		{"Greek genitive", "08 Δεκεμβρίου 2026", "2026-12-08"},
+		{"Hungarian YMD word", "2026. december 8.", "2026-12-08"},
+		{"Named TZ JST stripped", "2026-12-08 14:30:00 JST", "2026-12-08"},
+	}
+	for _, tc := range dateCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NormalizeDMYToISO(tc.in); got != tc.want {
+				t.Fatalf("NormalizeDMYToISO(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	// Currency parenthetical & BiDi + NFKC halfwidth katakana + Schema default materialization
+	if got := NormalizeCurrency("USD ($)"); got != "USD" {
+		t.Fatalf("NormalizeCurrency(USD ($)) = %q, want USD", got)
+	}
+	if got := NormalizeCurrency("\u200Fر.س\u200F"); got != "SAR" {
+		t.Fatalf("NormalizeCurrency(RLM SAR) = %q, want SAR", got)
+	}
+	if got := NormalizeCurrency("U$S"); got != "USD" {
+		t.Fatalf("NormalizeCurrency(U$S) = %q, want USD", got)
+	}
+	cfg := &pipeline.Config{
+		Schema: map[string]pipeline.FieldSpec{
+			"name":     {Type: "string", Normalize: []string{"nfkc"}},
+			"currency": {Type: "string", Default: "ARS", Normalize: []string{"currency_code"}},
+			"amount":   {Type: "number", Normalize: []string{"round2", "number_clean_eu"}},
+		},
+	}
+	got := Apply(cfg, map[string]any{
+		"name":   "ｶﾀｶﾅ ﬁle",
+		"amount": "1.250",
+	})
+	if got["name"] != "カタカナ file" {
+		t.Fatalf("NFKC halfwidth katakana/ligature failed: got %q", got["name"])
+	}
+	if got["currency"] != "ARS" {
+		t.Fatalf("expected default ARS to materialize, got %v", got["currency"])
+	}
+	if got["amount"] != 1250.0 {
+		t.Fatalf("expected EU number_clean_eu + round2 = 1250.0, got %v", got["amount"])
+	}
+}

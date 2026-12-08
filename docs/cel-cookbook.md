@@ -29,11 +29,15 @@ Every expression receives a single root variable: `doc` (`map<string, dyn>` cont
 | `sum_by(list, field)` | `(dyn, string) -> double` | Sums `item[field]` across a list of maps |
 | `sum_product(list, fieldA, fieldB)` | `(dyn, string, string) -> double` | Sums `item[fieldA] * item[fieldB]` across a list of maps |
 | `iban_valid(iban)` | `(string) -> bool` | Validates ISO 13616 Mod-97 IBAN checksum and length |
-| `luhn_valid(digits)` | `(string) -> bool` | Validates Luhn check digit (cards, national/payment IDs) |
+| `luhn_valid(digits)` | `(string) -> bool` | Validates ISO/IEC 7812 Luhn check digit and rejects all-identical-digit placeholders (`"0000000000"`) |
+| `luhn_mod_n(str, alphabet)` | `(string, string) -> bool` | Validates ISO/IEC 7064 Luhn Mod N over any alphabet (e.g. Base-36 for India 15-char GSTIN) and rejects all-identical-char placeholders |
 | `qr_contains(doc, substr)` | `(map, string) -> bool` | Case-insensitive substring check across decoded `_qr_codes` |
 | `digit_at(str, idx)` | `(string, int) -> int` | Extracts the `idx`-th digit (`0`..`9`, `-1` if out of range) after folding regional Unicode numerals (Fullwidth, Arabic-Indic, Persian, Thai, Devanagari, Bengali) |
 | `digits_only(str)` | `(string) -> string` | Folds regional Unicode numerals and strips all non-digit characters (`30-71234567-1` -> `"30712345671"`) |
-| `weighted_sum(str, weights)` | `(string, list<int>) -> int` | Computes the weighted digit dot-product over extracted digits (pass weight `0` to skip leading check digits) for any country's Mod-11 / Mod-10 / Mod-9 tax ID checksum (Argentina CUIT, Brazil CNPJ, Japan NTA Mod-9, Korea BRN, Poland NIP, Chile RUT, Australia ABN) |
+| `weighted_sum(str, weights)` | `(string, list<int>) -> int` | Computes the weighted digit dot-product over extracted digits (pass weight `0` to skip leading check digits) for any country's Mod-11 / Mod-10 / Mod-9 tax ID checksum |
+| `weighted_sum_alphabet(str, alphabet, weights)` | `(string, string, list<int>) -> int` | Computes weighted character dot-product over any custom alphabet (China 18-char USCC Base-31, Brazil Alphanumeric CNPJ, alphanumeric national IDs) |
+| `char_at(str, idx)` | `(string, int) -> string` | Rune-safe 1-character lookup at `idx` (e.g. Spain NIF Mod-23, Chile RUT `K` check char) |
+| `distinct_chars(str)` | `(string) -> int` | Counts unique characters in a folded string (use `distinct_chars(...) > 1` to reject `"00.000.000/0000-00"` placeholder tax IDs) |
 
 ---
 

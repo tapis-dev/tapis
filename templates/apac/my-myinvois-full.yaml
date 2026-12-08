@@ -34,7 +34,7 @@ schema:
   supplier_tin:
     type: string
     required: true
-    normalize: [strip_spaces, uppercase]
+    normalize: [strip_non_alnum, uppercase]
     description: "LHDN Supplier TIN (e.g. C2584563200)"
   supplier_brn:
     type: string
@@ -92,7 +92,6 @@ validators:
 
   - name: supplier_brn_12_digits
     type: regex
-    when: { field: supplier_brn, gt: 0 }
     field: supplier_brn
     pattern: "^[0-9]{12}$"
     message: "New SSM/BRN registration number must be 12 digits"
@@ -115,7 +114,7 @@ validators:
     when: { field: sst_amount, gt: 0 }
     field: sst_amount
     denominator_field: subtotal
-    allowed_ratios: [0.06, 0.08, 0.10]
+    allowed_ratios: [0.05, 0.06, 0.08, 0.10]
     tolerance: 0.005
 
   - name: lhdn_qr_matches_domain_when_present

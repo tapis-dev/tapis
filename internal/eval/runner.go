@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/store"
+	"github.com/tapis-dev/tapis/internal/textnorm"
 	"github.com/tapis-dev/tapis/internal/validator"
 )
 
@@ -217,26 +217,11 @@ func valuesEqual(a, b any, fieldType string) bool {
 			return math.Abs(fa-fb) <= 0.01
 		}
 	}
-	return strings.EqualFold(strings.TrimSpace(fmt.Sprint(a)), strings.TrimSpace(fmt.Sprint(b)))
+	sa := strings.TrimSpace(textnorm.FoldUnicodeText(fmt.Sprint(a)))
+	sb := strings.TrimSpace(textnorm.FoldUnicodeText(fmt.Sprint(b)))
+	return strings.EqualFold(sa, sb)
 }
 
 func parseNum(v any) (float64, bool) {
-	switch t := v.(type) {
-	case float64:
-		return t, !math.IsNaN(t) && !math.IsInf(t, 0)
-	case float32:
-		f := float64(t)
-		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
-	case int:
-		return float64(t), true
-	case int64:
-		return float64(t), true
-	case uint64:
-		return float64(t), true
-	case string:
-		f, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(t), ",", ""), 64)
-		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
-	default:
-		return 0, false
-	}
+	return textnorm.CleanNumber(v)
 }

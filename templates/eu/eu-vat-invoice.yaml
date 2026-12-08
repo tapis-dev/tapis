@@ -24,24 +24,30 @@ schema:
   supplier_name:
     type: string
     required: true
+    normalize: [nfkc, trim]
   supplier_vat_id:
     type: string
     required: true
-    description: "EU VAT identification number (e.g., DE123456789, FR12345678901, NL123456789B01)"
+    normalize: [strip_non_alnum, uppercase]
+    description: "EU/UK/Swiss VAT identification number (e.g., DE123456789, FR12345678901, NL123456789B01, CHE123456789MWST)"
   supplier_iban:
     type: string
+    normalize: [strip_spaces, uppercase]
     description: "Optional SEPA IBAN for wire transfer verification"
   invoice_number:
     type: string
     required: true
+    normalize: [nfkc, trim, uppercase]
   invoice_date:
     type: date
     required: true
+    normalize: [date_dmy_to_iso]
   currency:
     type: string
     required: true
     default: "EUR"
     enum: ["EUR", "GBP", "CHF", "SEK", "PLN", "USD"]
+    normalize: [currency_code]
   reverse_charge:
     type: boolean
     default: false
@@ -50,26 +56,29 @@ schema:
     type: number
     required: true
     description: "Taxable net amount"
+    normalize: [number_clean_eu]
   vat_amount:
     type: number
     default: 0
+    normalize: [number_clean_eu]
   gross_total:
     type: number
     required: true
+    normalize: [number_clean_eu]
   line_items:
     type: array
     items:
-      description: { type: string }
-      qty: { type: number }
-      unit_price: { type: number }
-      amount: { type: number }
+      description: { type: string, normalize: [nfkc, trim] }
+      qty: { type: number, normalize: [number_clean_eu] }
+      unit_price: { type: number, normalize: [number_clean_eu] }
+      amount: { type: number, normalize: [number_clean_eu] }
 
 validators:
   - name: eu_vat_id_format
     type: regex
     field: supplier_vat_id
-    pattern: "^[A-Z]{2}[A-Z0-9]{8,12}$"
-    message: "Supplier VAT ID must start with 2-letter EU country code"
+    pattern: "^(?:[A-Z]{2}[A-Z0-9]{8,12}|CHE[0-9]{9}(?:MWST|TVA|IVA)?)$"
+    message: "Supplier VAT ID must start with a valid 2-letter EU/UK code or Swiss CHE prefix"
 
   - name: lines_equal_net
     type: sum_match
@@ -91,9 +100,9 @@ validators:
       gt: 0
     field: vat_amount
     denominator_field: net_amount
-    allowed_ratios: [0.07, 0.09, 0.10, 0.19, 0.20, 0.21, 0.22, 0.23, 0.25]
+    allowed_ratios: [0.04, 0.05, 0.055, 0.06, 0.07, 0.081, 0.09, 0.10, 0.12, 0.135, 0.17, 0.18, 0.19, 0.20, 0.21, 0.22, 0.23, 0.24, 0.25, 0.255, 0.27]
     tolerance: 0.005
-    message: "VAT rate outside standard EU reduced/standard bands"
+    message: "VAT rate outside standard EU/UK/Swiss reduced and standard bands"
 
   - name: reverse_charge_zero_vat
     type: expr
@@ -110,6 +119,7 @@ validators:
 routing:
   min_confidence: 0.92
   on_duplicate: review_queue
+  match_keywords: ["Rechnung", "Facture", "USt-IdNr", "MwSt", "TVA", "IBAN", "Reverse Charge", "VAT"]
   require_review_if:
     - field: gross_total
       op: gte

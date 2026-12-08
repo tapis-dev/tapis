@@ -45,6 +45,7 @@ export interface FieldSpec {
   default?: unknown;
   description?: string;
   enum?: string[];
+  normalize?: string[];
   items?: Record<string, FieldSpec>;
 }
 
@@ -67,9 +68,21 @@ export interface TemplateSummary {
   raw_yaml: string;
 }
 
+export interface ConditionSpec {
+  field: string;
+  equals?: string;
+  not_equals?: string;
+  in?: string[];
+  gt?: number;
+  gte?: number;
+  lt?: number;
+  lte?: number;
+}
+
 export interface ValidatorRule {
   name: string;
   type: string;
+  when?: ConditionSpec;
   field?: string;
   array_field?: string;
   item_field?: string;

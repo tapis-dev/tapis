@@ -95,6 +95,7 @@ validators:
     type: expr
     field: registration_number
     expr: >-
+      distinct_chars(digits_only(get_str(doc, "registration_number"))) > 1 &&
       digit_at(get_str(doc, "registration_number"), 0) ==
       9 - (weighted_sum(get_str(doc, "registration_number"), [0,2,1,2,1,2,1,2,1,2,1,2,1]) % 9)
     message: "Japanese Corporate Number failed NTA Mod-9 check digit verification"
@@ -120,9 +121,8 @@ routing:
   match_keywords: ["適格請求書", "登録番号", "軽減税率", "消費税", "請求書", "インボイス"]
   require_review_if:
     - field: total
-      op: gte
-      value: 1000000
-      message: "Invoices >= 1,000,000 JPY require finance manager approval"
+      expr: '(get_str(doc, "currency") == "JPY" && get_num(doc, "total") >= 1000000.0) || (get_str(doc, "currency") != "JPY" && get_num(doc, "total") >= 10000.0)'
+      message: "Invoices >= 1,000,000 JPY (or >= 10,000 USD) require finance manager approval"
 
 sink:
   type: csv_flat

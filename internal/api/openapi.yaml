@@ -150,7 +150,7 @@ paths:
       responses:
         "200":
           description: Pipeline activated
-        "400":
+        "422":
           description: Invalid YAML, schema, or CEL expression
         "403":
           description: Admin role required
@@ -193,7 +193,7 @@ paths:
   /api/v1/templates:
     get:
       tags: [Pipelines]
-      summary: List embedded global, APAC, EU, and logistics YAML workflow templates
+      summary: List embedded and external global YAML workflow templates across all regions and industries
       responses:
         "200":
           description: List of embedded template summaries and raw YAML
@@ -461,7 +461,7 @@ paths:
                 model: { type: string }
                 limit: { type: integer, default: 50 }
       responses:
-        "200":
+        "201":
           description: Eval run summary and per-document mismatch breakdown
   /api/v1/settings:
     get:

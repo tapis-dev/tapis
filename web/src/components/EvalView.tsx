@@ -185,7 +185,7 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
                               <div key={`${dr.document_id}-${idx}`} className="field-card" style={{ padding: "0.55rem 0.7rem" }}>
                                 <div className="field-head">
                                   <strong className="mono" style={{ fontSize: "0.78rem" }}>
-                                    {dr.filename} ({dr.document_id})
+                                    <bdi dir="auto">{dr.filename}</bdi> ({dr.document_id})
                                   </strong>
                                   {dr.error ? (
                                     <span className="badge badge-danger">{t.docErrorLabel}</span>
@@ -202,8 +202,8 @@ export function EvalView({ activePipeline, t, onNotify }: EvalViewProps) {
                                     <strong>{t.mismatchLabel}:</strong>
                                     {dr.mismatches.map((mm, mIdx) => (
                                       <div key={`${mm.field}-${mIdx}`} className="mono">
-                                        {mm.field}: <span style={{ color: "var(--danger-ink)" }}>{String(mm.got ?? "")}</span> -&gt;{" "}
-                                        <span style={{ color: "var(--ok-ink)", fontWeight: 700 }}>{String(mm.expected ?? "")}</span>
+                                        {mm.field}: <span style={{ color: "var(--danger-ink)" }}><bdi dir="auto">{String(mm.got ?? "")}</bdi></span> -&gt;{" "}
+                                        <span style={{ color: "var(--ok-ink)", fontWeight: 700 }}><bdi dir="auto">{String(mm.expected ?? "")}</bdi></span>
                                       </div>
                                     ))}
                                   </div>

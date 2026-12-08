@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/expr"
@@ -14,6 +15,8 @@ import (
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/textnorm"
 )
+
+var regexCache sync.Map // map[string]*regexp.Regexp
 
 // LookupFunc looks up an approved document in targetPipeline where matchField == matchValue.
 type LookupFunc func(targetPipeline, matchField, matchValue string) (map[string]any, bool, error)
@@ -50,6 +53,36 @@ func EvaluateWithOptions(ctx context.Context, cfg *pipeline.Config, data map[str
 				Message: fmt.Sprintf("Required field %q is missing", field),
 			})
 			continue
+		}
+		if exists && !isEmptyValue(val) {
+			switch spec.Type {
+			case "date":
+				s := strings.TrimSpace(fmt.Sprint(val))
+				parsed, err := time.Parse("2006-01-02", s)
+				if err != nil || parsed.Year() < 1900 || parsed.Year() > 2200 {
+					errs = append(errs, plugin.ValidationError{
+						Rule:    "schema_type",
+						Field:   field,
+						Message: fmt.Sprintf("Field %q (%q) must be a valid Gregorian YYYY-MM-DD date", field, s),
+					})
+				}
+			case "number":
+				if _, ok := toFloat(val); !ok {
+					errs = append(errs, plugin.ValidationError{
+						Rule:    "schema_type",
+						Field:   field,
+						Message: fmt.Sprintf("Field %q (%q) must be a valid number", field, fmt.Sprint(val)),
+					})
+				}
+			case "array":
+				if _, ok := toSliceOfMaps(val); !ok {
+					errs = append(errs, plugin.ValidationError{
+						Rule:    "schema_type",
+						Field:   field,
+						Message: fmt.Sprintf("Field %q must be a list of objects", field),
+					})
+				}
+			}
 		}
 		if exists && !isEmptyValue(val) && len(spec.Enum) > 0 {
 			s := strings.TrimSpace(fmt.Sprint(val))
@@ -243,8 +276,18 @@ func conditionMatches(cond *pipeline.ConditionSpec, data map[string]any) bool {
 func evalRatioIn(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
 	num, ok1 := toFloat(data[rule.Field])
 	den, ok2 := toFloat(data[rule.DenominatorField])
-	if !ok1 || !ok2 || den == 0 {
+	if !ok1 || !ok2 {
 		return nil
+	}
+	if den == 0 {
+		if math.Abs(num) <= 1e-9 {
+			return nil
+		}
+		return []plugin.ValidationError{{
+			Rule:    rule.Name,
+			Field:   rule.Field,
+			Message: fmt.Sprintf("%s (non-zero %s %.2f with zero %s)", fallbackMsg(rule.Message, "Ratio out of allowed tax/rate set"), rule.Field, num, rule.DenominatorField),
+		}}
 	}
 	ratio := num / den
 	tol := rule.Tolerance
@@ -362,7 +405,11 @@ func evalAddMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 }
 
 func evalCompare(rule pipeline.ValidatorRule, data map[string]any, allowEqual bool) []plugin.ValidationError {
-	v, ok := toFloat(data[rule.Field])
+	raw, exists := data[rule.Field]
+	if !exists || isEmptyValue(raw) {
+		return nil
+	}
+	v, ok := toFloat(raw)
 	if !ok {
 		return []plugin.ValidationError{{
 			Rule:    rule.Name,
@@ -389,7 +436,7 @@ func evalRegex(rule pipeline.ValidatorRule, data map[string]any) []plugin.Valida
 	if !ok || isEmptyValue(raw) {
 		return nil
 	}
-	re, err := regexp.Compile(rule.Pattern)
+	re, err := compileCachedRegex(rule.Pattern)
 	if err != nil {
 		return nil
 	}
@@ -401,6 +448,18 @@ func evalRegex(rule pipeline.ValidatorRule, data map[string]any) []plugin.Valida
 		}}
 	}
 	return nil
+}
+
+func compileCachedRegex(pattern string) (*regexp.Regexp, error) {
+	if cached, ok := regexCache.Load(pattern); ok {
+		return cached.(*regexp.Regexp), nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	regexCache.Store(pattern, re)
+	return re, nil
 }
 
 func evalDateRange(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
@@ -418,18 +477,19 @@ func evalDateRange(rule pipeline.ValidatorRule, data map[string]any) []plugin.Va
 		}}
 	}
 	now := time.Now().UTC()
-	if rule.MaxPastDays > 0 {
-		minDate := now.AddDate(0, 0, -rule.MaxPastDays)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if rule.MaxPastDays != nil && *rule.MaxPastDays >= 0 {
+		minDate := today.AddDate(0, 0, -*rule.MaxPastDays)
 		if parsed.Before(minDate) {
 			return []plugin.ValidationError{{
 				Rule:    rule.Name,
 				Field:   rule.Field,
-				Message: fallbackMsg(rule.Message, fmt.Sprintf("Date %s is older than %d days", s, rule.MaxPastDays)),
+				Message: fallbackMsg(rule.Message, fmt.Sprintf("Date %s is older than %d days", s, *rule.MaxPastDays)),
 			}}
 		}
 	}
-	if rule.MaxFutureDays >= 0 {
-		maxDate := now.AddDate(0, 0, rule.MaxFutureDays+1)
+	if rule.MaxFutureDays != nil && *rule.MaxFutureDays >= 0 {
+		maxDate := today.AddDate(0, 0, *rule.MaxFutureDays)
 		if parsed.After(maxDate) {
 			return []plugin.ValidationError{{
 				Rule:    rule.Name,

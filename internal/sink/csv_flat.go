@@ -117,6 +117,9 @@ func (s *CSVFlatSink) inspectExisting(key string) ([]string, bool, error) {
 		return nil, false, nil
 	}
 	header := records[0]
+	if len(header) > 0 {
+		header[0] = strings.TrimPrefix(header[0], "\xEF\xBB\xBF")
+	}
 	keyIdx := -1
 	for i, h := range header {
 		if h == "idempotency_key" {
@@ -125,8 +128,9 @@ func (s *CSVFlatSink) inspectExisting(key string) ([]string, bool, error) {
 		}
 	}
 	if keyIdx >= 0 {
+		sanitizedKey := sanitizeCSVCell(key)
 		for _, rec := range records[1:] {
-			if keyIdx < len(rec) && rec[keyIdx] == key {
+			if keyIdx < len(rec) && (rec[keyIdx] == key || rec[keyIdx] == sanitizedKey) {
 				return header, true, nil
 			}
 		}

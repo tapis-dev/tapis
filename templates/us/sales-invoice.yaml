@@ -85,8 +85,8 @@ validators:
   - name: us_ein_format
     type: regex
     field: vendor_ein
-    pattern: "^[0-9]{2}-[0-9]{7}$"
-    message: "US IRS EIN must match XX-XXXXXXX when provided"
+    pattern: "^[0-9]{2}-?[0-9]{7}$"
+    message: "US IRS EIN must be 9 digits (XX-XXXXXXX) when provided"
 
   - name: us_line_items_sum
     type: sum_match
@@ -112,8 +112,8 @@ validators:
   - name: us_sales_tax_sanity
     type: expr
     field: sales_tax
-    expr: 'get_num(doc, "subtotal") <= 0.0 || (get_num(doc, "sales_tax") / get_num(doc, "subtotal") <= 0.13)'
-    message: "US combined state/local sales tax rate cannot exceed 13%"
+    expr: 'get_num(doc, "subtotal") <= 0.0 || (get_num(doc, "sales_tax") >= 0.0 && get_num(doc, "sales_tax") / (get_num(doc, "subtotal") + get_num(doc, "shipping")) <= 0.16)'
+    message: "Sales tax must be non-negative and within 16% of taxable subtotal + shipping"
 
 routing:
   min_confidence: 0.90

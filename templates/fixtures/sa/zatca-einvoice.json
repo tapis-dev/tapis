@@ -56,6 +56,21 @@
       },
       "expect_pass": false,
       "expect_rules": ["sa_zatca_vat_15_pct"]
+    },
+    {
+      "name": "hijri_year_date_caught_by_schema_type",
+      "data": {
+        "seller_name": "Riyadh Tech Co",
+        "seller_vat_number": "300012345600003",
+        "invoice_number": "INV-2026-0904",
+        "issue_date": "1448-06-28",
+        "currency": "SAR",
+        "subtotal": "1000.00",
+        "vat_amount": "150.00",
+        "total": "1150.00"
+      },
+      "expect_pass": false,
+      "expect_rules": ["schema_type"]
     }
   ]
 }

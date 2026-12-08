@@ -62,6 +62,23 @@
       },
       "expect_pass": false,
       "expect_rules": ["br_access_key_44_digits"]
+    },
+    {
+      "name": "all_zero_cnpj_placeholder_rejected",
+      "data": {
+        "issuer_name": "Placeholder Ltda",
+        "issuer_cnpj": "00.000.000/0000-00",
+        "nfe_number": "000012348",
+        "access_key": "35261211222333000181550010000123451000123459",
+        "issue_date": "08/12/2026",
+        "currency": "BRL",
+        "products_total": "1.000,00",
+        "freight_total": "0",
+        "ipi_tax": "0",
+        "total": "1.000,00"
+      },
+      "expect_pass": false,
+      "expect_rules": ["br_issuer_cnpj_checksum"]
     }
   ]
 }

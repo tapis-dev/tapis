@@ -181,7 +181,7 @@
         "column_map": { "type": "object", "additionalProperties": { "type": "string" } },
         "child_table": { "type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$" },
         "child_array_field": { "type": "string" },
-        "child_foreign_key": { "type": "string" },
+        "child_foreign_key": { "type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$" },
         "child_columns": { "type": "object", "additionalProperties": { "type": "string" } },
         "idempotency_key": {
           "type": "string",
@@ -297,7 +297,7 @@
         "tolerance_pct": { "type": "number", "minimum": 0 },
         "expr": {
           "type": "string",
-          "description": "Sandboxed Google CEL boolean expression evaluated against 'doc' with helpers num(), str(), abs(), round2(), has_field(), get_list(), get_num(), get_str(), get_bool(), sum_by(), sum_product(), iban_valid(), luhn_valid(), qr_contains(), digit_at(), digits_only(), weighted_sum()."
+          "description": "Sandboxed Google CEL boolean expression evaluated against 'doc' with helpers num(), str(), abs(), round2(), has_field(), get_list(), get_num(), get_str(), get_bool(), sum_by(), sum_product(), iban_valid(), luhn_valid(), luhn_mod_n(), qr_contains(), digit_at(), digits_only(), weighted_sum(), weighted_sum_alphabet(), distinct_chars(), char_at()."
         },
         "url": {
           "type": "string",
