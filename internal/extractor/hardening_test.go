@@ -111,3 +111,43 @@ func TestLocalOllamaReportsZeroCost(t *testing.T) {
 		t.Fatalf("secret leaked in error: %s", redacted.Error())
 	}
 }
+
+func TestOpenAICompatTemperatureHandlingForGPT6AndFutureReasoningModels(t *testing.T) {
+	// 1. Known GPT-5+/6+/o3 models omit temperature=0 proactively.
+	if supportsZeroTemperature("gpt-6-luna") || supportsZeroTemperature("openai/gpt-6.2-sol") || supportsZeroTemperature("gpt-5-mini") || supportsZeroTemperature("o3") {
+		t.Fatal("expected GPT-5/GPT-6/o3 models to omit explicit temperature=0")
+	}
+	if !supportsZeroTemperature("gpt-4.1-mini") || !supportsZeroTemperature("qwen3-vl:8b") {
+		t.Fatal("expected standard vision models to keep temperature=0")
+	}
+
+	// 2. Unknown future model that rejects temperature=0 with HTTP 400 auto-retries without temperature.
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if _, hasTemp := payload["temperature"]; hasTemp && n == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported value: 'temperature' does not support 0 with this model.","code":"unsupported_value"}}`))
+			return
+		}
+		if _, hasTemp := payload["temperature"]; hasTemp {
+			t.Errorf("retry request must omit temperature field, got %+v", payload)
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"data\":{\"vendor\":\"Acme\"},\"confidences\":{\"vendor\":0.99}}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`))
+	}))
+	defer srv.Close()
+
+	ext := NewOpenAICompat(srv.URL, "test-key", "future-reasoner-x1")
+	ext.Client = srv.Client()
+	res, err := ext.Extract(context.Background(), plugin.RawDocument{
+		Filename: "inv.txt", ContentType: "text/plain", Bytes: []byte("Vendor: Acme"),
+	}, map[string]any{"vendor": map[string]any{"type": "string"}}, nil)
+	if err != nil {
+		t.Fatalf("expected auto-retry without temperature to succeed, got %v", err)
+	}
+	if calls.Load() != 2 || res.Data["vendor"] != "Acme" {
+		t.Fatalf("expected 2 calls and vendor=Acme, got calls=%d data=%+v", calls.Load(), res.Data)
+	}
+}

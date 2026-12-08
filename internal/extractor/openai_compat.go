@@ -28,7 +28,7 @@ func NewOpenAICompat(baseURL, apiKey, model string) *OpenAICompatExtractor {
 		base = "https://api.openai.com/v1"
 	}
 	if strings.TrimSpace(model) == "" {
-		model = "gpt-6.1-terra"
+		model = "gpt-6-luna"
 	}
 	return &OpenAICompatExtractor{
 		BaseURL: base,
@@ -55,25 +55,17 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 			{"role": "user", "content": userContent},
 		},
 		"response_format": map[string]string{"type": "json_object"},
-		"temperature":     0,
+	}
+	if supportsZeroTemperature(e.Model) {
+		payload["temperature"] = 0
 	}
 
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return plugin.ExtractionResult{}, err
+	respBytes, err := e.postChatCompletion(ctx, payload)
+	if err != nil && payload["temperature"] != nil && isUnsupportedTemperatureErr(err) {
+		// Auto-recover for any future reasoning/unified model that rejects temperature=0.
+		delete(payload, "temperature")
+		respBytes, err = e.postChatCompletion(ctx, payload)
 	}
-	endpoint := e.BaseURL + "/chat/completions"
-	respBytes, err := doJSONWithRetry(ctx, e.Client, "openai_compat", e.APIKey, func(rCtx context.Context) (*http.Request, error) {
-		req, err := http.NewRequestWithContext(rCtx, http.MethodPost, endpoint, bytes.NewReader(body))
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		if e.APIKey != "" {
-			req.Header.Set("Authorization", "Bearer "+e.APIKey)
-		}
-		return req, nil
-	})
 	if err != nil {
 		return plugin.ExtractionResult{}, err
 	}
@@ -145,4 +137,46 @@ func buildUserContent(ctx context.Context, doc plugin.RawDocument) (any, error) 
 	}
 	snippet := truncateUTF8(string(doc.Bytes), 32000)
 	return fmt.Sprintf("Extract all schema fields from document %q (%s):\n\n%s", doc.Filename, doc.ContentType, snippet), nil
+}
+
+func (e *OpenAICompatExtractor) postChatCompletion(ctx context.Context, payload map[string]any) ([]byte, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := e.BaseURL + "/chat/completions"
+	return doJSONWithRetry(ctx, e.Client, "openai_compat", e.APIKey, func(rCtx context.Context) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(rCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if e.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+e.APIKey)
+		}
+		return req, nil
+	})
+}
+
+// supportsZeroTemperature returns false for reasoning/unified model families (OpenAI GPT-5+,
+// GPT-6+, o1/o3/o4, DeepSeek Reasoner) that reject explicit temperature=0.
+func supportsZeroTemperature(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(m, "/"); idx >= 0 {
+		m = m[idx+1:]
+	}
+	for _, prefix := range []string{"gpt-5", "gpt-6", "gpt-7", "o1", "o3", "o4", "deepseek-reasoner"} {
+		if strings.HasPrefix(m, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
+func isUnsupportedTemperatureErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "temperature") && (strings.Contains(msg, "unsupported") || strings.Contains(msg, "does not support"))
 }

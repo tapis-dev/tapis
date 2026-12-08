@@ -193,10 +193,67 @@ func (e *Engine) ClassifyPipeline(ctx context.Context, filename, contentType str
 }
 
 // RouteAndIngest auto-classifies an incoming document and ingests it (with optional PDF splitting).
+// When forceSplit is enabled on a multi-page PDF, Tapis splits the PDF first and classifies each
+// page independently so mixed copier batches (e.g. invoice + receipt + delivery order) route to
+// their respective pipelines automatically.
 func (e *Engine) RouteAndIngest(ctx context.Context, filename, contentType string, raw []byte, sourceMeta map[string]string, forceSplit bool) (*RouteResult, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("empty document payload")
 	}
+	if forceSplit && (strings.EqualFold(contentType, "application/pdf") || bytes.HasPrefix(raw, []byte("%PDF-"))) {
+		parts, err := extractor.SplitPDFPages(ctx, raw, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(parts) > 1 {
+			cleanName := sanitizeFilename(filename)
+			base := strings.TrimSuffix(cleanName, filepath.Ext(cleanName))
+			if base == "" {
+				base = "document"
+			}
+			docs := make([]*DocumentDetail, 0, len(parts))
+			firstPipe, firstReason := "", ""
+			firstConf := 0.0
+			for i, pageBytes := range parts {
+				pageName := fmt.Sprintf("%s_page_%02d.pdf", base, i+1)
+				pipeName, conf, reason, cErr := e.ClassifyPipeline(ctx, pageName, "application/pdf", pageBytes)
+				if cErr != nil {
+					return nil, cErr
+				}
+				if i == 0 {
+					firstPipe, firstConf, firstReason = pipeName, conf, reason
+				}
+				meta := make(map[string]string, len(sourceMeta)+5)
+				for k, v := range sourceMeta {
+					meta[k] = v
+				}
+				meta["auto_routed"] = "true"
+				meta["route_reason"] = reason
+				meta["split_from"] = cleanName
+				meta["split_page"] = fmt.Sprintf("%d/%d", i+1, len(parts))
+				if conf < 0.80 {
+					meta["_route_ambiguous"] = fmt.Sprintf("Auto-router confidence %.0f%% (%s); verify workflow before syncing", conf*100, reason)
+				}
+				d, iErr := e.Ingest(ctx, pipeName, pageName, "application/pdf", pageBytes, meta)
+				if iErr != nil {
+					return nil, fmt.Errorf("page %d/%d: %w", i+1, len(parts), iErr)
+				}
+				docs = append(docs, d)
+			}
+			res := &RouteResult{
+				RoutedPipeline: firstPipe,
+				Confidence:     firstConf,
+				Reason:         firstReason,
+				SplitCount:     len(docs),
+				Documents:      docs,
+			}
+			if len(docs) > 0 {
+				res.Document = docs[0]
+			}
+			return res, nil
+		}
+	}
+
 	pipeName, conf, reason, err := e.ClassifyPipeline(ctx, filename, contentType, raw)
 	if err != nil {
 		return nil, err

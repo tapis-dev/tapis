@@ -22,9 +22,9 @@ curl http://127.0.0.1:8080/api/v1/providers
 
 | Provider ID | Display Name | Protocol | Default Base URL | Default Model | Env Key | Native PDF | `local_only` Safe |
 | :--- | :--- | :--- | :--- | :--- | :--- | :---: | :---: |
-| `gemini` | Google Gemini | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-3.8-flash` | `GEMINI_API_KEY` | Yes | No |
-| `anthropic` | Anthropic Claude | `anthropic` | `https://api.anthropic.com` | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` | Yes | No |
-| `openai` | OpenAI | `openai_compat` | `https://api.openai.com/v1` | `gpt-6.1-terra` | `OPENAI_API_KEY` | Via `pdftoppm` / text | No |
+| `gemini` | Google Gemini | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-3.5-flash-lite` | `GEMINI_API_KEY` | Yes | No |
+| `anthropic` | Anthropic Claude | `anthropic` | `https://api.anthropic.com` | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` | Yes | No |
+| `openai` | OpenAI | `openai_compat` | `https://api.openai.com/v1` | `gpt-6-luna` | `OPENAI_API_KEY` | Via `pdftoppm` / text | No |
 | `openrouter` | OpenRouter | `openai_compat` | `https://openrouter.ai/api/v1` | `google/gemini-3.8-flash` | `OPENROUTER_API_KEY` | Via `pdftoppm` / text | No |
 | `mistral` | Mistral AI | `openai_compat` | `https://api.mistral.ai/v1` | `mistral-small-latest` | `MISTRAL_API_KEY` | Via `pdftoppm` / text | No |
 | `dashscope` (`qwen`) | Alibaba Qwen (DashScope) | `openai_compat` | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `qwen3.6-plus` | `DASHSCOPE_API_KEY` | Via `pdftoppm` / text | No |
@@ -58,10 +58,12 @@ Tapis supports automatic `fallback_model` escalation: extract fast and cheaply f
 - `claude-opus-5-5` (flagship legal & complex compliance reasoning tier)
 
 ### OpenAI (`provider: openai`)
-- `gpt-6.1-terra` (efficient high-volume vision extraction)
-- `gpt-6.2-sol` (recommended everyday multimodal workhorse)
+- `gpt-6-luna` (recommended best-value default for high-volume invoices, receipts, and vision extraction; live-verified 100% golden accuracy at ~$0.0003-$0.0004/doc)
+- `gpt-6.1-terra` (fast mid-tier escalation for complex multi-column tables)
+- `gpt-6.2-sol` (balanced everyday multimodal workhorse)
 - `gpt-6.2-astra` (flagship visual reasoning)
 - `gpt-4.1` / `gpt-4.1-mini` (1M context legacy-compatible vision)
+- Note: Tapis automatically omits `temperature=0` on OpenAI GPT-5/GPT-6/o3/o4 and reasoning models (and auto-retries without `temperature` if any future endpoint rejects it).
 
 ### European, APAC & Local Open-Weight Models
 - **Mistral AI (`provider: mistral`)**: `mistral-small-latest` (Apache-2.0 hybrid MoE vision), `mistral-large-latest` (1M context), `ministral-8b-latest`

@@ -27,7 +27,7 @@ func NewAnthropic(baseURL, apiKey, model string) *AnthropicExtractor {
 		base = "https://api.anthropic.com"
 	}
 	if strings.TrimSpace(model) == "" {
-		model = "claude-sonnet-5-5"
+		model = "claude-haiku-5-5"
 	}
 	return &AnthropicExtractor{
 		BaseURL: base,

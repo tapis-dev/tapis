@@ -169,6 +169,7 @@ func (w *WebhookSink) Deliver(ctx context.Context, idempotencyKey string, data m
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", idempotencyKey)
+	req.Header.Set("X-Tapis-Idempotency-Key", idempotencyKey)
 	if w.Secret != "" {
 		mac := hmac.New(sha256.New, []byte(w.Secret))
 		_, _ = mac.Write(body)

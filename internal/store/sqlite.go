@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -377,7 +378,7 @@ func (s *Store) SaveSettings(ctx context.Context, cfg RuntimeSettings) error {
 		"api_model":         strings.TrimSpace(cfg.APIModel),
 		"gemini_key":        sealedGem,
 		"anthropic_key":     sealedAnt,
-		"monthly_cap_usd":   fmt.Sprintf("%.4f", cfg.MonthlyCapUSD),
+		"monthly_cap_usd":   strconv.FormatFloat(cfg.MonthlyCapUSD, 'f', -1, 64),
 		"alert_webhook_url": strings.TrimSpace(cfg.AlertWebhookURL),
 		"public_base_url":   strings.TrimSpace(cfg.PublicBaseURL),
 	}

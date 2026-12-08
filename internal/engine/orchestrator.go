@@ -229,19 +229,19 @@ func (e *Engine) SelectExtractor(ctx context.Context, cfg *pipeline.Config, over
 	if strings.TrimSpace(rt.GeminiKey) != "" || strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
 		gmModel := model
 		if gmModel == "" || strings.HasPrefix(gmModel, "gpt-") || strings.HasPrefix(gmModel, "claude-") {
-			gmModel = "gemini-3.8-flash"
+			gmModel = "gemini-3.5-flash-lite"
 		}
 		return extractor.NewGemini("", firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), gmModel), gmModel
 	}
 	if strings.TrimSpace(rt.AnthropicKey) != "" || strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
 		antModel := model
 		if antModel == "" || strings.HasPrefix(antModel, "gpt-") || strings.HasPrefix(antModel, "gemini-") {
-			antModel = "claude-sonnet-5-5"
+			antModel = "claude-haiku-5-5"
 		}
 		return extractor.NewAnthropic("", firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), antModel), antModel
 	}
 	if strings.TrimSpace(apiKey) != "" {
-		oaiModel := firstNonEmpty(model, "gpt-6.1-terra")
+		oaiModel := firstNonEmpty(model, "gpt-6-luna")
 		return extractor.NewOpenAICompat(apiBase, apiKey, oaiModel), oaiModel
 	}
 	return extractor.NewDemo(), "tapis-demo-v1"
