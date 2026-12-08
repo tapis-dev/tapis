@@ -1,0 +1,80 @@
+{
+  "template_id": "education/transcript-admission",
+  "cases": [
+    {
+      "name": "valid_university_transcript_reconciles_credits_and_gpa",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "transcript_id": "tr-2026-99104",
+        "institution_name": "National University of Technology",
+        "student_name": "Nurul Huda binti Ismail",
+        "student_id": "stu-2023-0182",
+        "national_id": "030815-14-5102",
+        "program_name": "BSc Computer Science",
+        "term_end_date": "15/11/2026",
+        "issue_date": "01/12/2026",
+        "gpa": "3.82",
+        "gpa_scale": "4.0",
+        "total_credits": "12",
+        "conditional_admission": false,
+        "scholarship_requested": false,
+        "courses": [
+          { "course_code": "CS301", "course_title": "Distributed Systems", "credits": 4, "grade": "A" },
+          { "course_code": "CS305", "course_title": "Database Internals", "credits": 4, "grade": "A-" },
+          { "course_code": "MA210", "course_title": "Probability & Statistics", "credits": 4, "grade": "A" }
+        ]
+      },
+      "expect_normalized": {
+        "transcript_id": "TR-2026-99104",
+        "student_id": "STU-2023-0182",
+        "issue_date": "2026-12-01",
+        "gpa": 3.82,
+        "total_credits": 12.0
+      }
+    },
+    {
+      "name": "scholarship_applicant_triggers_financial_aid_review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "transcript_id": "TR-2026-99200",
+        "institution_name": "Straits Institute of Management",
+        "student_name": "Daniel Koh",
+        "student_id": "STU-2026-091",
+        "program_name": "MSc Quantitative Finance",
+        "term_end_date": "2026-11-20",
+        "issue_date": "2026-12-01",
+        "gpa": 4.85,
+        "gpa_scale": 5.0,
+        "total_credits": 8,
+        "conditional_admission": false,
+        "scholarship_requested": true,
+        "courses": [
+          { "course_code": "QF501", "course_title": "Stochastic Calculus", "credits": 4, "grade": "A+" },
+          { "course_code": "QF502", "course_title": "Risk Modeling", "credits": 4, "grade": "A" }
+        ]
+      }
+    },
+    {
+      "name": "impossible_gpa_above_scale_and_credit_mismatch_intercepted",
+      "expect_pass": false,
+      "expect_rules": ["course_credits_sum_match", "gpa_within_scale"],
+      "data": {
+        "transcript_id": "TR-BAD-01",
+        "institution_name": "Example College",
+        "student_name": "Fake Student",
+        "student_id": "STU-000",
+        "program_name": "BA Economics",
+        "term_end_date": "2026-11-01",
+        "issue_date": "2026-12-01",
+        "gpa": 4.6,
+        "gpa_scale": 4.0,
+        "total_credits": 16,
+        "courses": [
+          { "course_code": "EC101", "course_title": "Microeconomics", "credits": 3, "grade": "A" }
+        ]
+      }
+    }
+  ]
+}

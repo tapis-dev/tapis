@@ -1,0 +1,81 @@
+{
+  "template_id": "commodities/weighbridge-ticket",
+  "cases": [
+    {
+      "name": "valid_palm_oil_ffb_weighbridge_ticket_passes_cleanly",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "ticket_no": "wb-jhr-2026-5501",
+        "mill_or_terminal_name": "Kluang Palm Oil Mill Sdn Bhd",
+        "supplier_estate_name": "Ladang Selatan Estate",
+        "vehicle_plate": "jqa 8821",
+        "weigh_date": "07/12/2026",
+        "commodity_type": "ffb_palm_oil",
+        "gross_weight_kg": "24,600",
+        "tare_weight_kg": "9,100",
+        "net_weight_kg": "15,500",
+        "quality_deduction_kg": "300",
+        "net_payable_weight_kg": "15,200",
+        "moisture_pct": "8.5",
+        "max_moisture_pct": "15.0",
+        "impurity_pct": "1.2",
+        "max_impurity_pct": "5.0",
+        "grade_status": "accepted"
+      },
+      "expect_normalized": {
+        "ticket_no": "WB-JHR-2026-5501",
+        "vehicle_plate": "JQA 8821",
+        "weigh_date": "2026-12-07",
+        "commodity_type": "FFB_PALM_OIL",
+        "net_payable_weight_kg": 15200.0
+      }
+    },
+    {
+      "name": "downgraded_cpo_load_triggers_supervisor_approval",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "ticket_no": "WB-SBH-2026-771",
+        "mill_or_terminal_name": "Lahad Datu Refinery Terminal",
+        "supplier_estate_name": "Kinabatangan Growers Sdn Bhd",
+        "vehicle_plate": "SAB 4412",
+        "weigh_date": "2026-12-08",
+        "commodity_type": "CPO",
+        "gross_weight_kg": 38000,
+        "tare_weight_kg": 12000,
+        "net_weight_kg": 26000,
+        "quality_deduction_kg": 1000,
+        "net_payable_weight_kg": 25000,
+        "moisture_pct": 12.0,
+        "max_moisture_pct": 15.0,
+        "impurity_pct": 4.2,
+        "max_impurity_pct": 5.0,
+        "grade_status": "DOWNGRADED"
+      }
+    },
+    {
+      "name": "broken_tare_math_and_excess_moisture_intercepted",
+      "expect_pass": false,
+      "expect_rules": ["gross_minus_tare_equals_net", "moisture_and_impurity_within_spec"],
+      "data": {
+        "ticket_no": "WB-BAD-01",
+        "mill_or_terminal_name": "Kluang Palm Oil Mill Sdn Bhd",
+        "supplier_estate_name": "Unknown Transporter",
+        "vehicle_plate": "WXY 1122",
+        "weigh_date": "2026-12-08",
+        "commodity_type": "FFB_PALM_OIL",
+        "gross_weight_kg": 25000,
+        "tare_weight_kg": 10000,
+        "net_weight_kg": 16500,
+        "quality_deduction_kg": 0,
+        "net_payable_weight_kg": 16500,
+        "moisture_pct": 21.5,
+        "max_moisture_pct": 15.0,
+        "impurity_pct": 1.0,
+        "max_impurity_pct": 5.0,
+        "grade_status": "ACCEPTED"
+      }
+    }
+  ]
+}

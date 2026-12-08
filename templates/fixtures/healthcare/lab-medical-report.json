@@ -1,0 +1,66 @@
+{
+  "template_id": "healthcare/lab-medical-report",
+  "cases": [
+    {
+      "name": "valid_normal_pathology_panel_passes_cleanly",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "report_id": "lab-sg-2026-4410",
+        "laboratory_name": "Novena Clinical Diagnostics Pte Ltd",
+        "patient_name": "Lim Mei Ling",
+        "patient_id_no": "S9123456D",
+        "doctor_name": "Dr. Jason Tan",
+        "sample_collected_date": "05/12/2026",
+        "report_date": "06/12/2026",
+        "has_abnormal_results": false,
+        "critical_alert": false,
+        "test_panels": [
+          { "test_name": "Hemoglobin", "measured_value": 13.4, "ref_low": 12.0, "ref_high": 16.0, "unit": "g/dL" },
+          { "test_name": "Fasting Glucose", "measured_value": 5.1, "ref_low": 3.9, "ref_high": 6.0, "unit": "mmol/L" }
+        ]
+      },
+      "expect_normalized": {
+        "report_id": "LAB-SG-2026-4410",
+        "sample_collected_date": "2026-12-05",
+        "report_date": "2026-12-06"
+      }
+    },
+    {
+      "name": "flagged_abnormal_glucose_triggers_physician_review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "report_id": "LAB-MY-2026-881",
+        "laboratory_name": "Sunway Medical Laboratory Sdn Bhd",
+        "patient_name": "Ahmad Faiz",
+        "patient_id_no": "880511-10-4411",
+        "sample_collected_date": "2026-12-06",
+        "report_date": "2026-12-07",
+        "has_abnormal_results": true,
+        "critical_alert": false,
+        "test_panels": [
+          { "test_name": "Fasting Glucose", "measured_value": 8.9, "ref_low": 3.9, "ref_high": 6.0, "unit": "mmol/L" }
+        ]
+      }
+    },
+    {
+      "name": "unflagged_out_of_range_biomarker_and_inverted_dates_intercepted",
+      "expect_pass": false,
+      "expect_rules": ["report_after_collection", "abnormal_flag_consistent_with_measurements"],
+      "data": {
+        "report_id": "LAB-BAD-01",
+        "laboratory_name": "Novena Clinical Diagnostics Pte Ltd",
+        "patient_name": "Test Patient",
+        "patient_id_no": "S9900112A",
+        "sample_collected_date": "2026-12-08",
+        "report_date": "2026-12-05",
+        "has_abnormal_results": false,
+        "critical_alert": false,
+        "test_panels": [
+          { "test_name": "Potassium", "measured_value": 6.8, "ref_low": 3.5, "ref_high": 5.1, "unit": "mmol/L" }
+        ]
+      }
+    }
+  ]
+}

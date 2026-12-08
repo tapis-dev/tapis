@@ -3,8 +3,9 @@ version: 1
 description: "Extract supplier invoices, verify line-item & tax math deterministically, and route discrepancies to visual HITL review."
 
 extractor:
-  provider: auto # auto (BYOK OpenAI-compat if TAPIS_API_KEY is set, else built-in demo) | openai_compat | demo
-  model: gpt-4o-mini
+  provider: auto # auto (BYOK VLM if API key is set, else built-in demo) | gemini | anthropic | openai | ollama | demo
+  model: gpt-6-luna
+  fallback_model: gpt-6.1-terra
   use_vendor_memory: true
 
 schema:

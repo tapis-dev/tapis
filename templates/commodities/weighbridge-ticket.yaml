@@ -1,0 +1,143 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: commodities_weighbridge_ticket
+version: 1
+description: "Palm oil, agriculture, mining, and bulk commodities mill/port Weighbridge Delivery Ticket with gross-tare-net weight reconciliation, moisture/impurity spec bounds, and quality hold triggers."
+
+meta:
+  title: "Commodities Weighbridge Ticket"
+  region: "GLOBAL"
+  industry: "commodities"
+  tags: ["commodities", "palm-oil", "agriculture", "mining", "weighbridge", "mill", "logistics"]
+  languages: ["en", "ms"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".xlsx", ".csv"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: supplier_estate_name
+  instructions: "Extract the weighbridge ticket number, estate/supplier name, vehicle plate, commodity type, gross/tare/net weight (kg), quality deduction (kg), net payable weight (kg), moisture %, impurity %, and grading status."
+
+schema:
+  ticket_no:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  mill_or_terminal_name:
+    type: string
+    required: true
+  supplier_estate_name:
+    type: string
+    required: true
+  vehicle_plate:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  weigh_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  commodity_type:
+    type: string
+    required: true
+    enum: ["FFB_PALM_OIL", "CPO", "RUBBER", "COAL", "MINERAL_ORE", "GRAIN", "LNG_BULK"]
+    normalize: [trim, uppercase]
+  gross_weight_kg:
+    type: number
+    required: true
+    normalize: [number_clean]
+  tare_weight_kg:
+    type: number
+    required: true
+    normalize: [number_clean]
+  net_weight_kg:
+    type: number
+    required: true
+    normalize: [number_clean]
+  quality_deduction_kg:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  net_payable_weight_kg:
+    type: number
+    required: true
+    normalize: [number_clean]
+  moisture_pct:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  max_moisture_pct:
+    type: number
+    default: 15.0
+    normalize: [number_clean]
+  impurity_pct:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  max_impurity_pct:
+    type: number
+    default: 5.0
+    normalize: [number_clean]
+  grade_status:
+    type: string
+    required: true
+    default: "ACCEPTED"
+    enum: ["ACCEPTED", "DOWNGRADED", "REJECTED"]
+    normalize: [trim, uppercase]
+
+validators:
+  - name: positive_net_weight
+    type: gt
+    field: net_weight_kg
+    value: 0
+    message: "Net commodity weight must be greater than zero"
+
+  - name: gross_minus_tare_equals_net
+    type: add_match
+    left_fields: [gross_weight_kg]
+    subtract_fields: [tare_weight_kg]
+    target_field: net_weight_kg
+    tolerance: 5.0
+    message: "net_weight_kg must equal gross_weight_kg minus tare_weight_kg"
+
+  - name: net_payable_weight_math
+    type: add_match
+    left_fields: [net_weight_kg]
+    subtract_fields: [quality_deduction_kg]
+    target_field: net_payable_weight_kg
+    tolerance: 5.0
+    message: "net_payable_weight_kg must equal net_weight_kg minus quality_deduction_kg"
+
+  - name: moisture_and_impurity_within_spec
+    type: expr
+    expr: 'get_num(doc, "moisture_pct") >= 0.0 && get_num(doc, "moisture_pct") <= get_num(doc, "max_moisture_pct") && get_num(doc, "impurity_pct") >= 0.0 && get_num(doc, "impurity_pct") <= get_num(doc, "max_impurity_pct")'
+    message: "Commodity moisture or impurity percentage exceeds contract quality threshold"
+
+  - name: accepted_grade_only
+    type: in_set
+    field: grade_status
+    allowed_values: ["ACCEPTED", "DOWNGRADED"]
+    message: "REJECTED loads cannot auto-settle to supplier ledger"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["weighbridge", "tare weight", "gross weight", "net weight", "fresh fruit bunch", "timbang"]
+  require_review_if:
+    - field: grade_status
+      op: eq
+      value: "DOWNGRADED"
+      message: "Downgraded commodity load requires mill grading supervisor approval"
+    - field: net_weight_kg
+      op: gte
+      value: 30000
+      message: "Heavy bulk load (>= 30,000 kg) requires terminal operations sign-off"
+
+sink:
+  type: jsonl
+  path: "./data/commodities_weighbridge_ticket.jsonl"
+  idempotency_key: "{{ mill_or_terminal_name }}::{{ ticket_no }}"

@@ -50,7 +50,10 @@ Standard SaaS ERPs only handle generic invoices inside their own cloud. Tapis is
 | **Construction & Data Centers** | `construction/progress-claim` | BOQ cumulative sum reconciliation; `cumulative - prev_certified - retention == net_claim`; cap at `contract + variations`; 10% retention guard | Self-hosted Postgres / Webhook / JSONL |
 | **Wholesale Trade & Logistics** | `logistics/customs-packing-list` & `bill-of-lading` | Carton unit/weight sums; `gross_weight >= net_weight` on every box; 6-to-10-digit HS Code check; controlled-goods & hazmat hold | Air-gap Ollama/vLLM or BYOK |
 | **Real Estate & REITs** | `realestate/commercial-lease` | `lease_end > lease_start`; `base_rent + service_charge == total`; deposit 1-6x rent band; `<= 15%` escalation cap; auto-renew hold | Tenant/landlord/guarantor PII masked |
-| **Global & Regional Finance / Tax** | 12 regional templates (MY, SG, EU, JP, KR, AR, BR, US, SA) | LHDN MyInvois QR, IRAS 9% GST, EU Mod-97 IBAN, JP NTA Mod-9, KR BRN, AR CUIT, BR CNPJ, SA ZATCA, 3-Way PO/DO/Invoice match | Zero cloud lock-in, portable context bundles |
+| **Healthcare & Clinical Labs** | `healthcare/lab-medical-report` | Every panel verified for valid `[ref_low, ref_high]` and abnormal-flag consistency; critical/abnormal physician hold | `local_only: true`, 30d retention, patient PII masked |
+| **HR & Payroll Operations** | `hr/payroll-payslip` | `basic + allowances + OT == gross`; `gross - tax - statutory - deductions == net`; OT >= 50% & executive payout audit | `local_only: true`, 90d retention, ID/bank PII masked |
+| **Education & Commodities** | `education/transcript-admission` & `commodities/weighbridge-ticket` | Course credits sum + GPA scale bounds; weighbridge `gross - tare == net`, moisture/impurity spec limits, downgrade hold | Student PII masked; offline mill/campus ready |
+| **Global & Regional Finance / Tax** | 13 regional templates (MY, SG, CN, EU, JP, KR, AR, BR, US, SA) | LHDN MyInvois QR, IRAS 9% GST, China GB 32100 USCC Base-31 Fapiao, EU Mod-97 IBAN, JP NTA Mod-9, KR BRN, AR CUIT, BR CNPJ, SA ZATCA, 3-Way Match | Zero cloud lock-in, portable context bundles |
 
 ## How Tapis Compares
 
@@ -77,7 +80,7 @@ Run `make bench` (zero API keys required) to reproduce all **24 hard-document sc
 ## Why Tapis?
 
 - **3-layer deterministic compliance (L1 YAML + L2 Google CEL + L3 Compliance Webhooks)**: Catch a `$0.01` subtotal/discount/withholding mismatch (`add_match` with `subtract_fields`), invalid array row fields, conditional mandatory fields (`when` + `required`), date ordering (`date_compare`), numeric bounds (`gt`/`gte`/`lt`/`lte`), invalid regional tax rates (`ratio_in`), mixed per-line tax totals (`sum_product`), bad SEPA IBAN (`iban_valid`), Luhn/ISO 7064 Mod-N digits (`luhn_valid`/`luhn_mod_n`), weighted country tax ID checksums (`weighted_sum`/`weighted_sum_alphabet`), authenticated external VIES/ERP API checks (`type: webhook` with `headers_env`), or high-value sign-off triggers (`routing.require_review_if`) before dirty data ever touches your database.
-- **Strict YAML + IDE Autocomplete + 23/23 Template Verification Fixtures**: Enforces strict `KnownFields(true)` YAML parsing, [`schemas/pipeline.schema.json`](schemas/pipeline.schema.json) IDE autocomplete + 29/29 CI JSON Schema parity, and recursive `templates/fixtures/**/*.json` regression suites covering 100% of embedded templates (`make test-fixtures`).
+- **Strict YAML + IDE Autocomplete + 28/28 Template Verification Fixtures**: Enforces strict `KnownFields(true)` YAML parsing, [`schemas/pipeline.schema.json`](schemas/pipeline.schema.json) IDE autocomplete + 34/34 CI JSON Schema parity, and recursive `templates/fixtures/**/*.json` regression suites covering 100% of embedded templates (`make test-fixtures`).
 - **Dual-Audience Visual HITL Review Studio (`EN / 中文 / BM`)**: Define any workflow in plain YAML (`string`, `number`, `date`, `boolean`, `enum`, and arbitrary `array` tables such as `line_items`, `transactions`, or `containers`). Finance/ops reviewers get plain-language controls, multi-page PDF.js auto-page jump, 90/180/270 rotation-aligned bounding boxes, drag-to-pan + Ctrl/Cmd-wheel zoom, per-field AI diff/reset pills, unsaved-change & destructive-action confirmation guards, and keyboard shortcuts (`Tab`, `J`/`K`, `X`, `Cmd/Ctrl + Enter`), while developers retain raw `snake_case` schema keys on hover and full YAML rule access.
 - **Global & regional workflow templates built in**: Scaffold production pipelines for any country or enterprise workflow in one command (`tapis templates`, `tapis init --template ...`) or 1-click from the **Workflow Template Gallery** inside the UI.
 - **Vendor Learning Rules + Accuracy Benchmark**: Opt-in per-vendor human corrections (`vendor_key` isolated, PII-masked, multi-field diff expansion) auto-inject as targeted few-shot hints on future extractions. Run `tapis eval` or the Accuracy Benchmark UI (with expandable per-document mismatch diagnostics and monthly spend caps) before switching AI models.
@@ -85,7 +88,7 @@ Run `make bench` (zero API keys required) to reproduce all **24 hard-document sc
 - **Declarative Normalizers, QR Decoding & Multi-Page PDF Splitting**: Built-in post-extraction field normalizers (`date_dmy_to_iso`, `currency_code`, `number_clean`, `round2`, `round_5sen`, `trim`, `uppercase`), pure-Go QR code decoding (`_qr_codes` + CEL `qr_contains` with 25 MP decompression guard), pipeline-level `extractor.instructions`, and pure-Go multi-page copier PDF splitting (`split_pdf_pages` / `?split=true`).
 - **Declarative Auto-Router & Messaging Webhooks**: Route mixed incoming documents automatically via YAML `routing.match_keywords` (`POST /api/v1/route/ingest`, `tapis ingest --auto`), plus verified Telegram Bot and WhatsApp Cloud API inbound webhooks alongside Email IMAP (`UID BODY.PEEK[]`), AWS SigV4 S3, and folder watchers.
 - **Enterprise Governance, RBAC, Dry-Run & Alerts**: In-memory **Test Preview Sandbox** inside Workflow Studio (`POST /api/v1/pipelines/dry-run`), optional single-token (`TAPIS_AUTH_TOKEN`) or multi-user RBAC (`TAPIS_USERS` with `admin` / `manager` / `clerk` tiered approvals & `422` Exception Override flow), GDPR/PDPA controls (`compliance.retention_days` auto-shredding, `pii_fields` masking, full-egress `local_only` blocker), AES-256-GCM at-rest key encryption (`TAPIS_MASTER_KEY`), Master+Detail `csv_flat` accounting export with CSV formula-injection protection, and Slack / MS Teams / JSON alert webhooks.
-- **16 Built-in LLM & Vision Providers + Live Model Discovery ([`docs/providers.md`](docs/providers.md))**: Native multimodal PDF/image adapters for **Google Gemini** (`gemini-3.5-flash-lite` -> `gemini-3.8-flash`, `x-goog-api-key` header auth, thinking-part filtering) and **Anthropic Claude** (`claude-haiku-5-5` -> `claude-sonnet-5-5`, `claude-opus-5-5`), plus zero-config presets for **OpenAI** (`gpt-6-luna` -> `gpt-6.1-terra`, `gpt-6.2-sol`), **OpenRouter**, **Mistral AI**, **Alibaba Qwen (DashScope)**, **DeepSeek**, **xAI Grok**, **Groq**, **Together AI**, **Fireworks AI**, **Ollama** (`qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`), **LM Studio**, **vLLM / SGLang**, and custom OpenAI-compatible gateways, plus 1-click **Fetch Live Models** (`POST /api/v1/settings/models`), `tapis providers` CLI, `fallback_model` auto-escalation, and zero-key `demo` mode.
+- **24 Built-in LLM & Vision Providers + Live Model Discovery ([`docs/providers.md`](docs/providers.md))**: Native multimodal PDF/image adapters for **Google Gemini** (`gemini-3.5-flash-lite` -> `gemini-3.8-flash`) and **Anthropic Claude** (`claude-haiku-5-5` -> `claude-sonnet-5-5`), plus zero-config presets for **OpenAI** (`gpt-6-luna` -> `gpt-6.1-terra`), **Azure OpenAI / AI Foundry**, **OpenRouter**, **LiteLLM Proxy** (AWS Bedrock / GCP Vertex AI), **Mistral AI**, **Alibaba Qwen (DashScope)**, **Zhipu AI (GLM)**, **Moonshot AI (Kimi)**, **BytePlus / Volcengine Ark**, **DeepSeek**, **xAI Grok**, **Groq**, **SiliconFlow**, **Together AI**, **Fireworks AI**, **NVIDIA NIM**, **Ollama** (`qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`, `minicpm-v:8b`), **LM Studio**, **vLLM / SGLang**, **llama.cpp Server**, custom OpenAI-compatible endpoints, and zero-key `demo` mode, with 1-click **Fetch Live Models** (`POST /api/v1/settings/models`), `tapis providers` CLI, and `fallback_model` auto-escalation.
 
 ## Quickstart (30 Seconds, Zero API Key Required)
 
@@ -110,7 +113,7 @@ make build
 ### Option 3: Scaffold from the Embedded Global Template Registry
 
 ```bash
-# List all 23 built-in cross-industry & multi-continent templates
+# List all 28 built-in cross-industry & multi-continent templates
 ./bin/tapis templates
 
 # Scaffold any industry or regional template locally and launch it immediately
@@ -128,6 +131,10 @@ Built-in templates (also installable with 1 click in **YAML Pipeline Studio -> W
 | `logistics/customs-packing-list` | Trade & Logistics | Export/import packing manifest: unit/weight sums, `gross >= net` per carton, 6-10 digit HS code check, controlled-goods hold |
 | `logistics/bill-of-lading` | Logistics | Ocean B/L with dynamic `containers` table, `freight_terms` enum, `memory_key_field: carrier_name`, hazmat review trigger |
 | `realestate/commercial-lease` | Real Estate | Tenancy schedule: `end > start`, `rent + service_charge == total`, 1-6x deposit band, `<= 15%` escalation cap, PII masking |
+| `healthcare/lab-medical-report` | Healthcare | Pathology panels: `[ref_low, ref_high]` & abnormal-flag CEL consistency, `local_only: true`, 30d retention, patient PII masking |
+| `hr/payroll-payslip` | HR / Payroll | Earnings + deduction `add_match.subtract_fields`, `local_only: true`, 90d retention, ID/bank PII masking, OT/exec audit |
+| `education/transcript-admission` | Education | Course credit `sum_match`, GPA scale bounds, `issue >= term_end`, student PII masking, scholarship/conditional hold |
+| `commodities/weighbridge-ticket` | Commodities / Agri | Palm oil / mining mill weighbridge: `gross - tare == net`, quality deduction, moisture/impurity spec bounds, downgrade hold |
 | `global/contract-summary` | Legal | SaaS/MSA contract metadata with `auto_renew` boolean & ACV threshold triggers |
 | `global/purchase-order` | Procurement | Procurement PO with `incoterms` enum, `urgent_order` boolean review trigger |
 | `global/bank-statement` | Treasury | Dynamic `transactions` ledger array table, multi-currency balance fields, CEL closing-balance proof |
@@ -140,6 +147,7 @@ Built-in templates (also installable with 1 click in **YAML Pipeline Studio -> W
 | `apac/my-sg-3way-invoice` | APAC / MY-SG | 3-Way Match AP Invoice demonstrating cross-document `lookup` against PO & DO |
 | `ar/afip-factura` | LATAM / AR | Argentina AFIP/ARCA Factura (A/B/C/M): Spanish dates, `AR$` EU decimals, Mod-11 CUIT CEL, `when.in` IVA rates |
 | `br/nfe-invoice` | LATAM / BR | Brazil NF-e / DANFE: Portuguese dates, `R$` EU decimals, dual Mod-11 CNPJ CEL, 44-digit Chave de Acesso |
+| `cn/vat-fapiao` | APAC / CN | China Digital VAT Fapiao (数电发票): GB 32100 18-char USCC Base-31 CEL checksum, Chinese dates, 1/3/5/6/9/13% VAT |
 | `eu/eu-vat-invoice` | Europe / EU | EU/UK/CH VAT invoice with EU/Swiss number normalizers, `reverse_charge` boolean, full EU VAT bands, Mod-97 SEPA IBAN |
 | `jp/qualified-invoice` | APAC / JP | Japan NTA Qualified Invoice (適格請求書): fullwidth `nfkc`, Wareki (`令和`) date, T-number Mod-9 CEL, mixed 8%/10% tax |
 | `kr/tax-invoice` | APAC / KR | Korea NTS Electronic Tax Invoice (전자세금계산서): Korean date/KRW, 10-digit BRN weighted CEL checksum, 10% VAT |
@@ -283,7 +291,7 @@ See [docs/architecture.md](docs/architecture.md) for the full state machine, sto
 ```text
 cmd/tapis/            Minimalist CLI entrypoint (up, templates, init, validate, test, ingest, eval, version)
 schemas/              JSON Schema (pipeline.schema.json) for VS Code / Cursor YAML autocomplete
-templates/            23 auto-discovered cross-industry & regional templates (Manufacturing, Insurance, Construction, Logistics, Real Estate, Legal, Global/Regional Finance) + 23/23 fixtures
+templates/            28 auto-discovered cross-industry & regional templates (Manufacturing, Insurance, Construction, Logistics, Real Estate, Healthcare, HR, Education, Commodities, Legal, Global/Regional Finance) + 28/28 fixtures
 internal/textnorm/    Shared zero-dependency Unicode numeral folding and global locale number parser
 internal/expr/        Sandboxed Google CEL compiler & evaluator (CostLimit + financial/IBAN/Luhn/weighted_sum helpers)
 internal/netguard/    SSRF-safe outbound HTTP client (blocks IMDS/private ranges, disables unsafe redirects)

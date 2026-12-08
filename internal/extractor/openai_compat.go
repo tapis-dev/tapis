@@ -168,6 +168,9 @@ func (e *OpenAICompatExtractor) postChatCompletion(ctx context.Context, payload 
 		req.Header.Set("Content-Type", "application/json")
 		if e.APIKey != "" {
 			req.Header.Set("Authorization", "Bearer "+e.APIKey)
+			if strings.Contains(strings.ToLower(endpoint), ".azure.com") {
+				req.Header.Set("api-key", e.APIKey)
+			}
 		}
 		return req, nil
 	})

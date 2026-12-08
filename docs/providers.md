@@ -5,7 +5,7 @@ Tapis is **100% model-independent (BYOK)**. You can switch between native cloud 
 Inspect the live catalog directly from the CLI or API:
 
 ```bash
-# Tabular catalog of all 16 built-in providers
+# Tabular catalog of all 24 built-in providers
 tapis providers
 
 # Filter by category (cloud | gateway | local | builtin) or dump full JSON
@@ -18,24 +18,32 @@ curl http://127.0.0.1:8080/api/v1/providers
 
 ---
 
-## Complete Provider Catalog (16 Built-in Presets)
+## Complete Provider Catalog (24 Built-in Presets)
 
 | Provider ID | Display Name | Protocol | Default Base URL | Default Model | Env Key | Native PDF | `local_only` Safe |
 | :--- | :--- | :--- | :--- | :--- | :--- | :---: | :---: |
 | `gemini` | Google Gemini | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-3.5-flash-lite` | `GEMINI_API_KEY` | Yes | No |
 | `anthropic` | Anthropic Claude | `anthropic` | `https://api.anthropic.com` | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` | Yes | No |
 | `openai` | OpenAI | `openai_compat` | `https://api.openai.com/v1` | `gpt-6-luna` | `OPENAI_API_KEY` | Via `pdftoppm` / text | No |
+| `azure` (`foundry`) | Azure OpenAI / AI Foundry | `openai_compat` | `https://<your-resource>.openai.azure.com/openai/v1` | `gpt-6-luna` | `AZURE_OPENAI_API_KEY` | Via `pdftoppm` / text | No |
 | `openrouter` | OpenRouter | `openai_compat` | `https://openrouter.ai/api/v1` | `google/gemini-3.8-flash` | `OPENROUTER_API_KEY` | Via `pdftoppm` / text | No |
 | `mistral` | Mistral AI | `openai_compat` | `https://api.mistral.ai/v1` | `mistral-small-latest` | `MISTRAL_API_KEY` | Via `pdftoppm` / text | No |
 | `dashscope` (`qwen`) | Alibaba Qwen (DashScope) | `openai_compat` | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `qwen3.6-plus` | `DASHSCOPE_API_KEY` | Via `pdftoppm` / text | No |
-| `deepseek` | DeepSeek | `openai_compat` | `https://api.deepseek.com/v1` | `deepseek-chat` | `DEEPSEEK_API_KEY` | Selectable PDF text | No |
+| `zhipu` (`glm`, `zai`) | Zhipu AI (GLM / Z.ai) | `openai_compat` | `https://api.z.ai/api/paas/v4` | `glm-4.6v-flash` | `ZHIPU_API_KEY` | Via `pdftoppm` / text | No |
+| `moonshot` (`kimi`) | Moonshot AI (Kimi) | `openai_compat` | `https://api.moonshot.ai/v1` | `kimi-k2.5` | `MOONSHOT_API_KEY` | Via `pdftoppm` / text | No |
+| `volcengine` (`doubao`, `ark`) | BytePlus / Volcengine Ark | `openai_compat` | `https://ark.ap-southeast.bytepluses.com/api/v3` | `doubao-seed-1-6-vision` | `ARK_API_KEY` | Via `pdftoppm` / text | No |
+| `deepseek` | DeepSeek | `openai_compat` | `https://api.deepseek.com/v1` | `deepseek-chat` | `DEEPSEEK_API_KEY` | Selectable PDF / Office | No |
 | `xai` (`grok`) | xAI Grok | `openai_compat` | `https://api.x.ai/v1` | `grok-4-fast` | `XAI_API_KEY` | Via `pdftoppm` / text | No |
 | `groq` | Groq Cloud | `openai_compat` | `https://api.groq.com/openai/v1` | `meta-llama/llama-4-scout-17b-16e-instruct` | `GROQ_API_KEY` | Via `pdftoppm` / text | No |
+| `siliconflow` | SiliconFlow | `openai_compat` | `https://api.siliconflow.com/v1` | `Qwen/Qwen3-VL-8B-Instruct` | `SILICONFLOW_API_KEY` | Via `pdftoppm` / text | No |
 | `together` | Together AI | `openai_compat` | `https://api.together.xyz/v1` | `Qwen/Qwen3-VL-32B-Instruct` | `TOGETHER_API_KEY` | Via `pdftoppm` / text | No |
 | `fireworks` | Fireworks AI | `openai_compat` | `https://api.fireworks.ai/inference/v1` | `accounts/fireworks/models/qwen3-vl-32b-instruct` | `FIREWORKS_API_KEY` | Via `pdftoppm` / text | No |
+| `nvidia` (`nim`) | NVIDIA NIM | `openai_compat` | `https://integrate.api.nvidia.com/v1` | `qwen/qwen3-vl-32b-instruct` | `NVIDIA_API_KEY` | Via `pdftoppm` / text | No |
+| `litellm` | LiteLLM Proxy (Bedrock / Vertex) | `openai_compat` | `http://127.0.0.1:4000/v1` | `bedrock/anthropic.claude-haiku-5-5` | `LITELLM_API_KEY` | Via `pdftoppm` / text | **Yes (Loopback)** |
 | `ollama` | Ollama (Local) | `openai_compat` | `http://127.0.0.1:11434/v1` | `qwen3-vl:8b` | None | Via `pdftoppm` / text | **Yes (`$0`)** |
 | `lmstudio` | LM Studio (Local) | `openai_compat` | `http://127.0.0.1:1234/v1` | `qwen3-vl-8b` | None | Via `pdftoppm` / text | **Yes (`$0`)** |
 | `vllm` (`sglang`) | vLLM / SGLang | `openai_compat` | `http://127.0.0.1:8000/v1` | `Qwen/Qwen3-VL-8B-Instruct` | None | Via `pdftoppm` / text | **Yes (`$0`)** |
+| `llamacpp` (`llama-server`) | llama.cpp Server (Local) | `openai_compat` | `http://127.0.0.1:8080/v1` | `qwen3-vl-8b-q4_k_m` | None | Via `pdftoppm` / text | **Yes (`$0`)** |
 | `openai_compat` | Custom OpenAI-Compatible | `openai_compat` | Custom `TAPIS_API_BASE` | Custom `TAPIS_MODEL` | `TAPIS_API_KEY` | Via `pdftoppm` / text | Loopback only |
 | `demo` | Built-in Demo | `demo` | None (in-process) | `tapis-demo-v1` | None | Yes | **Yes (`$0`)** |
 
@@ -50,7 +58,7 @@ Tapis supports automatic `fallback_model` escalation: extract fast and cheaply f
 - `gemini-3.8-flash` (recommended primary stable Flash model: `$0.75 / $3.75` per 1M tokens)
 - `gemini-3.6-flash` (balanced stable Flash)
 - `gemini-3.1-pro-preview` (heavy reasoning escalation for dense contracts & compliance packets)
-- Note: Legacy `gemini-2.5-flash` / `gemini-2.5-pro` models were deprecated effective December 1, 2026; Tapis defaults and all 23 embedded templates use the active Gemini 3.5 / 3.8 series.
+- Note: Legacy `gemini-2.5-flash` / `gemini-2.5-pro` models were deprecated effective December 1, 2026; Tapis defaults and all 28 embedded templates use the active Gemini 3.5 / 3.8 series.
 
 ### Anthropic Claude (`provider: anthropic`)
 - `claude-haiku-5-5` (fast, cost-efficient high-volume tier)
@@ -65,10 +73,12 @@ Tapis supports automatic `fallback_model` escalation: extract fast and cheaply f
 - `gpt-4.1` / `gpt-4.1-mini` (1M context legacy-compatible vision)
 - Note: Tapis automatically omits `temperature=0` on OpenAI GPT-5/GPT-6/o3/o4 and reasoning models (and auto-retries without `temperature` if any future endpoint rejects it).
 
-### European, APAC & Local Open-Weight Models
+### Enterprise Clouds, European/APAC & Local Open-Weight Models
+- **Azure OpenAI / AI Foundry (`provider: azure`)**: Enterprise regional deployments (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-4.1`); Tapis sends both `api-key` and `Authorization: Bearer` headers automatically on `*.azure.com` endpoints.
+- **AWS Bedrock & Google Vertex AI (`provider: litellm`)**: Connect via a self-hosted LiteLLM Proxy (`http://127.0.0.1:4000/v1`) for multi-cloud IAM governance.
 - **Mistral AI (`provider: mistral`)**: `mistral-small-latest` (Apache-2.0 hybrid MoE vision), `mistral-large-latest` (1M context), `ministral-8b-latest`
-- **Alibaba Qwen / DashScope (`provider: dashscope` or `qwen`)**: `qwen3.6-plus`, `qwen3.6-flash`, `qwen3.7-plus`, `qwen4-max`
-- **Local Air-Gapped (`provider: ollama` / `lmstudio` / `vllm`)**: `qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`, `qwen3.8:27b` (`$0.00/doc`, works with `compliance.local_only: true`)
+- **APAC & CJK Vision Specialists**: **Alibaba Qwen / DashScope** (`dashscope` / `qwen`: `qwen3.6-plus`, `qwen3.7-plus`, `qwen4-max`), **Zhipu AI** (`zhipu` / `glm`: `glm-4.6v-flash`, `glm-4.6v`, `glm-5`), **Moonshot AI** (`moonshot` / `kimi`: `kimi-k2.5`, `kimi-k3`), **BytePlus / Volcengine Ark** (`volcengine` / `doubao`), **SiliconFlow** (`siliconflow`), and **NVIDIA NIM** (`nvidia` / `nim`: `nvidia/nemotron-parse`, `qwen/qwen3-vl-32b-instruct`).
+- **Local Air-Gapped (`provider: ollama` / `lmstudio` / `vllm` / `llamacpp`)**: `qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`, `minicpm-v:8b`, `qwen3.8:27b` (`$0.00/doc`, works with `compliance.local_only: true`).
 
 ---
 
@@ -90,5 +100,5 @@ AI vendors launch and retire models frequently. You can always type **any** mode
 ## Security Note on Provider API Keys
 
 - Provider API keys stored through **AI Models & Settings** are encrypted at rest in SQLite with AES-256-GCM when `TAPIS_MASTER_KEY` is configured.
-- `internal/pathguard` hard-denies all AI provider environment variables (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `DASHSCOPE_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `GROQ_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `AZURE_OPENAI_API_KEY`, `TAPIS_API_KEY`) from being referenced inside untrusted YAML `secret_env` / `headers_env` / `dsn_env` fields.
+- `internal/pathguard` hard-denies all AI provider environment variables (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `DASHSCOPE_API_KEY`, `ZHIPU_API_KEY`, `MOONSHOT_API_KEY`, `ARK_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `GROQ_API_KEY`, `SILICONFLOW_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `NVIDIA_API_KEY`, `LITELLM_API_KEY`, `TAPIS_API_KEY`) from being referenced inside untrusted YAML `secret_env` / `headers_env` / `dsn_env` fields.
 - When `extractor.provider: auto`, Tapis only checks explicitly configured Tapis credentials (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `TAPIS_API_KEY`, or saved Settings) so unrelated keys in your shell never incur surprise API charges unless you explicitly select that provider.

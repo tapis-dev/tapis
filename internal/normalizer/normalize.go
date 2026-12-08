@@ -412,7 +412,7 @@ func NormalizeCurrency(raw string) string {
 		return "JPY"
 	case "₩", "원", "WON", "KRW", "KOREAN WON":
 		return "KRW"
-	case "RMB", "CNY", "元", "人民币", "YUAN":
+	case "RMB", "CNY", "CN¥", "CN￥", "元", "人民币", "YUAN":
 		return "CNY"
 	case "HK$", "HKD":
 		return "HKD"

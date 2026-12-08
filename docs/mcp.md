@@ -74,7 +74,7 @@ Optional flags:
 | Tool | Read-Only Safe | Description |
 | :--- | :---: | :--- |
 | `list_pipelines` | Yes | List registered pipelines (sink DSNs, auth headers, and raw YAML redacted) |
-| `list_templates` | Yes | List all 23 embedded cross-industry & regional templates (filterable by `region`, `industry`, `query`, or `category`) |
+| `list_templates` | Yes | List all 28 embedded cross-industry & regional templates (filterable by `region`, `industry`, `query`, or `category`) |
 | `validate_pipeline_yaml` | Yes | Statically validate pipeline YAML, regexes, and sandboxed CEL expressions |
 | `dry_run_pipeline` | Yes | Simulate extraction, normalization, QR decode, and validators in memory |
 | `list_documents` | Yes | Query documents by `pipeline`, `status`, and `limit` (PII masked) |
@@ -98,7 +98,7 @@ All `tapis://` resources automatically redact sink secrets and mask configured `
 | `tapis://pipelines/{name}/vendor-rules.md` | `text/markdown` | Portable Markdown knowledge sheet of learned vendor conventions |
 | `tapis://pipelines/{name}/records.jsonl` | `application/x-ndjson` | PII-masked `DELIVERED` structured records |
 | `tapis://documents/{document_id}` | `application/json` | PII-masked document fields, latest extraction, and validation errors |
-| `tapis://templates/{category}/{slug}` | `application/yaml` | Any of the 23 embedded cross-industry & regional YAML workflow templates |
+| `tapis://templates/{category}/{slug}` | `application/yaml` | Any of the 28 embedded cross-industry & regional YAML workflow templates |
 
 ## Smoke-Testing Over Stdio
 

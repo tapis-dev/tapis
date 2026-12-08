@@ -39,9 +39,13 @@ export function ProviderLogo({ provider, size = 16 }: { provider: string; size?:
     case "anthropic":
       return <AnthropicMark size={size} />;
     case "openai":
+    case "azure":
     case "openai_compat":
       return <OpenAIMark size={size} />;
     case "ollama":
+    case "lmstudio":
+    case "vllm":
+    case "llamacpp":
       return <Cpu size={size} aria-hidden="true" />;
     default:
       return <Sparkles size={size} aria-hidden="true" />;

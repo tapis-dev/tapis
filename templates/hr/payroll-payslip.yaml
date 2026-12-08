@@ -1,0 +1,143 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: hr_payroll_payslip
+version: 1
+description: "Employee payroll payslip reconciliation with gross earnings, statutory/tax deduction math, strict local-only privacy, PII masking, and overtime/high-payout review guards."
+
+meta:
+  title: "Employee Payroll Payslip"
+  region: "GLOBAL"
+  industry: "hr"
+  tags: ["hr", "payroll", "payslip", "epf", "cpf", "salary", "pii", "compliance"]
+  languages: ["en"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".csv"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: employer_name
+  instructions: "Extract payroll period dates, employer and employee identifiers, basic salary, allowances, overtime pay, gross pay, income tax, statutory employee contribution (EPF/CPF/SOCSO/FICA), other deductions, and net pay."
+
+schema:
+  payslip_id:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  employer_name:
+    type: string
+    required: true
+  employee_name:
+    type: string
+    required: true
+  employee_id:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  tax_id:
+    type: string
+  bank_account_no:
+    type: string
+  period_start_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  period_end_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  pay_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  currency:
+    type: string
+    default: "MYR"
+    enum: ["MYR", "SGD", "USD", "EUR", "GBP", "AUD", "CNY"]
+    normalize: [currency_code]
+  basic_salary:
+    type: number
+    required: true
+    normalize: [number_clean]
+  allowances:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  overtime_pay:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  gross_pay:
+    type: number
+    required: true
+    normalize: [number_clean]
+  income_tax:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  statutory_employee_contrib:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  other_deductions:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  net_pay:
+    type: number
+    required: true
+    normalize: [number_clean]
+
+validators:
+  - name: period_end_after_start
+    type: date_compare
+    field: period_end_date
+    compare_field: period_start_date
+    op: gte
+    message: "Pay period end date must be on or after period start date"
+
+  - name: gross_pay_math
+    type: add_match
+    left_fields: [basic_salary, allowances, overtime_pay]
+    target_field: gross_pay
+    tolerance: 0.05
+    message: "gross_pay must equal basic_salary + allowances + overtime_pay"
+
+  - name: net_pay_after_deductions
+    type: add_match
+    left_fields: [gross_pay]
+    subtract_fields: [income_tax, statutory_employee_contrib, other_deductions]
+    target_field: net_pay
+    tolerance: 0.05
+    message: "net_pay must equal gross_pay minus income_tax, statutory_employee_contrib, and other_deductions"
+
+  - name: positive_net_pay
+    type: gt
+    field: net_pay
+    value: 0
+    message: "Net take-home pay must be positive"
+
+compliance:
+  local_only: true
+  retention_days: 90
+  pii_fields: ["employee_name", "employee_id", "tax_id", "bank_account_no"]
+
+routing:
+  min_confidence: 0.93
+  on_duplicate: review_queue
+  match_keywords: ["payslip", "salary statement", "gross pay", "net pay", "epf", "cpf", "socso", "pcb"]
+  require_review_if:
+    - field: net_pay
+      op: gte
+      value: 20000
+      message: "Executive payroll payout (>= 20,000) requires HR director confirmation"
+    - expr: 'get_num(doc, "basic_salary") > 0.0 && get_num(doc, "overtime_pay") >= get_num(doc, "basic_salary") * 0.5'
+      message: "Overtime pay >= 50% of basic salary requires payroll manager audit"
+
+sink:
+  type: jsonl
+  path: "./data/hr_payroll_payslip.jsonl"
+  idempotency_key: "{{ employer_name }}::{{ employee_id }}::{{ period_end_date }}"

@@ -1,0 +1,74 @@
+{
+  "template_id": "cn/vat-fapiao",
+  "cases": [
+    {
+      "name": "valid_china_digital_vat_fapiao_13pct_and_uscc_base31",
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "data": {
+        "fapiao_number": "26312000000012345678",
+        "fapiao_type": "special_vat",
+        "issue_date": "2026年12月08日",
+        "seller_name": "上海浦东精密科技有限公司",
+        "seller_uscc": "91310000MA1FL3N41G",
+        "buyer_name": "深圳前海供应链管理有限公司",
+        "buyer_uscc": "91440300MA5D7K892E",
+        "currency": "人民币",
+        "subtotal": "￥ 10,000.00",
+        "vat_amount": "￥ 1,300.00",
+        "total": "￥ 11,300.00",
+        "line_items": [
+          { "description": "工业传感器模块", "qty": 100, "unit_price": 100.0, "amount": 10000.0 }
+        ]
+      },
+      "expect_normalized": {
+        "fapiao_number": "26312000000012345678",
+        "issue_date": "2026-12-08",
+        "currency": "CNY",
+        "subtotal": 10000.0,
+        "vat_amount": 1300.0,
+        "total": 11300.0
+      }
+    },
+    {
+      "name": "high_value_cn_fapiao_triggers_finance_manager_review",
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "data": {
+        "fapiao_number": "26442000000088990011",
+        "fapiao_type": "SPECIAL_VAT",
+        "issue_date": "2026-12-08",
+        "seller_name": "深圳前海供应链管理有限公司",
+        "seller_uscc": "91440300MA5D7K892E",
+        "buyer_name": "上海浦东精密科技有限公司",
+        "currency": "CNY",
+        "subtotal": 50000.0,
+        "vat_amount": 3000.0,
+        "total": 53000.0,
+        "line_items": [
+          { "description": "跨境物流服务费", "qty": 1, "unit_price": 50000.0, "amount": 50000.0 }
+        ]
+      }
+    },
+    {
+      "name": "tampered_uscc_check_char_and_bogus_11pct_vat_intercepted",
+      "expect_pass": false,
+      "expect_rules": ["cn_seller_uscc_base31", "cn_vat_rate_band"],
+      "data": {
+        "fapiao_number": "26312000000012345679",
+        "fapiao_type": "SPECIAL_VAT",
+        "issue_date": "2026-12-08",
+        "seller_name": "异常发票测试公司",
+        "seller_uscc": "91310000MA1FL3N41X",
+        "buyer_name": "深圳前海供应链管理有限公司",
+        "currency": "CNY",
+        "subtotal": 10000.0,
+        "vat_amount": 1100.0,
+        "total": 11100.0,
+        "line_items": [
+          { "description": "测试商品", "qty": 1, "unit_price": 10000.0, "amount": 10000.0 }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: education_transcript_admission
+version: 1
+description: "University and college academic transcript / admissions verification with course credit reconciliation, GPA scale validation, PII masking, and scholarship/conditional admission review triggers."
+
+meta:
+  title: "Academic Transcript & Admission Record"
+  region: "GLOBAL"
+  industry: "education"
+  tags: ["education", "transcript", "admissions", "university", "gpa", "pii"]
+  languages: ["en"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".docx", ".xlsx"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: institution_name
+  instructions: "Extract the academic transcript header, student details, term/graduation date, GPA and GPA scale, total credits earned, and every completed course row with course_code, title, credits, and letter grade."
+
+schema:
+  transcript_id:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  institution_name:
+    type: string
+    required: true
+  student_name:
+    type: string
+    required: true
+  student_id:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  national_id:
+    type: string
+  program_name:
+    type: string
+    required: true
+  term_end_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  issue_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  gpa:
+    type: number
+    required: true
+    normalize: [number_clean]
+  gpa_scale:
+    type: number
+    required: true
+    default: 4.0
+    normalize: [number_clean]
+  total_credits:
+    type: number
+    required: true
+    normalize: [number_clean]
+  conditional_admission:
+    type: boolean
+    default: false
+  scholarship_requested:
+    type: boolean
+    default: false
+  courses:
+    type: array
+    required: true
+    items:
+      course_code: { type: string, required: true }
+      course_title: { type: string, required: true }
+      credits: { type: number, required: true }
+      grade: { type: string, required: true }
+
+validators:
+  - name: issue_after_term_end
+    type: date_compare
+    field: issue_date
+    compare_field: term_end_date
+    op: gte
+    message: "Transcript issue date cannot precede term end date"
+
+  - name: course_credits_sum_match
+    type: sum_match
+    array_field: courses
+    item_field: credits
+    target_field: total_credits
+    tolerance: 0.01
+    message: "Sum of course credits must match total_credits"
+
+  - name: gpa_within_scale
+    type: expr
+    expr: 'size(get_list(doc, "courses")) > 0 && get_num(doc, "gpa_scale") > 0.0 && get_num(doc, "gpa") >= 0.0 && get_num(doc, "gpa") <= get_num(doc, "gpa_scale") + 0.001'
+    message: "GPA must lie between 0 and gpa_scale with at least one course row"
+
+compliance:
+  pii_fields: ["student_name", "student_id", "national_id"]
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+  match_keywords: ["academic transcript", "grade point average", "cumulative gpa", "registrar", "credit hours", "dean"]
+  require_review_if:
+    - field: conditional_admission
+      op: eq
+      value: true
+      message: "Conditional admission file requires admissions committee review"
+    - field: scholarship_requested
+      op: eq
+      value: true
+      message: "Scholarship application requires financial aid board verification"
+
+sink:
+  type: jsonl
+  path: "./data/education_transcript_admission.jsonl"
+  idempotency_key: "{{ institution_name }}::{{ student_id }}::{{ transcript_id }}"

@@ -1,0 +1,134 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: cn_vat_fapiao
+version: 1
+description: "China Digital VAT Fapiao (数电发票 / 增值税电子发票) with GB 32100-2015 18-char Unified Social Credit Code (USCC) Base-31 CEL checksum, Chinese date normalization, and 1%/3%/6%/9%/13% VAT verification."
+
+meta:
+  title: "China Digital VAT Fapiao (数电发票)"
+  region: "CN"
+  industry: "finance"
+  tags: ["china", "fapiao", "vat", "uscc", "tax", "apac", "cny"]
+  languages: ["zh", "en"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".xml", ".ofd"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: seller_name
+  instructions: "Extract the China Digital VAT Fapiao (数电发票) 20-digit invoice number, issue date (YYYY-MM-DD), seller and buyer names and 18-character Unified Social Credit Codes (USCC / 统一社会信用代码), invoice type, subtotal (金额合计), VAT tax amount (税额合计), grand total (价税合计), and line items."
+
+schema:
+  fapiao_number:
+    type: string
+    required: true
+    description: "20-digit digital fapiao number (数电发票号码) or 8-digit legacy number"
+    normalize: [nfkc, digits_only]
+  fapiao_type:
+    type: string
+    required: true
+    default: "SPECIAL_VAT"
+    enum: ["SPECIAL_VAT", "GENERAL_VAT"]
+    normalize: [trim, uppercase]
+  issue_date:
+    type: date
+    required: true
+    description: "Supports Chinese dates such as 2026年12月08日"
+    normalize: [date_to_iso]
+  seller_name:
+    type: string
+    required: true
+  seller_uscc:
+    type: string
+    required: true
+    description: "18-character China Unified Social Credit Code (统一社会信用代码)"
+    normalize: [nfkc, trim, uppercase]
+  buyer_name:
+    type: string
+    required: true
+  buyer_uscc:
+    type: string
+    required: false
+    description: "Optional 18-character buyer USCC (required for corporate VAT deduction)"
+    normalize: [nfkc, trim, uppercase]
+  currency:
+    type: string
+    default: "CNY"
+    enum: ["CNY"]
+    normalize: [currency_code]
+  subtotal:
+    type: number
+    required: true
+    normalize: [number_clean]
+  vat_amount:
+    type: number
+    default: 0
+    normalize: [number_clean]
+  total:
+    type: number
+    required: true
+    normalize: [number_clean]
+  line_items:
+    type: array
+    items:
+      description: { type: string, required: true }
+      qty: { type: number }
+      unit_price: { type: number }
+      amount: { type: number, required: true }
+
+validators:
+  - name: fapiao_number_format
+    type: regex
+    field: fapiao_number
+    pattern: '^([0-9]{8}|[0-9]{20})$'
+    message: "Fapiao number must be 20 digits (digital fapiao) or 8 digits (legacy)"
+
+  - name: cn_seller_uscc_base31
+    type: expr
+    field: seller_uscc
+    expr: 'size(get_str(doc, "seller_uscc")) == 18 && distinct_chars(get_str(doc, "seller_uscc")) > 1 && weighted_sum_alphabet(get_str(doc, "seller_uscc"), "0123456789ABCDEFGHJKLMNPQRTUWXY", [1,3,9,27,19,26,16,17,20,29,25,13,8,24,10,30,28]) >= 0 && char_at("0123456789ABCDEFGHJKLMNPQRTUWXY", (31 - (weighted_sum_alphabet(get_str(doc, "seller_uscc"), "0123456789ABCDEFGHJKLMNPQRTUWXY", [1,3,9,27,19,26,16,17,20,29,25,13,8,24,10,30,28]) % 31)) % 31) == char_at(get_str(doc, "seller_uscc"), 17)'
+    message: "Seller 18-char Unified Social Credit Code (USCC) failed GB 32100-2015 Base-31 checksum"
+
+  - name: cn_vat_rate_band
+    type: ratio_in
+    when: { field: vat_amount, gt: 0 }
+    field: vat_amount
+    denominator_field: subtotal
+    allowed_ratios: [0.01, 0.03, 0.05, 0.06, 0.09, 0.13]
+    tolerance: 0.005
+    message: "China VAT ratio must match statutory 1%, 3%, 5%, 6%, 9%, or 13% bands"
+
+  - name: grand_total_math
+    type: add_match
+    left_fields: [subtotal, vat_amount]
+    target_field: total
+    tolerance: 0.02
+    message: "Total (价税合计) must equal subtotal + vat_amount"
+
+  - name: line_items_match_subtotal
+    type: sum_match
+    when: { field: subtotal, gt: 0 }
+    array_field: line_items
+    item_field: amount
+    target_field: subtotal
+    tolerance: 0.05
+    message: "Line item amounts must sum to subtotal"
+
+routing:
+  min_confidence: 0.92
+  on_duplicate: review_queue
+  match_keywords: ["电子发票", "数电发票", "增值税专用发票", "统一社会信用代码", "价税合计", "fapiao"]
+  require_review_if:
+    - field: total
+      op: gte
+      value: 50000
+      message: "Fapiao >= CNY 50,000 requires finance manager sign-off"
+
+sink:
+  type: jsonl
+  path: "./data/cn_vat_fapiao.jsonl"
+  idempotency_key: "{{ seller_uscc }}::{{ fapiao_number }}"

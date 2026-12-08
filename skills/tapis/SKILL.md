@@ -30,7 +30,7 @@ If the user has connected `tapis mcp` as an MCP server, read live context throug
 - `tapis://pipelines/{name}/vendor-rules` (`application/json`): Machine-readable vendor learning rules (PII masked).
 - `tapis://pipelines/{name}/records.jsonl` (`application/x-ndjson`): Delivered structured records (PII masked).
 - `tapis://documents/{document_id}` (`application/json`): Single document fields, confidences, and validation errors (PII masked).
-- `tapis://templates/{category}/{slug}` (`application/yaml`): Any of the 23 built-in cross-industry and regional workflow template YAML files (Manufacturing, Insurance, Construction, Logistics, Real Estate, Legal, Global, APAC, EU, JP, KR, AR, BR, US, SA).
+- `tapis://templates/{category}/{slug}` (`application/yaml`): Any of the 28 built-in cross-industry and regional workflow template YAML files (Manufacturing, Insurance, Construction, Logistics, Real Estate, Healthcare, HR, Education, Commodities, Legal, Global, APAC, CN, EU, JP, KR, AR, BR, US, SA).
 
 ### Act via MCP Tools
 

@@ -1,0 +1,111 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: healthcare_lab_report
+version: 1
+description: "Clinical pathology and diagnostic laboratory report with reference-range consistency checks, strict local-only privacy, 30-day retention, PII masking, and critical abnormal physician escalation."
+
+meta:
+  title: "Clinical Diagnostic Lab Report"
+  region: "GLOBAL"
+  industry: "healthcare"
+  tags: ["healthcare", "pathology", "lab-report", "medical", "hipaa", "pdpa", "pii"]
+  languages: ["en"]
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".docx", ".xml"]
+
+extractor:
+  provider: auto
+  model: gemini-3.5-flash-lite
+  fallback_model: gemini-3.8-flash
+  use_vendor_memory: true
+  memory_key_field: laboratory_name
+  instructions: "Extract laboratory report metadata, sample collection and report dates, abnormal/critical flags, and every diagnostic test panel row with numeric measured_value, ref_low, and ref_high bounds."
+
+schema:
+  report_id:
+    type: string
+    required: true
+    description: "Laboratory accession or report reference ID"
+    normalize: [trim, uppercase]
+  laboratory_name:
+    type: string
+    required: true
+    description: "Accredited clinical laboratory or hospital name"
+  patient_name:
+    type: string
+    required: true
+  patient_id_no:
+    type: string
+    required: true
+    description: "Patient MRN, NRIC, or national healthcare ID"
+  doctor_name:
+    type: string
+  sample_collected_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  report_date:
+    type: date
+    required: true
+    normalize: [date_to_iso]
+  has_abnormal_results:
+    type: boolean
+    default: false
+    description: "True if any biomarker falls outside its reference interval"
+  critical_alert:
+    type: boolean
+    default: false
+    description: "True if laboratory flagged a panic or critical clinical value"
+  test_panels:
+    type: array
+    required: true
+    description: "Structured pathology panel measurements"
+    items:
+      test_name: { type: string, required: true }
+      measured_value: { type: number, required: true }
+      ref_low: { type: number, required: true }
+      ref_high: { type: number, required: true }
+      unit: { type: string }
+
+validators:
+  - name: report_after_collection
+    type: date_compare
+    field: report_date
+    compare_field: sample_collected_date
+    op: gte
+    message: "Lab report date cannot precede sample collection date"
+
+  - name: valid_reference_intervals
+    type: expr
+    expr: 'size(get_list(doc, "test_panels")) > 0 && get_list(doc, "test_panels").all(p, num(p["ref_low"]) <= num(p["ref_high"]))'
+    message: "Every test panel must have a valid reference range (ref_low <= ref_high)"
+
+  - name: abnormal_flag_consistent_with_measurements
+    type: expr
+    expr: 'get_list(doc, "test_panels").all(p, num(p["measured_value"]) >= num(p["ref_low"]) && num(p["measured_value"]) <= num(p["ref_high"])) || get_bool(doc, "has_abnormal_results")'
+    message: "Measured biomarker falls outside [ref_low, ref_high] while has_abnormal_results is false (possible AI misread)"
+
+compliance:
+  local_only: true
+  retention_days: 30
+  pii_fields: ["patient_name", "patient_id_no", "doctor_name"]
+
+routing:
+  min_confidence: 0.94
+  on_duplicate: review_queue
+  match_keywords: ["pathology", "laboratory report", "reference range", "specimen", "hemoglobin", "patient id"]
+  require_review_if:
+    - field: critical_alert
+      op: eq
+      value: true
+      message: "Critical clinical value requires immediate attending physician review"
+    - field: has_abnormal_results
+      op: eq
+      value: true
+      message: "Abnormal diagnostic panel requires clinician verification before EHR sync"
+
+sink:
+  type: jsonl
+  path: "./data/healthcare_lab_report.jsonl"
+  idempotency_key: "{{ laboratory_name }}::{{ report_id }}"

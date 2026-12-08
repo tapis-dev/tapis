@@ -10,8 +10,8 @@ import (
 
 func TestCatalogCompletenessAndPricingLookup(t *testing.T) {
 	cat := Catalog()
-	if len(cat) < 12 {
-		t.Fatalf("expected comprehensive OSS provider catalog (>=12), got %d", len(cat))
+	if len(cat) < 24 {
+		t.Fatalf("expected comprehensive OSS provider catalog (>=24), got %d", len(cat))
 	}
 
 	seen := map[string]bool{}
@@ -35,11 +35,17 @@ func TestCatalogCompletenessAndPricingLookup(t *testing.T) {
 
 	// Verify aliases resolve cleanly
 	for alias, want := range map[string]string{
-		"qwen":      "dashscope",
-		"claude":    "anthropic",
-		"google":    "gemini",
-		"lm-studio": "lmstudio",
-		"grok":      "xai",
+		"qwen":         "dashscope",
+		"claude":       "anthropic",
+		"google":       "gemini",
+		"azure-openai": "azure",
+		"glm":          "zhipu",
+		"kimi":         "moonshot",
+		"doubao":       "volcengine",
+		"nim":          "nvidia",
+		"lm-studio":    "lmstudio",
+		"llama-server": "llamacpp",
+		"grok":         "xai",
 	} {
 		spec, ok := LookupProvider(alias)
 		if !ok || spec.ID != want {
