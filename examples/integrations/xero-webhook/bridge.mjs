@@ -45,7 +45,7 @@ export function mapTapisInvoiceToXeroBill(envelope, opts = {}) {
         })
       : [
           {
-            Description: `Invoice ${data.invoice_number || "N/A"}`,
+            Description: `Invoice ${data.invoice_number || data.invoice_no || "N/A"}`,
             Quantity: 1,
             UnitAmount: Number(Number(data.subtotal ?? data.total ?? 0).toFixed(2)),
             AccountCode: accountCode,
@@ -58,7 +58,7 @@ export function mapTapisInvoiceToXeroBill(envelope, opts = {}) {
     Contact: {
       Name: String(data.vendor_name || "Unknown Supplier").trim(),
     },
-    InvoiceNumber: String(data.invoice_number || "").trim(),
+    InvoiceNumber: String(data.invoice_number || data.invoice_no || "").trim(),
     Reference: String(envelope?.idempotency_key || "").trim(),
     Date: String(data.invoice_date || "").trim(),
     CurrencyCode: String(data.currency || "USD").trim().toUpperCase(),
