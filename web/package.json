@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "check:copy": "node scripts/check-ux-copy.mjs",
+    "test": "node --test scripts/workbenchUtils.test.mjs",
     "build": "pnpm check:copy && tsc -b && vite build",
     "preview": "vite preview"
   },

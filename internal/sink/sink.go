@@ -160,36 +160,63 @@ func (w *WebhookSink) Deliver(ctx context.Context, idempotencyKey string, data m
 	if err != nil {
 		return plugin.DeliveryResult{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
-	if err != nil {
-		return plugin.DeliveryResult{}, err
-	}
-	for k, v := range w.Headers {
-		req.Header.Set(k, v)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", idempotencyKey)
-	req.Header.Set("X-Tapis-Idempotency-Key", idempotencyKey)
-	if w.Secret != "" {
-		mac := hmac.New(sha256.New, []byte(w.Secret))
-		_, _ = mac.Write(body)
-		req.Header.Set("X-Tapis-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	}
-	resp, err := w.Client.Do(req)
-	if err != nil {
-		return plugin.DeliveryResult{}, err
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	const maxAttempts = 3
+	var lastRes plugin.DeliveryResult
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
+		if err != nil {
+			return plugin.DeliveryResult{}, err
+		}
+		for k, v := range w.Headers {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", idempotencyKey)
+		req.Header.Set("X-Tapis-Idempotency-Key", idempotencyKey)
+		if w.Secret != "" {
+			mac := hmac.New(sha256.New, []byte(w.Secret))
+			_, _ = mac.Write(body)
+			req.Header.Set("X-Tapis-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		}
+		resp, err := w.Client.Do(req)
+		if err != nil {
+			lastErr = err
+			if attempt < maxAttempts {
+				select {
+				case <-ctx.Done():
+					return plugin.DeliveryResult{}, ctx.Err()
+				case <-time.After(time.Duration(attempt*attempt) * 200 * time.Millisecond):
+					continue
+				}
+			}
+			return plugin.DeliveryResult{}, err
+		}
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
 
-	res := plugin.DeliveryResult{
-		SinkType:       w.Name(),
-		IdempotencyKey: idempotencyKey,
-		StatusCode:     resp.StatusCode,
-		Detail:         string(respBody),
+		res := plugin.DeliveryResult{
+			SinkType:       w.Name(),
+			IdempotencyKey: idempotencyKey,
+			StatusCode:     resp.StatusCode,
+			Detail:         string(respBody),
+		}
+		if resp.StatusCode < 300 {
+			return res, nil
+		}
+		lastRes = res
+		lastErr = fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
+		// Retry only on transient rate-limit (429) or 5xx server failures.
+		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		if retryable && attempt < maxAttempts {
+			select {
+			case <-ctx.Done():
+				return lastRes, ctx.Err()
+			case <-time.After(time.Duration(attempt*attempt) * 200 * time.Millisecond):
+				continue
+			}
+		}
+		return lastRes, lastErr
 	}
-	if resp.StatusCode >= 300 {
-		return res, fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
-	}
-	return res, nil
+	return lastRes, lastErr
 }

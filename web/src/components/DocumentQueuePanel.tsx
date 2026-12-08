@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Search } from "lucide-react";
+import { Search, ShieldAlert } from "lucide-react";
 import type { DocumentRecord } from "../types";
 import type { UIStrings } from "../i18n";
 
@@ -68,6 +68,7 @@ export function DocumentQueuePanel({
           {[
             { key: "NEEDS_REVIEW", label: t.review },
             { key: "DELIVERED", label: t.synced },
+            { key: "DELIVERY_FAILED", label: t.failed },
             { key: "REJECTED", label: t.rejected },
             { key: "", label: t.all },
           ].map((tab) => (
@@ -85,7 +86,10 @@ export function DocumentQueuePanel({
       </div>
 
       <ul className="queue-list" role="list">
-        {visibleDocs.map((doc) => (
+        {visibleDocs.map((doc) => {
+          const secFlags = doc.final_data?._security_flags;
+          const isQuarantined = Array.isArray(secFlags) && secFlags.length > 0;
+          return (
           <li key={doc.id}>
             <button
               type="button"
@@ -98,11 +102,20 @@ export function DocumentQueuePanel({
               <span className="queue-card-title" dir="auto">{doc.filename}</span>
               <span className="meta-row">
                 <span dir="auto">{doc.vendor_key || t.unclassified}</span>
-                {renderStatusBadge(doc.status, statusLabels)}
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                  {isQuarantined && (
+                    <span className="badge badge-danger" title={t.quarantinedBadge}>
+                      <ShieldAlert size={11} aria-hidden="true" />
+                      {t.quarantinedBadge}
+                    </span>
+                  )}
+                  {renderStatusBadge(doc.status, statusLabels)}
+                </span>
               </span>
             </button>
           </li>
-        ))}
+          );
+        })}
         {visibleDocs.length === 0 && (
           <li className="panel-card" style={{ padding: "1rem", fontSize: "0.84rem", color: "var(--ink-muted)" }}>
             {queueQuery.trim() ? (

@@ -38,7 +38,7 @@ sink: { ... }                    # Optional (defaults to jsonl at ./data/<pipeli
 
 ```yaml
 extractor:
-  provider: auto                  # auto | demo | gemini | anthropic | openai | openrouter | mistral | dashscope | deepseek | xai | groq | together | fireworks | ollama | lmstudio | vllm | openai_compat
+  provider: auto                  # auto | demo | gemini | anthropic | openai | azure | openrouter | litellm | mistral | dashscope | zhipu | moonshot | volcengine | deepseek | xai | groq | siliconflow | together | fireworks | nvidia | ollama | lmstudio | vllm | llamacpp | openai_compat
   model: gemini-3.5-flash-lite    # Primary model identifier (see docs/providers.md or run `tapis providers`)
   fallback_model: gemini-3.8-flash # Optional escalation model if primary fails validation/confidence
   use_vendor_memory: true         # Inject entity-isolated historical corrections as few-shot hints
@@ -48,8 +48,9 @@ extractor:
 ```
 
 - When `provider: auto`, Tapis picks explicitly configured credentials in order: runtime Settings / `GEMINI_API_KEY` -> `ANTHROPIC_API_KEY` -> `TAPIS_API_KEY` (`openai_compat`) -> built-in `demo`.
-- Explicit provider presets (`openai`, `openrouter`, `mistral`, `dashscope`/`qwen`, `deepseek`, `xai`, `groq`, `together`, `fireworks`, `ollama`, `lmstudio`, `vllm`) automatically resolve their official default base URL and provider-specific env var (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `DASHSCOPE_API_KEY`, etc.). See [LLM & Vision Model Providers Catalog](providers.md).
-- Loopback OpenAI-compatible endpoints (`127.0.0.1` / `localhost` Ollama, LM Studio, or vLLM) are automatically billed at `$0.00` and permitted under `compliance.local_only: true`.
+- Explicit provider presets across all **24 built-in providers** (`openai`, `azure`, `openrouter`, `litellm`, `mistral`, `dashscope`/`qwen`, `zhipu`/`glm`, `moonshot`/`kimi`, `volcengine`/`doubao`, `deepseek`, `xai`, `groq`, `siliconflow`, `together`, `fireworks`, `nvidia`/`nim`, `ollama`, `lmstudio`, `vllm`, `llamacpp`, etc.) automatically resolve their official default base URL and provider-specific env var (`OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `DASHSCOPE_API_KEY`, etc.). See [LLM & Vision Model Providers Catalog](providers.md).
+- Loopback OpenAI-compatible endpoints (`127.0.0.1` / `localhost` Ollama, LM Studio, vLLM, or llama.cpp) are automatically billed at `$0.00` and permitted under `compliance.local_only: true`.
+- Optional top-level `meta:` block (`title`, `region`, `industry`, `tags`, `languages`, `author`) makes custom or community templates searchable across `tapis templates`, Studio Workflow Gallery, and MCP `list_templates`.
 
 ---
 

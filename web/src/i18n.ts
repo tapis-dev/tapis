@@ -65,12 +65,14 @@ export interface UIStrings {
     searchPlaceholder: string;
     review: string;
     synced: string;
+    failed: string;
     rejected: string;
     all: string;
     sortNewest: string;
     sortFilename: string;
     empty: string;
     unclassified: string;
+    quarantinedBadge: string;
   };
   hero: {
     title: string;
@@ -137,6 +139,10 @@ export interface UIStrings {
     checksStillFailing: string;
     rejectedToastPrefix: string;
     rescanToastPrefix: string;
+    securityBannerTitle: string;
+    securityBannerDesc: string;
+    autoRepairedPrefix: string;
+    loadingPreview: string;
   };
   memory: {
     title: string;
@@ -170,6 +176,18 @@ export interface UIStrings {
     retryOkPrefix: string;
     retryFailPrefix: string;
     empty: string;
+    auditTitle: string;
+    auditVerifyBtn: string;
+    auditVerifying: string;
+    auditIntact: string;
+    auditTampered: string;
+    auditEventsLabel: string;
+    auditColSeq: string;
+    auditColAction: string;
+    auditColActor: string;
+    auditColTime: string;
+    auditColHash: string;
+    auditEmpty: string;
   };
   pipelines: {
     listTitle: string;
@@ -432,12 +450,14 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       searchPlaceholder: "Search filename, vendor, ID...",
       review: "Review",
       synced: "Synced",
+      failed: "Failed",
       rejected: "Rejected",
       all: "All",
       sortNewest: "Newest",
       sortFilename: "Name",
       empty: "Queue is empty. Click Load Sample or drag-and-drop files anywhere.",
       unclassified: "unclassified",
+      quarantinedBadge: "Security Hold",
     },
     hero: {
       title: "Turn Messy Documents Into Verified, Ready-to-Sync Data",
@@ -505,6 +525,10 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       checksStillFailing: "Some checks are still failing. Fix the highlighted fields or approve with an exception reason.",
       rejectedToastPrefix: "Rejected",
       rescanToastPrefix: "Re-scanned attempt",
+      securityBannerTitle: "Security Quarantine: Suspicious Hidden Instructions Detected",
+      securityBannerDesc: "This document triggered prompt-injection protection. Automated AI agents and clerk accounts are blocked from approving it until a manager or admin inspects it.",
+      autoRepairedPrefix: "Auto-Repaired · Pass",
+      loadingPreview: "Loading document preview...",
     },
     memory: {
       title: "Vendor Learning Rules",
@@ -538,6 +562,18 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       retryOkPrefix: "Sync retried successfully for",
       retryFailPrefix: "Retry failed:",
       empty: "No synced records yet.",
+      auditTitle: "Tamper-Proof Audit Log (SHA-256 Chain)",
+      auditVerifyBtn: "Verify Integrity",
+      auditVerifying: "Verifying...",
+      auditIntact: "CHAIN VERIFIED INTACT",
+      auditTampered: "TAMPERING DETECTED",
+      auditEventsLabel: "events",
+      auditColSeq: "#",
+      auditColAction: "Event",
+      auditColActor: "Actor",
+      auditColTime: "Timestamp",
+      auditColHash: "Entry Hash",
+      auditEmpty: "No audit events recorded yet.",
     },
     pipelines: {
       listTitle: "Workflows",
@@ -804,12 +840,14 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       searchPlaceholder: "搜索文件名、供应商、单号...",
       review: "待复核",
       synced: "已同步",
+      failed: "失败",
       rejected: "已驳回",
       all: "全部",
       sortNewest: "最新",
       sortFilename: "文件名",
       empty: "队列为空。点击“加载样例”或将文件拖拽至窗口任意位置。",
       unclassified: "未归类",
+      quarantinedBadge: "安全隔离",
     },
     hero: {
       title: "将杂乱单据转化为核验无误、可直接入库的数据",
@@ -877,6 +915,10 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       checksStillFailing: "仍有校验未通过，请修正标红字段，或填写例外说明强制通过。",
       rejectedToastPrefix: "已驳回",
       rescanToastPrefix: "已重新识别，尝试次数",
+      securityBannerTitle: "安全隔离：检测到可疑隐藏指令或提示词注入",
+      securityBannerDesc: "此单据已触发安全隔离机制。自动化 AI 代理及普通审核员已被禁止审批，必须由主管或管理员人工核查后处理。",
+      autoRepairedPrefix: "自动自愈 · 第",
+      loadingPreview: "正在加载文档预览...",
     },
     memory: {
       title: "供应商纠错记忆",
@@ -910,6 +952,18 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       retryOkPrefix: "已重新同步单据",
       retryFailPrefix: "重试失败：",
       empty: "暂无同步导出记录。",
+      auditTitle: "防篡改审计账本（SHA-256 哈希链）",
+      auditVerifyBtn: "验证完整性",
+      auditVerifying: "验证中...",
+      auditIntact: "哈希链完好无损",
+      auditTampered: "检测到篡改记录",
+      auditEventsLabel: "条事件",
+      auditColSeq: "序号",
+      auditColAction: "事件",
+      auditColActor: "操作者",
+      auditColTime: "时间",
+      auditColHash: "链式摘要",
+      auditEmpty: "暂无审计事件记录。",
     },
     pipelines: {
       listTitle: "已启用工作流",
@@ -1176,12 +1230,14 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       searchPlaceholder: "Cari fail, pembekal, ID...",
       review: "Semak",
       synced: "Selesai",
+      failed: "Gagal",
       rejected: "Ditolak",
       all: "Semua",
       sortNewest: "Terkini",
       sortFilename: "Nama",
       empty: "Tiada dokumen. Klik Muat Sampel atau seret fail ke sini.",
       unclassified: "belum dikelas",
+      quarantinedBadge: "Kuarantin",
     },
     hero: {
       title: "Tukar Dokumen Berselerak Kepada Data Tepat & Sedia Segerak",
@@ -1249,6 +1305,10 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       checksStillFailing: "Beberapa semakan masih gagal. Betulkan medan bertanda atau luluskan dengan sebab pengecualian.",
       rejectedToastPrefix: "Ditolak",
       rescanToastPrefix: "Diimbas semula cubaan",
+      securityBannerTitle: "Kuarantin Keselamatan: Arahan Tersembunyi Dikesan",
+      securityBannerDesc: "Dokumen ini mencetuskan perlindungan suntikan arahan. Ejen AI automatik dan kerani disekat daripada meluluskannya sehingga pengurus atau pentadbir membuat semakan.",
+      autoRepairedPrefix: "Dibetulkan Auto · Cubaan",
+      loadingPreview: "Memuatkan pratonton dokumen...",
     },
     memory: {
       title: "Peraturan Pembekal",
@@ -1282,6 +1342,18 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       retryOkPrefix: "Segerak semula berjaya untuk",
       retryFailPrefix: "Cuba semula gagal:",
       empty: "Tiada rekod segerak lagi.",
+      auditTitle: "Log Audit Kalis Usik (Rantaian SHA-256)",
+      auditVerifyBtn: "Sahkan Integriti",
+      auditVerifying: "Mengesahkan...",
+      auditIntact: "RANTAIAN DISAHKAN UTUH",
+      auditTampered: "PENGUSIKAN DIKESAN",
+      auditEventsLabel: "peristiwa",
+      auditColSeq: "#",
+      auditColAction: "Peristiwa",
+      auditColActor: "Pelaku",
+      auditColTime: "Masa",
+      auditColHash: "Hash Entri",
+      auditEmpty: "Tiada peristiwa audit direkodkan lagi.",
     },
     pipelines: {
       listTitle: "Aliran Kerja",

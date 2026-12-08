@@ -56,6 +56,27 @@ paths:
                   status: { type: string, example: ok }
                   service: { type: string, example: tapis }
                   version: { type: string }
+  /api/v1/readyz:
+    get:
+      tags: [System]
+      summary: Readiness probe (verifies SQLite store connectivity)
+      security: []
+      responses:
+        "200":
+          description: Server and database are ready
+        "503":
+          description: Database unavailable
+  /api/v1/metrics/prometheus:
+    get:
+      tags: [System]
+      summary: Prometheus / OpenMetrics exposition endpoint
+      responses:
+        "200":
+          description: Prometheus text exposition format metrics
+          content:
+            text/plain:
+              schema:
+                type: string
   /api/v1/openapi.json:
     get:
       tags: [System]

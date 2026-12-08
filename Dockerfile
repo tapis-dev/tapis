@@ -9,12 +9,13 @@ RUN pnpm build
 
 # Stage 2: Build static zero-CGO Go binary
 FROM golang:1.26-alpine AS go-builder
+ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . ./
 COPY --from=web-builder /src/web/dist ./internal/webui/dist
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o /out/tapis ./cmd/tapis
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/tapis ./cmd/tapis
 
 # Stage 3: Minimal non-root runtime image
 FROM alpine:3.21

@@ -7,7 +7,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 all: build
 
 check-copy:
-	cd web && pnpm check:copy
+	cd web && pnpm check:copy && pnpm test
 
 check-sdk:
 	./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json --noEmit

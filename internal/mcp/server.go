@@ -856,7 +856,7 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		if strings.TrimSpace(args.DocumentID) == "" || strings.TrimSpace(args.Reason) == "" {
 			return errResult(errors.New("document_id and reason are required"))
 		}
-		detail, err := s.engine.RejectDocument(ctx, strings.TrimSpace(args.DocumentID), strings.TrimSpace(args.Reason))
+		detail, err := s.engine.RejectDocumentWithActor(ctx, strings.TrimSpace(args.DocumentID), strings.TrimSpace(args.Reason), "mcp-agent", "mcp_agent")
 		if err != nil {
 			return errResult(err)
 		}

@@ -294,7 +294,7 @@ sink:
 See [docs/architecture.md](docs/architecture.md) for the full state machine, storage schema, and plugin boundaries, and [docs/self-hosting.md](docs/self-hosting.md) for production deployment and security hardening.
 
 ```text
-cmd/tapis/            Minimalist CLI entrypoint (up, templates, init, validate, test, ingest, eval, version)
+cmd/tapis/            Minimalist CLI entrypoint (up, templates, providers, init, validate, test, ingest, eval, mcp, context, audit, version)
 schemas/              JSON Schema (pipeline.schema.json) for VS Code / Cursor YAML autocomplete
 templates/            28 auto-discovered cross-industry & regional templates (Manufacturing, Insurance, Construction, Logistics, Real Estate, Healthcare, HR, Education, Commodities, Legal, Global/Regional Finance) + 28/28 fixtures
 internal/textnorm/    Shared zero-dependency Unicode numeral folding and global locale number parser

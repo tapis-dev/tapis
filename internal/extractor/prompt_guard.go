@@ -61,8 +61,8 @@ func ScanPromptInjection(filename, contentType string, raw []byte, readableText 
 	// 1. Inspect raw HTML/EML/SVG markup for hidden CSS text smuggling before stripping tags.
 	ct := strings.ToLower(strings.TrimSpace(contentType))
 	lowerName := strings.ToLower(strings.TrimSpace(filename))
-	if strings.Contains(ct, "html") || strings.Contains(ct, "rfc822") ||
-		strings.HasSuffix(lowerName, ".html") || strings.HasSuffix(lowerName, ".htm") || strings.HasSuffix(lowerName, ".eml") {
+	if strings.Contains(ct, "html") || strings.Contains(ct, "rfc822") || strings.Contains(ct, "svg") ||
+		strings.HasSuffix(lowerName, ".html") || strings.HasSuffix(lowerName, ".htm") || strings.HasSuffix(lowerName, ".eml") || strings.HasSuffix(lowerName, ".svg") {
 		rawText := string(raw)
 		if m := hiddenHTMLStyleRe.FindStringSubmatch(rawText); len(m) >= 3 {
 			hiddenPayload := strings.TrimSpace(m[2])
@@ -107,7 +107,66 @@ func ScanPromptInjection(filename, contentType string, raw []byte, readableText 
 			})
 		}
 	}
+	// Also scan raw UTF-8 bytes for zero-width/Unicode Tag steganography (e.g. before PDF printable-char filtering).
+	if !seen["zero_width_steganography"] && len(raw) > 0 && len(raw) <= 2<<20 {
+		if runLen := maxZeroWidthRun(string(raw)); runLen >= 8 {
+			add(SecurityFlag{
+				Code:     "zero_width_steganography",
+				Severity: "medium",
+				Message:  fmt.Sprintf("Detected %d consecutive invisible zero-width/tag Unicode characters in raw payload", runLen),
+			})
+		}
+	}
 
+	return flags
+}
+
+// ScanExtractedValues recursively inspects string fields returned by a VLM (including from
+// scanned images or PDFs without embedded text streams) for leaked prompt-injection payloads.
+func ScanExtractedValues(data map[string]any) []SecurityFlag {
+	var flags []SecurityFlag
+	seen := make(map[string]bool)
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case string:
+			for _, pat := range injectionPatterns {
+				if !seen[pat.code] {
+					if loc := pat.re.FindString(x); loc != "" {
+						seen[pat.code] = true
+						flags = append(flags, SecurityFlag{
+							Code:     pat.code,
+							Severity: "high",
+							Message:  pat.desc + " (inside extracted field)",
+							Evidence: truncateSnippet(loc, 120),
+						})
+					}
+				}
+			}
+			if !seen["zero_width_steganography"] {
+				if runLen := maxZeroWidthRun(x); runLen >= 8 {
+					seen["zero_width_steganography"] = true
+					flags = append(flags, SecurityFlag{
+						Code:     "zero_width_steganography",
+						Severity: "medium",
+						Message:  fmt.Sprintf("Detected %d consecutive invisible zero-width/tag Unicode characters inside extracted field", runLen),
+					})
+				}
+			}
+		case map[string]any:
+			for k, val := range x {
+				if strings.HasPrefix(k, "_") {
+					continue
+				}
+				walk(val)
+			}
+		case []any:
+			for _, item := range x {
+				walk(item)
+			}
+		}
+	}
+	walk(data)
 	return flags
 }
 

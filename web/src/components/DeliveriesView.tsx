@@ -1,10 +1,13 @@
-import type { ReactNode } from "react";
-import { Database, Download, RefreshCw } from "lucide-react";
-import type { DeliveryRecord } from "../types";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Database, Download, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { apiFetch } from "../lib/api";
+import type { AuditChainReport, AuditEvent, DeliveryRecord } from "../types";
 import type { UIStrings } from "../i18n";
 
 interface DeliveriesViewProps {
   deliveries: DeliveryRecord[];
+  activePipeline?: string;
+  canViewAudit?: boolean;
   busy: boolean;
   t: UIStrings["deliveries"];
   statusLabels: UIStrings["statuses"];
@@ -16,6 +19,8 @@ interface DeliveriesViewProps {
 
 export function DeliveriesView({
   deliveries,
+  activePipeline = "",
+  canViewAudit = true,
   busy,
   t,
   statusLabels,
@@ -24,6 +29,41 @@ export function DeliveriesView({
   onSelectDocument,
   onRetryDelivery,
 }: DeliveriesViewProps) {
+  const [auditReport, setAuditReport] = useState<AuditChainReport | null>(null);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [verifying, setVerifying] = useState(false);
+
+  const loadAudit = useCallback(async () => {
+    if (!canViewAudit) return;
+    setVerifying(true);
+    try {
+      const qs = activePipeline ? `?pipeline=${encodeURIComponent(activePipeline)}&limit=30` : "?limit=30";
+      const [repRes, evRes] = await Promise.allSettled([
+        fetch("/api/v1/audit/verify", { credentials: "same-origin" }).then(async (r) => {
+          if (r.status === 200 || r.status === 409) {
+            return (await r.json()) as AuditChainReport;
+          }
+          return null;
+        }),
+        apiFetch<{ events: AuditEvent[] }>(`/api/v1/audit/events${qs}`),
+      ]);
+      if (repRes.status === "fulfilled" && repRes.value) {
+        setAuditReport(repRes.value);
+      }
+      if (evRes.status === "fulfilled" && evRes.value.ok && evRes.value.data) {
+        setAuditEvents(evRes.value.data.events ?? []);
+      }
+    } catch {
+      // Ignore if audit endpoints are restricted for non-admin roles
+    } finally {
+      setVerifying(false);
+    }
+  }, [activePipeline, canViewAudit]);
+
+  useEffect(() => {
+    void loadAudit();
+  }, [loadAudit]);
+
   return (
     <main key="deliveries" id="main-workspace" tabIndex={-1} className="page-main view-enter">
       <div className="panel-card">
@@ -106,6 +146,116 @@ export function DeliveriesView({
           </table>
         </div>
       </div>
+
+      {canViewAudit && (
+        <div className="panel-card" style={{ marginTop: "1rem" }}>
+          <div className="panel-heading">
+            <h2>
+              {auditReport && !auditReport.valid ? (
+                <ShieldAlert size={17} aria-hidden="true" />
+              ) : (
+                <ShieldCheck size={17} aria-hidden="true" />
+              )}
+              {t.auditTitle}
+              {auditReport && (
+                <span
+                  className={`badge ${auditReport.valid ? "badge-neon" : "badge-danger"}`}
+                  style={{ marginLeft: "0.45rem" }}
+                >
+                  {auditReport.valid
+                    ? `${t.auditIntact} (${auditReport.total_events} ${t.auditEventsLabel})`
+                    : `${t.auditTampered} (#${auditReport.first_tampered_seq ?? "?"})`}
+                </span>
+              )}
+            </h2>
+            <div className="toolbar-group">
+              {auditReport?.head_hash && (
+                <span className="hash-chip mono" title={auditReport.head_hash}>
+                  {auditReport.head_hash.slice(0, 14)}...
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={verifying}
+                onClick={() => void loadAudit()}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                {verifying ? t.auditVerifying : t.auditVerifyBtn}
+              </button>
+            </div>
+          </div>
+          {auditReport && !auditReport.valid && auditReport.failure_reason && (
+            <div role="alert" className="validation-banner" style={{ margin: "0.75rem 1rem 0" }}>
+              <strong>{auditReport.failure_reason}</strong>
+            </div>
+          )}
+          <div className="table-wrapper">
+            <table>
+              <caption className="visually-hidden">{t.auditTitle}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{t.auditColSeq}</th>
+                  <th scope="col">{t.auditColAction}</th>
+                  <th scope="col">{t.colDoc}</th>
+                  <th scope="col">{t.auditColActor}</th>
+                  <th scope="col">{t.auditColTime}</th>
+                  <th scope="col">{t.auditColHash}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {auditEvents.map((ev) => (
+                  <tr key={ev.id}>
+                    <td className="mono">{ev.seq}</td>
+                    <td>
+                      <span
+                        className={`badge mono ${
+                          ev.action.includes("quarantined") || ev.action.includes("failed")
+                            ? "badge-danger"
+                            : ev.action.includes("self_correction")
+                              ? "badge-warn"
+                              : "badge-neutral"
+                        }`}
+                      >
+                        {ev.action}
+                      </span>
+                    </td>
+                    <td className="mono">
+                      {ev.document_id ? (
+                        <button
+                          type="button"
+                          className="doc-id-link mono"
+                          onClick={() => onSelectDocument(ev.document_id!)}
+                        >
+                          {ev.document_id}
+                        </button>
+                      ) : (
+                        "-"
+                      )}
+                    </td>
+                    <td className="mono">
+                      {ev.actor} <span style={{ color: "var(--ink-muted)" }}>({ev.actor_type})</span>
+                    </td>
+                    <td className="mono">{ev.created_at.replace("T", " ").slice(0, 19)}</td>
+                    <td>
+                      <span className="hash-chip mono" title={ev.entry_hash}>
+                        {ev.entry_hash.slice(0, 12)}...
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {auditEvents.length === 0 && (
+                  <tr>
+                    <td colSpan={6} style={{ color: "var(--ink-muted)", padding: "1.2rem" }}>
+                      {t.auditEmpty}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

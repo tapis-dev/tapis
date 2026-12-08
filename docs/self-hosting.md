@@ -91,7 +91,7 @@ docker compose ps   # Verify status transitions to (healthy)
 
 For sensitive financial, legal, or healthcare documents that must never leave your network:
 
-1. Point `TAPIS_API_BASE` to a loopback or private Ollama / vLLM vision server (for example `http://127.0.0.1:11434/v1` with `qwen2.5vl` or `llama3.2-vision`).
+1. Point `TAPIS_API_BASE` to a loopback or private Ollama / vLLM vision server (for example `http://127.0.0.1:11434/v1` with `qwen3-vl:8b` or `gemma4:12b`).
 2. Add a `compliance` block to your pipeline YAML:
 
 ```yaml
@@ -140,3 +140,25 @@ tapis audit list --db /data/tapis.db --limit 50
   Admin-authenticated clients can also query `GET /api/v1/audit/verify` (returns `200 OK` when intact or `409 Conflict` with `first_tampered_seq` on tampering) and `GET /api/v1/audit/events`.
 - **Untrusted Document Prompt-Injection Isolation**: Tapis automatically scans incoming text/HTML/Office/email payloads for hidden CSS/HTML smuggling, instruction-override/approval-bypass patterns, and invisible zero-width/Unicode Tag characters, wraps untrusted document text in per-call nonce-bounded `<untrusted_document_data>` delimiters before invoking any VLM, quarantines flagged documents into `NEEDS_REVIEW`, and prevents AI agents from approving quarantined documents over MCP.
 - **Deterministic Error-Feedback Self-Correction**: When a real VLM fails L1/L2/L3 deterministic validation on attempt 1, Tapis runs a single targeted self-correction pass injecting exact validator error feedback (using `fallback_model` if configured). Set `TAPIS_DISABLE_SELF_CORRECTION=true` if you prefer single-pass extraction with immediate HITL routing.
+
+## 9. Observability, Readiness & Structured Logging
+
+- **Readiness & Health Probes**: Use `GET /api/v1/health` for liveness and `GET /api/v1/readyz` (pings SQLite, returns `503` if DB unavailable) for Kubernetes / load balancer readiness checks.
+- **Prometheus / OpenMetrics**: Scrape `GET /api/v1/metrics/prometheus` (authenticated via `Bearer` token when auth is enabled) for `tapis_http_requests_total`, `tapis_http_server_errors_total`, `tapis_http_auth_failures_total`, `tapis_documents_total{status=...}`, `tapis_stp_rate`, `tapis_prompt_injection_quarantined_documents`, `tapis_self_corrected_documents`, `tapis_extraction_cost_usd_total`, and `tapis_audit_chain_valid`.
+- **JSON Logging & Concurrency Limits**: Set `TAPIS_LOG_FORMAT=json` and `TAPIS_LOG_LEVEL=info` (or `debug`/`warn`/`error`) for log aggregators, and `TAPIS_MAX_CONCURRENT_INGEST=8` to cap simultaneous `pdftoppm` / VLM extractions.
+
+## 10. Safe Upgrades & Rollbacks
+
+Tapis tracks applied SQLite schema versions inside the `schema_migrations` table and prevents older binaries from accidentally opening a database migrated by a newer version:
+
+1. Take an online SQLite backup (`sqlite3 /data/tapis.db ".backup '/backups/tapis-pre-upgrade.db'"`) and verify `tapis audit verify --db /data/tapis.db`.
+2. Replace the static `tapis` binary (or pull the new GHCR container tag `ghcr.io/tapis-dev/tapis:<version>`) and restart the process (`SIGTERM` drains active requests and SSE streams cleanly).
+3. Verify `/api/v1/readyz` returns `200 ready` and `tapis audit verify` exits `0`.
+4. To roll back across a schema migration, restore `/backups/tapis-pre-upgrade.db` alongside the previous binary.
+
+## 11. Quick Troubleshooting FAQ
+
+- **OpenAI / Ollama fails on scanned PDFs on bare metal**: Install `poppler-utils` (`brew install poppler` on macOS, `apt-get install poppler-utils` on Debian/Ubuntu) so `pdftoppm` is on `$PATH` (already preinstalled in the official Docker image).
+- **Live queue updates do not arrive behind Nginx/Caddy**: Disable proxy buffering (`proxy_buffering off;` in Nginx or `flush_interval -1` in Caddy) for `/api/v1/events`.
+- **File sink or folder source rejected by `pathguard`**: Paths must stay inside `--data-dir` / `./data` / `./inbox` (or explicitly allowlisted roots via `TAPIS_ALLOWED_SINK_DIRS` / `TAPIS_ALLOWED_SOURCE_DIRS`) with no symlink escapes.
+- **Approve returns `403` vs `422`**: `422` means deterministic validation rules still fail (fix fields or submit an exception override as `manager`/`admin`); `403` means the caller's role (`clerk` or MCP agent) cannot approve a `require_review_if` policy-flagged or `prompt_injection_guard` quarantined document.

@@ -11,6 +11,7 @@ import (
 // (such as PostgreSQL) can back Engine, API, MCP, Eval, and Context Bundles cleanly.
 type Repository interface {
 	Close() error
+	Ping(ctx context.Context) error
 
 	// Pipelines
 	UpsertPipeline(ctx context.Context, rec PipelineRecord) error

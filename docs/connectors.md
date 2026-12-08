@@ -77,11 +77,19 @@ All inbound webhooks accept documents for a specific pipeline (`/api/v1/pipeline
 
 | Channel | Endpoint | Verification Secret Env | Notes |
 | :--- | :--- | :--- | :--- |
-| Inbound Email | `POST /api/v1/pipelines/{name}/inbound-email` | `INBOUND_EMAIL_SECRET` | Supports Postmark, Resend, Mailgun, and generic base64 JSON attachments; respects `source.accept` |
+| Inbound Email | `POST /api/v1/pipelines/{name}/inbound-email` | `INBOUND_EMAIL_SECRET` | Supports Postmark, Resend, Mailgun, and generic base64 JSON attachments plus attachment-less HTML/text email body fallback; respects `source.accept` |
 | Telegram Bot | `POST /api/v1/route/inbound-telegram` | `TELEGRAM_WEBHOOK_SECRET` + `TELEGRAM_BOT_TOKEN` | Validates `X-Telegram-Bot-Api-Secret-Token`; downloads photo/document attachments safely |
 | WhatsApp Cloud API | `GET`/`POST /api/v1/route/inbound-whatsapp` | `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN` | Verifies `X-Hub-Signature-256`; media fetch pinned to Meta CDN HTTPS allowlist via `netguard` |
 
 Provider-native webhook authentication works seamlessly even when `TAPIS_AUTH_TOKEN` or `TAPIS_USERS` is enabled.
+
+### Universal Unstructured Document Format Support (`doc_bridge`)
+
+All ingestion sources (Web upload, Auto-Router, Folder watcher, IMAP, S3, Inbound Email, MCP) support the built-in zero-CGO universal format bridge:
+
+- **PDFs & Images**: Native multi-page `.pdf` (up to `TAPIS_PDF_MAX_PAGES` default 12 / max 24 rasterized pages via `pdftoppm`, with automatic remaining-page text append), `.png`, `.jpg`/`.jpeg`, `.webp`, `.gif`, `.svg`, plus pure-Go 25 MP-capped `.tif`/`.tiff` and `.bmp` -> PNG transcoding (and optional `.heic`/`.heif` via `heif-convert` or macOS `sips`).
+- **Microsoft Office (Zip-Bomb Safe Pure Go)**: `.xlsx` (multi-sheet Markdown tables), `.docx` (paragraphs, headers/footers, and tables), and `.pptx` (ordered slides).
+- **Emails, Web & Semi-Structured Text**: `.eml` (RFC 5322 + MIME), `.html`/`.htm` (tag-cleaned with table preservation), `.csv`, `.tsv`, `.xml`, `.json`, `.md`, and `.txt` (all previewable inside Review Inbox via `GET /api/v1/documents/{id}/preview`).
 
 ---
 

@@ -95,6 +95,27 @@ func (e *Engine) DryRunWithOptions(ctx context.Context, rawYAML, filename, conte
 	})
 	triggers := validator.EvaluateReviewTriggers(cfg, normData)
 
+	secFlags := extractor.ScanPromptInjection(filename, contentType, rawBytes, "")
+	if valFlags := extractor.ScanExtractedValues(normData); len(valFlags) > 0 {
+		secFlags = append(secFlags, valFlags...)
+	}
+	if len(secFlags) > 0 {
+		codes := make([]string, 0, len(secFlags))
+		for _, sf := range secFlags {
+			codes = append(codes, sf.Code)
+			msg := sf.Message
+			if sf.Evidence != "" {
+				msg = fmt.Sprintf("%s (matched: %q)", sf.Message, sf.Evidence)
+			}
+			valErrs = append(valErrs, plugin.ValidationError{
+				Rule:    "prompt_injection_guard",
+				Field:   "_security_flags",
+				Message: msg,
+			})
+		}
+		normData["_security_flags"] = codes
+	}
+
 	wouldAuto := len(valErrs) == 0 && len(triggers) == 0 && res.MinConfidence >= cfg.Routing.MinConfidence
 	return &DryRunResult{
 		Pipeline:         cfg.Pipeline,
@@ -154,23 +175,52 @@ func (e *Engine) PurgeExpiredBlobs(ctx context.Context) (int, error) {
 	return purged, firstErr
 }
 
-// MaskPII returns a copy of data with compliance.pii_fields masked safely for Unicode/CJK strings.
+// MaskPII returns a copy of data with compliance.pii_fields masked safely for Unicode/CJK strings,
+// including nested objects and array rows (e.g. employees[], line_items[]).
 func MaskPII(cfg *pipeline.Config, data map[string]any) map[string]any {
 	if cfg == nil || len(cfg.Compliance.PIIFields) == 0 || len(data) == 0 {
 		return data
 	}
-	out := cloneMap(data)
-	for _, field := range cfg.Compliance.PIIFields {
-		if v, ok := out[field]; ok && v != nil {
-			runes := []rune(strings.TrimSpace(fmt.Sprint(v)))
-			if len(runes) <= 4 {
-				out[field] = "****"
-			} else {
-				out[field] = strings.Repeat("*", len(runes)-4) + string(runes[len(runes)-4:])
+	piiSet := make(map[string]bool, len(cfg.Compliance.PIIFields))
+	for _, f := range cfg.Compliance.PIIFields {
+		piiSet[f] = true
+	}
+	return maskPIIMap(data, piiSet)
+}
+
+func maskPIIMap(in map[string]any, piiSet map[string]bool) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		if piiSet[k] && v != nil {
+			out[k] = maskPIIValue(v)
+			continue
+		}
+		switch sub := v.(type) {
+		case map[string]any:
+			out[k] = maskPIIMap(sub, piiSet)
+		case []any:
+			arr := make([]any, len(sub))
+			for i, item := range sub {
+				if m, ok := item.(map[string]any); ok {
+					arr[i] = maskPIIMap(m, piiSet)
+				} else {
+					arr[i] = item
+				}
 			}
+			out[k] = arr
+		default:
+			out[k] = v
 		}
 	}
 	return out
+}
+
+func maskPIIValue(v any) string {
+	runes := []rune(strings.TrimSpace(fmt.Sprint(v)))
+	if len(runes) <= 4 {
+		return "****"
+	}
+	return strings.Repeat("*", len(runes)-4) + string(runes[len(runes)-4:])
 }
 
 func isLoopbackURL(rawURL string) bool {

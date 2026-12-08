@@ -138,8 +138,11 @@ class TapisClient:
         path = f"/api/v1/pipelines/{urllib.parse.quote(pipeline, safe='')}/sample"
         return self._json_request("POST", path)
 
-    def export_pipeline(self, pipeline: str, fmt: str = "csv_flat") -> str:
-        qs = urllib.parse.urlencode({"format": fmt})
+    def export_pipeline(self, pipeline: str, fmt: str = "csv_flat", status: str = "") -> str:
+        params: dict[str, str] = {"format": fmt}
+        if status:
+            params["status"] = status
+        qs = urllib.parse.urlencode(params)
         path = f"/api/v1/pipelines/{urllib.parse.quote(pipeline, safe='')}/export?{qs}"
         return self._raw_request("GET", path).decode("utf-8")
 
@@ -161,6 +164,9 @@ class TapisClient:
 
     def get_document_file(self, document_id: str) -> bytes:
         return self._raw_request("GET", f"/api/v1/documents/{urllib.parse.quote(document_id, safe='')}/file")
+
+    def get_document_preview(self, document_id: str) -> dict[str, Any]:
+        return self._json_request("GET", f"/api/v1/documents/{urllib.parse.quote(document_id, safe='')}/preview")
 
     def approve(
         self,
@@ -189,9 +195,9 @@ class TapisClient:
         path = f"/api/v1/documents/{urllib.parse.quote(document_id, safe='')}/reject"
         return self._json_request("POST", path, {"reason": reason, "reviewer": reviewer})
 
-    def reextract(self, document_id: str) -> dict[str, Any]:
+    def reextract(self, document_id: str, model: str = "") -> dict[str, Any]:
         path = f"/api/v1/documents/{urllib.parse.quote(document_id, safe='')}/reextract"
-        return self._json_request("POST", path, timeout=max(self.timeout, 90.0))
+        return self._json_request("POST", path, {"model": model}, timeout=max(self.timeout, 90.0))
 
     def retry_delivery(self, document_id: str) -> dict[str, Any]:
         path = f"/api/v1/documents/{urllib.parse.quote(document_id, safe='')}/retry-delivery"
@@ -237,11 +243,40 @@ class TapisClient:
     def test_provider(self, provider: str = "", model: str = "") -> dict[str, Any]:
         return self._json_request("POST", "/api/v1/settings/test", {"provider": provider, "model": model})
 
+    def list_providers(self) -> dict[str, Any]:
+        return self._json_request("GET", "/api/v1/providers")
+
+    def fetch_live_models(self, provider: str = "", api_base: str = "", api_key: str = "") -> dict[str, Any]:
+        return self._json_request(
+            "POST",
+            "/api/v1/settings/models",
+            {"provider": provider, "api_base": api_base, "api_key": api_key},
+        )
+
     def test_alert(self, webhook_url: str = "") -> dict[str, Any]:
-        return self._json_request("POST", "/api/v1/settings/test-alert", {"webhook_url": webhook_url})
+        return self._json_request("POST", "/api/v1/settings/test-alert", {"url": webhook_url})
 
     def purge_expired(self) -> dict[str, Any]:
         return self._json_request("POST", "/api/v1/compliance/purge-expired")
+
+    # ---- Tamper-Evident Audit Ledger & Readiness ----
+
+    def readyz(self) -> dict[str, Any]:
+        return self._json_request("GET", "/api/v1/readyz")
+
+    def verify_audit_chain(self) -> dict[str, Any]:
+        return self._json_request("GET", "/api/v1/audit/verify")
+
+    def list_audit_events(self, pipeline: str = "", document_id: str = "", limit: int = 0) -> dict[str, Any]:
+        params: dict[str, str] = {}
+        if pipeline:
+            params["pipeline"] = pipeline
+        if document_id:
+            params["document_id"] = document_id
+        if limit > 0:
+            params["limit"] = str(limit)
+        qs = f"?{urllib.parse.urlencode(params)}" if params else ""
+        return self._json_request("GET", f"/api/v1/audit/events{qs}")
 
     # ---- Internal HTTP helpers ----
 

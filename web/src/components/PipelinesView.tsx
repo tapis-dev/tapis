@@ -509,7 +509,7 @@ export function PipelinesView({
               <input
                 ref={testFileInputRef}
                 type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,.txt"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.svg,.tif,.tiff,.bmp,.heic,.heif,.xlsx,.docx,.pptx,.eml,.html,.htm,.csv,.tsv,.xml,.json,.md,.txt"
                 hidden
                 tabIndex={-1}
                 aria-hidden="true"

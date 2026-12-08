@@ -50,12 +50,21 @@ func EvaluateApprovalPolicy(cfg *pipeline.Config, data map[string]any, force boo
 		}
 	}
 
-	// Never allow an automated AI agent to approve a document quarantined by the prompt-injection scanner.
-	if (channel == "mcp" || role == "agent") && hasSecurityFlags(data) {
-		return PolicyDecision{
-			Allowed: false,
-			Code:    "prompt_injection_quarantined",
-			Reason:  "document was quarantined by prompt_injection_guard and requires human inspection in Tapis Studio",
+	// Never allow an automated AI agent or clerk to approve a document quarantined by the prompt-injection scanner.
+	if hasSecurityFlags(data) {
+		if channel == "mcp" || role == "agent" {
+			return PolicyDecision{
+				Allowed: false,
+				Code:    "prompt_injection_quarantined",
+				Reason:  "document was quarantined by prompt_injection_guard and requires human inspection in Tapis Studio",
+			}
+		}
+		if role == "clerk" {
+			return PolicyDecision{
+				Allowed: false,
+				Code:    "prompt_injection_quarantined",
+				Reason:  "manager or admin role required to approve prompt-injection quarantined documents",
+			}
 		}
 	}
 

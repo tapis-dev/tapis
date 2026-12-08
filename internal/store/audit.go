@@ -80,42 +80,68 @@ func (s *Store) AppendAuditEvent(ctx context.Context, ev AuditEvent) (AuditEvent
 		}
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return AuditEvent{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
+	// Acquire a write lock up front via BEGIN IMMEDIATE on a dedicated SQLite connection
+	// so concurrent OS processes (e.g. `tapis up` + `tapis mcp`) sharing the same DB
+	// can never read the same prev_hash or hit a read->write lock-upgrade deadlock.
+	var lastErr error
+	for attempt := 0; attempt < 6; attempt++ {
+		conn, err := s.db.Conn(ctx)
+		if err != nil {
+			return AuditEvent{}, err
+		}
+		if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+			_ = conn.Close()
+			if strings.Contains(strings.ToLower(err.Error()), "locked") || strings.Contains(strings.ToLower(err.Error()), "busy") {
+				lastErr = err
+				select {
+				case <-ctx.Done():
+					return AuditEvent{}, ctx.Err()
+				case <-time.After(time.Duration(25*(attempt+1)) * time.Millisecond):
+					continue
+				}
+			}
+			return AuditEvent{}, err
+		}
 
-	prevHash := AuditGenesisHash
-	var lastHash string
-	err = tx.QueryRowContext(ctx, `SELECT entry_hash FROM audit_events ORDER BY seq DESC LIMIT 1`).Scan(&lastHash)
-	if err == nil && strings.TrimSpace(lastHash) != "" {
-		prevHash = lastHash
-	} else if err != nil && err != sql.ErrNoRows {
-		return AuditEvent{}, err
-	}
+		prevHash := AuditGenesisHash
+		var lastHash string
+		err = conn.QueryRowContext(ctx, `SELECT entry_hash FROM audit_events ORDER BY seq DESC LIMIT 1`).Scan(&lastHash)
+		if err == nil && strings.TrimSpace(lastHash) != "" {
+			prevHash = lastHash
+		} else if err != nil && err != sql.ErrNoRows {
+			_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+			_ = conn.Close()
+			return AuditEvent{}, err
+		}
 
-	ev.PrevHash = prevHash
-	ev.EntryHash = computeAuditEntryHash(
-		ev.PrevHash, ev.ID, ev.PipelineName, ev.DocumentID, ev.Action,
-		ev.Actor, ev.ActorType, detailsJSON, ev.CreatedAt,
-	)
+		ev.PrevHash = prevHash
+		ev.EntryHash = computeAuditEntryHash(
+			ev.PrevHash, ev.ID, ev.PipelineName, ev.DocumentID, ev.Action,
+			ev.Actor, ev.ActorType, detailsJSON, ev.CreatedAt,
+		)
 
-	res, err := tx.ExecContext(ctx, `
-		INSERT INTO audit_events
-			(id, pipeline_name, document_id, action, actor, actor_type, details_json, prev_hash, entry_hash, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, ev.ID, ev.PipelineName, ev.DocumentID, ev.Action, ev.Actor, ev.ActorType, detailsJSON, ev.PrevHash, ev.EntryHash, ev.CreatedAt)
-	if err != nil {
-		return AuditEvent{}, err
+		res, err := conn.ExecContext(ctx, `
+			INSERT INTO audit_events
+				(id, pipeline_name, document_id, action, actor, actor_type, details_json, prev_hash, entry_hash, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, ev.ID, ev.PipelineName, ev.DocumentID, ev.Action, ev.Actor, ev.ActorType, detailsJSON, ev.PrevHash, ev.EntryHash, ev.CreatedAt)
+		if err != nil {
+			_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+			_ = conn.Close()
+			return AuditEvent{}, err
+		}
+		if seq, seqErr := res.LastInsertId(); seqErr == nil {
+			ev.Seq = seq
+		}
+		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+			_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+			_ = conn.Close()
+			return AuditEvent{}, err
+		}
+		_ = conn.Close()
+		return ev, nil
 	}
-	if seq, seqErr := res.LastInsertId(); seqErr == nil {
-		ev.Seq = seq
-	}
-	if err := tx.Commit(); err != nil {
-		return AuditEvent{}, err
-	}
-	return ev, nil
+	return AuditEvent{}, fmt.Errorf("append audit event after retries: %w", lastErr)
 }
 
 // ListAuditEvents returns recent hash-chained audit events optionally filtered by pipeline and/or document.

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/alerts"
@@ -39,6 +41,9 @@ type Server struct {
 	loginLimiter *loginRateLimiter
 	events       *eventHub
 	mux          *http.ServeMux
+	reqTotal     atomic.Int64
+	reqErrors    atomic.Int64
+	reqAuthFails atomic.Int64
 }
 
 func NewServer(st store.Repository, eng *engine.Engine, version string) *Server {
@@ -74,9 +79,19 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		if !strings.HasSuffix(r.URL.Path, "/file") {
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'self'")
+		}
 
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		defer func() {
+			s.reqTotal.Add(1)
+			if rec.status >= 500 {
+				s.reqErrors.Add(1)
+			}
 			logAPIRequest(reqID, r, rec.status, time.Since(start))
 		}()
 
@@ -86,6 +101,18 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 			if !isPublicAPIPath(r.URL.Path) && !s.isAuthenticated(r) {
+				s.reqAuthFails.Add(1)
+				ip := clientIP(r)
+				now := time.Now()
+				if s.loginLimiter != nil {
+					if s.loginLimiter.isLocked("api:"+ip, now) || !s.loginLimiter.allowIP("api:"+ip, now) {
+						writeError(rec, http.StatusTooManyRequests, "too many unauthorized requests; please wait before retrying")
+						return
+					}
+					if r.Header.Get("Authorization") != "" || r.Header.Get("X-Tapis-Token") != "" {
+						s.loginLimiter.recordFailure("api:"+ip, now)
+					}
+				}
 				rec.Header().Set("WWW-Authenticate", `Bearer realm="tapis"`)
 				writeError(rec, http.StatusUnauthorized, "authentication required")
 				return
@@ -97,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/v1/readyz", s.handleReadyz)
+	s.mux.HandleFunc("GET /api/v1/metrics/prometheus", s.handlePrometheusMetrics)
 	s.mux.HandleFunc("GET /api/v1/openapi.json", s.handleOpenAPIJSON)
 	s.mux.HandleFunc("GET /api/v1/openapi.yaml", s.handleOpenAPIYAML)
 	s.mux.HandleFunc("GET /api/v1/events", s.handleEvents)
@@ -152,6 +181,93 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"status":  "ok",
 		"service": "tapis",
 		"version": s.version,
+	})
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	if s.store != nil {
+		if err := s.store.Ping(r.Context()); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"status": "not_ready",
+				"error":  err.Error(),
+			})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ready",
+		"service": "tapis",
+		"version": s.version,
+	})
+}
+
+func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request) {
+	m, err := s.store.GetMetrics(r.Context(), "")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	auditValid := 1
+	auditEvents := 0
+	if rep, repErr := s.store.VerifyAuditChain(r.Context()); repErr == nil {
+		auditEvents = rep.TotalEvents
+		if !rep.Valid {
+			auditValid = 0
+		}
+	}
+	var b strings.Builder
+	b.WriteString("# HELP tapis_http_requests_total Total HTTP requests handled.\n# TYPE tapis_http_requests_total counter\n")
+	fmt.Fprintf(&b, "tapis_http_requests_total %d\n", s.reqTotal.Load())
+	b.WriteString("# HELP tapis_http_server_errors_total Total HTTP 5xx responses.\n# TYPE tapis_http_server_errors_total counter\n")
+	fmt.Fprintf(&b, "tapis_http_server_errors_total %d\n", s.reqErrors.Load())
+	b.WriteString("# HELP tapis_http_auth_failures_total Total unauthorized HTTP requests.\n# TYPE tapis_http_auth_failures_total counter\n")
+	fmt.Fprintf(&b, "tapis_http_auth_failures_total %d\n", s.reqAuthFails.Load())
+	b.WriteString("# HELP tapis_documents_total Total documents by status.\n# TYPE tapis_documents_total gauge\n")
+	fmt.Fprintf(&b, "tapis_documents_total{status=\"all\"} %d\n", m.TotalDocuments)
+	fmt.Fprintf(&b, "tapis_documents_total{status=\"needs_review\"} %d\n", m.NeedsReview)
+	fmt.Fprintf(&b, "tapis_documents_total{status=\"delivered\"} %d\n", m.Delivered)
+	fmt.Fprintf(&b, "tapis_documents_total{status=\"rejected\"} %d\n", m.Rejected)
+	fmt.Fprintf(&b, "tapis_documents_total{status=\"delivery_failed\"} %d\n", m.DeliveryFailed)
+	b.WriteString("# HELP tapis_stp_rate Straight-through auto-approval rate (0-1).\n# TYPE tapis_stp_rate gauge\n")
+	fmt.Fprintf(&b, "tapis_stp_rate %.6f\n", m.STPRate)
+	b.WriteString("# HELP tapis_prompt_injection_quarantined_documents Total documents quarantined by prompt_injection_guard.\n# TYPE tapis_prompt_injection_quarantined_documents gauge\n")
+	fmt.Fprintf(&b, "tapis_prompt_injection_quarantined_documents %d\n", m.Quarantined)
+	b.WriteString("# HELP tapis_self_corrected_documents Total documents repaired via deterministic error-feedback loop.\n# TYPE tapis_self_corrected_documents gauge\n")
+	fmt.Fprintf(&b, "tapis_self_corrected_documents %d\n", m.SelfCorrected)
+	b.WriteString("# HELP tapis_extraction_cost_usd_total Cumulative VLM extraction spend in USD.\n# TYPE tapis_extraction_cost_usd_total gauge\n")
+	fmt.Fprintf(&b, "tapis_extraction_cost_usd_total %.6f\n", m.TotalCostUSD)
+	b.WriteString("# HELP tapis_audit_chain_valid Cryptographic SHA-256 audit chain integrity (1=valid, 0=tampered).\n# TYPE tapis_audit_chain_valid gauge\n")
+	fmt.Fprintf(&b, "tapis_audit_chain_valid %d\n", auditValid)
+	b.WriteString("# HELP tapis_audit_events_total Total hash-chained audit events recorded.\n# TYPE tapis_audit_events_total gauge\n")
+	fmt.Fprintf(&b, "tapis_audit_events_total %d\n", auditEvents)
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, b.String())
+}
+
+func (s *Server) recordAPIAudit(r *http.Request, pipelineName, docID, action, actor, actorType string, details map[string]any) {
+	if s.store == nil {
+		return
+	}
+	if strings.TrimSpace(actor) == "" {
+		p := s.resolvePrincipal(r)
+		if p.Username != "" {
+			actor = p.Username
+		} else {
+			actor = "local"
+		}
+	}
+	if strings.TrimSpace(actorType) == "" {
+		actorType = "human"
+	}
+	_, _ = s.store.AppendAuditEvent(r.Context(), store.AuditEvent{
+		PipelineName: pipelineName,
+		DocumentID:   docID,
+		Action:       action,
+		Actor:        actor,
+		ActorType:    actorType,
+		Details:      details,
 	})
 }
 
@@ -482,6 +598,10 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 						writeError(w, http.StatusForbidden, "manager or admin role required to approve policy-flagged documents")
 						return
 					}
+					if ve.Rule == "prompt_injection_guard" {
+						writeError(w, http.StatusForbidden, "manager or admin role required to approve prompt-injection quarantined documents")
+						return
+					}
 				}
 			}
 		}
@@ -527,10 +647,20 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) {
 	docID := r.PathValue("id")
 	var req struct {
-		Reason string `json:"reason"`
+		Reason   string `json:"reason"`
+		Reviewer string `json:"reviewer"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req)
-	detail, err := s.engine.RejectDocument(r.Context(), docID, req.Reason)
+	actor := strings.TrimSpace(req.Reviewer)
+	if s.authEnabled() {
+		if p := s.resolvePrincipal(r); p.Username != "" {
+			actor = p.Username
+		}
+	}
+	if actor == "" {
+		actor = "human"
+	}
+	detail, err := s.engine.RejectDocumentWithActor(r.Context(), docID, req.Reason, actor, "human")
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "document not found")
 		return
@@ -547,6 +677,9 @@ func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReextract(w http.ResponseWriter, r *http.Request) {
+	if !s.requireManagerOrAdmin(w, r) {
+		return
+	}
 	docID := r.PathValue("id")
 	var req struct {
 		Model string `json:"model"`
@@ -561,16 +694,29 @@ func (s *Server) handleReextract(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	pipe := ""
+	if detail != nil && detail.Document != nil {
+		pipe = detail.Document.PipelineName
+	}
+	s.recordAPIAudit(r, pipe, docID, "document_reextracted", "", "human", map[string]any{"model": req.Model})
 	writeJSON(w, http.StatusOK, detail)
 }
 
 func (s *Server) handleRetryDelivery(w http.ResponseWriter, r *http.Request) {
+	if !s.requireManagerOrAdmin(w, r) {
+		return
+	}
 	docID := r.PathValue("id")
 	detail, err := s.engine.RetryDelivery(r.Context(), docID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "document not found")
 		return
 	}
+	pipe := ""
+	if detail != nil && detail.Document != nil {
+		pipe = detail.Document.PipelineName
+	}
+	s.recordAPIAudit(r, pipe, docID, "delivery_retried", "", "human", map[string]any{"succeeded": err == nil})
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error":    err.Error(),
@@ -617,6 +763,7 @@ func (s *Server) handleDeleteCorrection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAPIAudit(r, "", "", "correction_deleted", "", "human", map[string]any{"correction_id": id})
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 }
 
@@ -640,6 +787,7 @@ func (s *Server) handleUpsertPipeline(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAPIAudit(r, cfg.Pipeline, "", "pipeline_upserted", "", "human", map[string]any{"version": cfg.Version})
 	writeJSON(w, http.StatusOK, map[string]any{"pipeline": cfg})
 }
 
@@ -657,6 +805,7 @@ func (s *Server) handleDeletePipeline(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAPIAudit(r, name, "", "pipeline_deleted", "", "human", nil)
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
 }
 
@@ -892,6 +1041,11 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAPIAudit(r, "", "", "settings_updated", "", "human", map[string]any{
+		"default_provider": req.DefaultProvider,
+		"api_model":        req.APIModel,
+		"monthly_cap_usd":  req.MonthlyCapUSD,
+	})
 	s.handleGetSettings(w, r)
 }
 
@@ -1214,6 +1368,7 @@ func (s *Server) handlePurgeExpired(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordAPIAudit(r, "", "", "compliance_purged", "", "human", map[string]any{"purged_blobs": purged})
 	writeJSON(w, http.StatusOK, map[string]any{"purged_blobs": purged})
 }
 

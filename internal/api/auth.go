@@ -214,6 +214,7 @@ func (s *Server) isAdminCaller(r *http.Request) bool {
 
 func isPublicAPIPath(path string) bool {
 	return path == "/api/v1/health" ||
+		path == "/api/v1/readyz" ||
 		path == "/api/v1/openapi.json" ||
 		path == "/api/v1/openapi.yaml" ||
 		path == "/api/v1/auth/status" ||
@@ -288,12 +289,19 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		if s.loginLimiter != nil {
 			s.loginLimiter.recordFailure(lockKey, now)
 		}
+		s.recordAPIAudit(r, "", "", "auth_login_failed", strings.TrimSpace(body.Username), "api_token", map[string]any{
+			"ip": clientIP(r),
+		})
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 	if s.loginLimiter != nil {
 		s.loginLimiter.clearFailures(lockKey)
 	}
+	s.recordAPIAudit(r, "", "", "auth_login_succeeded", p.Username, "human", map[string]any{
+		"role": p.Role,
+		"ip":   clientIP(r),
+	})
 	exp := time.Now().Add(sessionTTL)
 	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{

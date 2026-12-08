@@ -138,6 +138,8 @@ type Metrics struct {
 	Delivered        int     `json:"delivered"`
 	Rejected         int     `json:"rejected"`
 	DeliveryFailed   int     `json:"delivery_failed"`
+	Quarantined      int     `json:"quarantined"`
+	SelfCorrected    int     `json:"self_corrected"`
 	STPRate          float64 `json:"stp_rate"`
 	TotalCorrections int     `json:"total_corrections"`
 	TotalCostUSD     float64 `json:"total_cost_usd"`
@@ -188,7 +190,20 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+func (s *Store) Ping(ctx context.Context) error {
+	return s.db.PingContext(ctx)
+}
+
 func (s *Store) migrate() error {
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version    TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL
+		)
+	`); err != nil {
+		return fmt.Errorf("create schema_migrations table: %w", err)
+	}
+
 	entries, err := fs.ReadDir(migrations.FS, ".")
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
@@ -200,13 +215,51 @@ func (s *Store) migrate() error {
 		}
 	}
 	sort.Strings(names)
+
+	// Guard against accidentally opening a newer database with an older binary.
+	if len(names) > 0 {
+		latestKnown := names[len(names)-1]
+		var newerCount int
+		if err := s.db.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version > ?`, latestKnown).Scan(&newerCount); err == nil && newerCount > 0 {
+			return fmt.Errorf("database contains %d schema migration(s) newer than this Tapis binary (%s); upgrade Tapis before opening this database", newerCount, latestKnown)
+		}
+	}
+
+	applied := map[string]bool{}
+	rows, err := s.db.Query(`SELECT version FROM schema_migrations`)
+	if err != nil {
+		return fmt.Errorf("read applied schema_migrations: %w", err)
+	}
+	for rows.Next() {
+		var v string
+		if scanErr := rows.Scan(&v); scanErr == nil {
+			applied[v] = true
+		}
+	}
+	_ = rows.Close()
+
 	for _, name := range names {
+		if applied[name] {
+			continue
+		}
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
-		if _, err := s.db.Exec(string(raw)); err != nil {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return fmt.Errorf("begin migration %s: %w", name, err)
+		}
+		if _, err := tx.Exec(string(raw)); err != nil {
+			_ = tx.Rollback()
 			return fmt.Errorf("apply migration %s: %w", name, err)
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)`, name, nowUTC()); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("record migration %s: %w", name, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit migration %s: %w", name, err)
 		}
 	}
 	return s.ensurePortableCorrectionsTable()
@@ -1045,14 +1098,24 @@ func (s *Store) GetMetrics(ctx context.Context, pipelineName string) (Metrics, e
 			m.DeliveryFailed += cnt
 		}
 	}
-	// Count how many delivered docs had zero corrections (auto straight-through).
+	// Accurately count delivered docs that were straight-through auto-approved:
+	// prefer explicit document_auto_approved audit records; for legacy pre-audit rows,
+	// fall back to documents without human approval audit events or corrections.
 	var autoDelivered int
 	if pipelineName != "" {
 		_ = s.db.QueryRowContext(ctx, `
 			SELECT COUNT(1) FROM documents d
 			WHERE d.pipeline_name = ? AND d.status = ?
-			  AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.document_id = d.id)
+			  AND (
+			    EXISTS (SELECT 1 FROM audit_events a WHERE a.document_id = d.id AND a.action = 'document_auto_approved')
+			    OR (
+			      NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.document_id = d.id AND a.action IN ('document_approved', 'document_auto_approved'))
+			      AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.document_id = d.id)
+			    )
+			  )
 		`, pipelineName, StatusDelivered).Scan(&autoDelivered)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE pipeline_name = ? AND action = 'prompt_injection_quarantined'`, pipelineName).Scan(&m.Quarantined)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE pipeline_name = ? AND action = 'self_correction_attempted'`, pipelineName).Scan(&m.SelfCorrected)
 		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM corrections WHERE pipeline_name = ?`, pipelineName).Scan(&m.TotalCorrections)
 		_ = s.db.QueryRowContext(ctx, `
 			SELECT COALESCE(SUM(e.token_cost_usd), 0)
@@ -1063,8 +1126,16 @@ func (s *Store) GetMetrics(ctx context.Context, pipelineName string) (Metrics, e
 		_ = s.db.QueryRowContext(ctx, `
 			SELECT COUNT(1) FROM documents d
 			WHERE d.status = ?
-			  AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.document_id = d.id)
+			  AND (
+			    EXISTS (SELECT 1 FROM audit_events a WHERE a.document_id = d.id AND a.action = 'document_auto_approved')
+			    OR (
+			      NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.document_id = d.id AND a.action IN ('document_approved', 'document_auto_approved'))
+			      AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.document_id = d.id)
+			    )
+			  )
 		`, StatusDelivered).Scan(&autoDelivered)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE action = 'prompt_injection_quarantined'`).Scan(&m.Quarantined)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE action = 'self_correction_attempted'`).Scan(&m.SelfCorrected)
 		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM corrections`).Scan(&m.TotalCorrections)
 		_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(token_cost_usd), 0) FROM extractions`).Scan(&m.TotalCostUSD)
 	}

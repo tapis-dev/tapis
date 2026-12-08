@@ -207,9 +207,34 @@ export interface Metrics {
   delivered: number;
   rejected: number;
   delivery_failed: number;
+  quarantined?: number;
+  self_corrected?: number;
   stp_rate: number;
   total_corrections: number;
   total_cost_usd: number;
+}
+
+export interface AuditEvent {
+  seq: number;
+  id: string;
+  pipeline_name: string;
+  document_id?: string;
+  action: string;
+  actor: string;
+  actor_type: string;
+  details?: Record<string, unknown>;
+  prev_hash: string;
+  entry_hash: string;
+  created_at: string;
+}
+
+export interface AuditChainReport {
+  valid: boolean;
+  total_events: number;
+  head_hash: string;
+  first_tampered_seq?: number;
+  first_tampered_id?: string;
+  failure_reason?: string;
 }
 
 export interface CorrectionRecord {

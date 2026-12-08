@@ -73,11 +73,12 @@ jobs:
         with:
           go-version: "1.26"
           check-latest: true
-      - name: Check UX copy & build frontend
+      - name: Check UX copy, run frontend unit tests & build
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
           pnpm check:copy
+          pnpm test
           pnpm build
       - name: Copy built assets, build zero-CGO binary & run all fixtures
         run: |

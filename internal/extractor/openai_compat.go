@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/plugin"
 )
 
@@ -34,7 +35,7 @@ func NewOpenAICompat(baseURL, apiKey, model string) *OpenAICompatExtractor {
 		BaseURL: base,
 		APIKey:  strings.TrimSpace(apiKey),
 		Model:   strings.TrimSpace(model),
-		Client:  &http.Client{Timeout: 60 * time.Second},
+		Client:  netguard.SafeHTTPClient(60 * time.Second),
 	}
 }
 

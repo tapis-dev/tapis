@@ -13,8 +13,8 @@ If a platform requires you to log into a third-party cloud account to access you
 
 ### 2. Model Context Protocol: Tools + Resources (`tapis mcp`)
 Connect Claude Desktop, Cursor, Antigravity, or any MCP-compatible agent directly to your local database with zero cloud relay:
-- **12 deterministic MCP tools** (including `list_vendor_rules`, `validate_pipeline_yaml`, `dry_run_pipeline`, `ingest_file`, `approve_document`, `export_pipeline`) with built-in PII masking, secret redaction, `--read-only` mode, and human policy sign-off guardrails.
-- **Standard MCP `resources` (`tapis://...`)**: Any external agent can read your live workspace overview, redacted pipeline schemas, PII-masked vendor learning rules (both JSON and LLM-ready Markdown), delivered JSONL records, individual documents, and all 12 built-in YAML templates.
+- **13 deterministic MCP tools** (including `list_vendor_rules`, `verify_audit_chain`, `validate_pipeline_yaml`, `dry_run_pipeline`, `ingest_file`, `approve_document`, `export_pipeline`) with built-in PII masking, secret redaction, `--read-only` mode, prompt-injection quarantine enforcement, structured JSON rejections, and human policy sign-off guardrails.
+- **Standard MCP `resources` (`tapis://...`)**: Any external agent can read your live workspace overview, redacted pipeline schemas, PII-masked vendor learning rules (both JSON and LLM-ready Markdown), delivered JSONL records, individual documents, and all 28 built-in cross-industry & regional YAML templates.
 
 See [`docs/mcp.md`](mcp.md) for the complete URI table and client setup examples.
 

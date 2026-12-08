@@ -39,18 +39,19 @@ func clientIP(r *http.Request) string {
 	if err != nil {
 		host = r.RemoteAddr
 	}
+	// Only honor X-Forwarded-For when explicitly opted in via TAPIS_TRUST_PROXY=true,
+	// and use the rightmost hop appended by the trusted reverse proxy (never the
+	// attacker-spoofable leftmost client value).
 	trustProxy := strings.EqualFold(strings.TrimSpace(os.Getenv("TAPIS_TRUST_PROXY")), "true")
-	if !trustProxy {
-		if ip := net.ParseIP(strings.TrimSpace(host)); ip != nil && ip.IsLoopback() {
-			trustProxy = true
-		}
-	}
 	if trustProxy {
 		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			if first, _, ok := strings.Cut(xff, ","); ok {
-				return strings.TrimSpace(first)
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if candidate != "" {
+					return candidate
+				}
 			}
-			return xff
 		}
 	}
 	return host

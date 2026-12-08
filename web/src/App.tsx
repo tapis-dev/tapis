@@ -360,6 +360,13 @@ export default function App() {
               return next;
             });
           }, 1800);
+          if (docId === sseStateRef.current.selectedId) {
+            void apiFetch<DocumentDetail>(`/api/v1/documents/${encodeURIComponent(docId)}`).then((r) => {
+              if (r.ok && r.data && sseStateRef.current.selectedId === docId) {
+                setDetail(r.data);
+              }
+            });
+          }
         }
       } catch {
         // Ignore malformed SSE payload
@@ -1510,7 +1517,7 @@ export default function App() {
                             </a>
                           </div>
                           <pre className="doc-text-preview-body">
-                            {docPreview?.preview_text || "Loading document preview..."}
+                            {docPreview?.preview_text || t.inspector.loadingPreview}
                           </pre>
                         </div>
                       )}
@@ -1527,9 +1534,19 @@ export default function App() {
                       </h2>
                       <div className="toolbar-group">
                         {detail.extraction && (
-                          <span className="badge badge-neutral mono">
-                            {detail.extraction.model} | {detail.extraction.latency_ms}ms
-                          </span>
+                          <>
+                            <span className="badge badge-neutral mono">
+                              {detail.extraction.model} | {detail.extraction.latency_ms}ms
+                              {detail.extraction.token_cost_usd > 0
+                                ? ` | $${detail.extraction.token_cost_usd.toFixed(4)}`
+                                : ""}
+                            </span>
+                            {detail.extraction.attempt > 1 && (
+                              <span className="badge badge-warn mono">
+                                {t.inspector.autoRepairedPrefix} #{detail.extraction.attempt}
+                              </span>
+                            )}
+                          </>
                         )}
                         {detail.document.status === "DELIVERY_FAILED" && (
                           <button
@@ -1568,21 +1585,58 @@ export default function App() {
                         </div>
                       )}
 
-                      {validationErrors.length > 0 && (
-                        <div role="alert" className="validation-banner">
-                          <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-                            <ShieldAlert size={15} aria-hidden="true" />
-                            {t.inspector.checksFlagged} ({validationErrors.length})
-                          </strong>
-                          <ul>
-                            {validationErrors.map((err, i) => (
-                              <li key={`${err.rule}-${i}`}>
-                                <strong>{humanizeField(err.field)}</strong>: {err.message}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                      {(() => {
+                        const securityErrors = validationErrors.filter((err) => err.rule === "prompt_injection_guard");
+                        const regularErrors = validationErrors.filter((err) => err.rule !== "prompt_injection_guard");
+                        const secFlagsRaw =
+                          detail.extraction?.data?._security_flags ?? detail.document.final_data?._security_flags;
+                        const hasSecurityHold =
+                          securityErrors.length > 0 || (Array.isArray(secFlagsRaw) && secFlagsRaw.length > 0);
+                        return (
+                          <>
+                            {hasSecurityHold && (
+                              <div
+                                role="alert"
+                                className="validation-banner"
+                                style={{
+                                  borderColor: "var(--danger, #c62828)",
+                                  background: "rgba(198, 40, 40, 0.08)",
+                                }}
+                              >
+                                <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                                  <ShieldAlert size={16} aria-hidden="true" />
+                                  {t.inspector.securityBannerTitle}
+                                </strong>
+                                <p style={{ margin: "0.35rem 0 0.45rem", fontSize: "0.83rem" }}>
+                                  {t.inspector.securityBannerDesc}
+                                </p>
+                                {securityErrors.length > 0 && (
+                                  <ul>
+                                    {securityErrors.map((err, i) => (
+                                      <li key={`sec-${i}`}>{err.message}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
+                            {regularErrors.length > 0 && (
+                              <div role="alert" className="validation-banner">
+                                <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                                  <ShieldAlert size={15} aria-hidden="true" />
+                                  {t.inspector.checksFlagged} ({regularErrors.length})
+                                </strong>
+                                <ul>
+                                  {regularErrors.map((err, i) => (
+                                    <li key={`${err.rule}-${i}`}>
+                                      <strong>{humanizeField(err.field)}</strong>: {err.message}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
 
                       {showExceptionBox && detail.document.status !== "DELIVERED" && (
                         <div className="exception-override-card">
@@ -2062,6 +2116,8 @@ export default function App() {
         ) : (
           <DeliveriesView
             deliveries={deliveries}
+            activePipeline={activePipeline}
+            canViewAudit={!authRequired || authRole === "admin"}
             busy={busy}
             t={t.deliveries}
             statusLabels={t.statuses}

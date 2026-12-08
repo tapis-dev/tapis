@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,7 @@ type Engine struct {
 	mu        sync.RWMutex
 	pipelines map[string]*pipeline.Config
 	onEvent   func(eventType, pipelineName, docID string)
+	ingestSem chan struct{}
 }
 
 // SetEventHook registers an optional live event callback invoked on state mutations.
@@ -102,11 +104,18 @@ func New(st store.Repository, opts Options) *Engine {
 	if blobs == nil {
 		blobs = store.NewLocalBlobStore(opts.DataDir)
 	}
+	maxConc := 8
+	if rawMax := strings.TrimSpace(os.Getenv("TAPIS_MAX_CONCURRENT_INGEST")); rawMax != "" {
+		if n, err := strconv.Atoi(rawMax); err == nil && n > 0 && n <= 128 {
+			maxConc = n
+		}
+	}
 	return &Engine{
 		store:     st,
 		blobs:     blobs,
 		opts:      opts,
 		pipelines: make(map[string]*pipeline.Config),
+		ingestSem: make(chan struct{}, maxConc),
 	}
 }
 
@@ -439,6 +448,16 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		return nil, failExtraction(err)
 	}
 
+	// Acquire global extraction concurrency slot to bound VLM bursts and pdftoppm memory usage.
+	if e.ingestSem != nil {
+		select {
+		case e.ingestSem <- struct{}{}:
+			defer func() { <-e.ingestSem }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
 	// Enforce monthly extraction spend guardrail before calling paid VLM providers.
 	if err := e.CheckMonthlyCap(ctx, extPlugin); err != nil {
 		return nil, failExtraction(err)
@@ -465,8 +484,21 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		res.Data["_qr_first"] = qrCodes[0]
 	}
 
-	// Deterministic indirect prompt-injection & hidden-text smuggling scan on untrusted input.
+	// Deterministic indirect prompt-injection & hidden-text smuggling scan on BOTH untrusted input
+	// and VLM-extracted field values (catching visual injections from scanned PDFs/images).
 	secFlags := extractor.ScanPromptInjection(doc.Filename, doc.ContentType, raw, "")
+	if valFlags := extractor.ScanExtractedValues(res.Data); len(valFlags) > 0 {
+		seenCode := make(map[string]bool, len(secFlags))
+		for _, sf := range secFlags {
+			seenCode[sf.Code] = true
+		}
+		for _, vf := range valFlags {
+			if !seenCode[vf.Code] {
+				seenCode[vf.Code] = true
+				secFlags = append(secFlags, vf)
+			}
+		}
+	}
 	if len(secFlags) > 0 {
 		codes := make([]string, 0, len(secFlags))
 		for _, sf := range secFlags {
@@ -755,6 +787,11 @@ func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts
 
 // RejectDocument marks a document as rejected with an audit reason.
 func (e *Engine) RejectDocument(ctx context.Context, docID, reason string) (*DocumentDetail, error) {
+	return e.RejectDocumentWithActor(ctx, docID, reason, "human", "human")
+}
+
+// RejectDocumentWithActor marks a document as rejected and attributes the audit event to the caller.
+func (e *Engine) RejectDocumentWithActor(ctx context.Context, docID, reason, actor, actorType string) (*DocumentDetail, error) {
 	doc, err := e.store.GetDocument(ctx, docID)
 	if err != nil {
 		return nil, err
@@ -765,10 +802,16 @@ func (e *Engine) RejectDocument(ctx context.Context, docID, reason string) (*Doc
 	if strings.TrimSpace(reason) == "" {
 		reason = "rejected during human review"
 	}
+	if strings.TrimSpace(actor) == "" {
+		actor = "human"
+	}
+	if strings.TrimSpace(actorType) == "" {
+		actorType = "human"
+	}
 	if err := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusRejected, doc.VendorKey, doc.IdempotencyKey, doc.FinalData, reason); err != nil {
 		return nil, err
 	}
-	e.recordAudit(ctx, doc.PipelineName, doc.ID, "document_rejected", "human", "human", map[string]any{
+	e.recordAudit(ctx, doc.PipelineName, doc.ID, "document_rejected", actor, actorType, map[string]any{
 		"reason": reason,
 	})
 	updated, _ := e.store.GetDocument(ctx, docID)

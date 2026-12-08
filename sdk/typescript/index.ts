@@ -253,9 +253,15 @@ export class TapisClient {
     });
   }
 
-  async exportPipeline(pipeline: string, format: "csv_flat" | "jsonl" = "csv_flat"): Promise<string> {
+  async exportPipeline(
+    pipeline: string,
+    format: "csv_flat" | "jsonl" = "csv_flat",
+    status = "",
+  ): Promise<string> {
+    const params = new URLSearchParams({ format });
+    if (status) params.set("status", status);
     const res = await this.request(
-      `/api/v1/pipelines/${encodeURIComponent(pipeline)}/export?format=${encodeURIComponent(format)}`,
+      `/api/v1/pipelines/${encodeURIComponent(pipeline)}/export?${params.toString()}`,
     );
     return res.text();
   }
@@ -282,6 +288,16 @@ export class TapisClient {
   async getDocumentFile(documentId: string): Promise<ArrayBuffer> {
     const res = await this.request(`/api/v1/documents/${encodeURIComponent(documentId)}/file`);
     return res.arrayBuffer();
+  }
+
+  async getDocumentPreview(documentId: string): Promise<{
+    document_id: string;
+    filename: string;
+    content_type: string;
+    format: string;
+    text: string;
+  }> {
+    return this.requestJSON(`/api/v1/documents/${encodeURIComponent(documentId)}/preview`);
   }
 
   async approve(
@@ -313,10 +329,14 @@ export class TapisClient {
     });
   }
 
-  async reextract(documentId: string): Promise<IngestResult> {
+  async reextract(documentId: string, model = ""): Promise<IngestResult> {
     return this.requestJSON(
       `/api/v1/documents/${encodeURIComponent(documentId)}/reextract`,
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      },
       90_000,
     );
   }
@@ -386,15 +406,61 @@ export class TapisClient {
     });
   }
 
+  async listProviders(): Promise<{ providers: Record<string, unknown>[] }> {
+    return this.requestJSON("/api/v1/providers");
+  }
+
+  async fetchLiveModels(
+    provider = "",
+    apiBase = "",
+    apiKey = "",
+  ): Promise<{ provider: string; models: string[]; count: number }> {
+    return this.requestJSON("/api/v1/settings/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, api_base: apiBase, api_key: apiKey }),
+    });
+  }
+
   async testAlert(webhookUrl = ""): Promise<Record<string, unknown>> {
     return this.requestJSON("/api/v1/settings/test-alert", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ webhook_url: webhookUrl }),
+      body: JSON.stringify({ url: webhookUrl }),
     });
   }
 
-  async purgeExpired(): Promise<{ purged_files: number }> {
+  async purgeExpired(): Promise<{ purged_blobs: number }> {
     return this.requestJSON("/api/v1/compliance/purge-expired", { method: "POST" });
+  }
+
+  // ---- Tamper-Evident Audit Ledger & Readiness ----
+
+  async readyz(): Promise<{ status: string; service: string; version: string }> {
+    return this.requestJSON("/api/v1/readyz");
+  }
+
+  async verifyAuditChain(): Promise<{
+    valid: boolean;
+    total_events: number;
+    head_hash: string;
+    first_tampered_seq?: number;
+    first_tampered_id?: string;
+    failure_reason?: string;
+  }> {
+    return this.requestJSON("/api/v1/audit/verify");
+  }
+
+  async listAuditEvents(
+    pipeline = "",
+    documentId = "",
+    limit = 0,
+  ): Promise<{ events: Record<string, unknown>[] }> {
+    const params = new URLSearchParams();
+    if (pipeline) params.set("pipeline", pipeline);
+    if (documentId) params.set("document_id", documentId);
+    if (limit > 0) params.set("limit", String(limit));
+    const qs = params.toString();
+    return this.requestJSON(`/api/v1/audit/events${qs ? `?${qs}` : ""}`);
   }
 }
