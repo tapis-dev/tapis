@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -41,9 +42,13 @@ type Server struct {
 	loginLimiter *loginRateLimiter
 	events       *eventHub
 	mux          *http.ServeMux
-	reqTotal     atomic.Int64
-	reqErrors    atomic.Int64
-	reqAuthFails atomic.Int64
+	reqTotal         atomic.Int64
+	reqErrors        atomic.Int64
+	reqAuthFails     atomic.Int64
+	auditCacheMu     sync.Mutex
+	auditCacheAt     time.Time
+	auditCacheValid  int
+	auditCacheEvents int
 }
 
 func NewServer(st store.Repository, eng *engine.Engine, version string) *Server {
@@ -190,7 +195,7 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		if err := s.store.Ping(r.Context()); err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 				"status": "not_ready",
-				"error":  err.Error(),
+				"error":  "database unavailable",
 			})
 			return
 		}
@@ -202,20 +207,38 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) cachedAuditMetrics(r *http.Request) (valid int, events int) {
+	s.auditCacheMu.Lock()
+	if !s.auditCacheAt.IsZero() && time.Since(s.auditCacheAt) < 30*time.Second {
+		v, e := s.auditCacheValid, s.auditCacheEvents
+		s.auditCacheMu.Unlock()
+		return v, e
+	}
+	s.auditCacheMu.Unlock()
+
+	v := 1
+	e := 0
+	if rep, repErr := s.store.VerifyAuditChain(r.Context()); repErr == nil {
+		e = rep.TotalEvents
+		if !rep.Valid {
+			v = 0
+		}
+	}
+	s.auditCacheMu.Lock()
+	s.auditCacheAt = time.Now()
+	s.auditCacheValid = v
+	s.auditCacheEvents = e
+	s.auditCacheMu.Unlock()
+	return v, e
+}
+
 func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request) {
 	m, err := s.store.GetMetrics(r.Context(), "")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	auditValid := 1
-	auditEvents := 0
-	if rep, repErr := s.store.VerifyAuditChain(r.Context()); repErr == nil {
-		auditEvents = rep.TotalEvents
-		if !rep.Valid {
-			auditValid = 0
-		}
-	}
+	auditValid, auditEvents := s.cachedAuditMetrics(r)
 	var b strings.Builder
 	b.WriteString("# HELP tapis_http_requests_total Total HTTP requests handled.\n# TYPE tapis_http_requests_total counter\n")
 	fmt.Fprintf(&b, "tapis_http_requests_total %d\n", s.reqTotal.Load())
@@ -364,6 +387,10 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	docs, err := s.engine.IngestWithSplit(r.Context(), pipelineName, filename, contentType, raw, map[string]string{
 		"origin": "api_upload",
 	}, forceSplit)
+	isAdmin := s.isAdminCaller(r)
+	for _, d := range docs {
+		engine.SanitizeDocumentDetail(d, isAdmin, isAdmin)
+	}
 	if err != nil {
 		if len(docs) > 0 {
 			writeJSON(w, http.StatusMultiStatus, map[string]any{
@@ -395,6 +422,8 @@ func (s *Server) handleLoadSample(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	isAdmin := s.isAdminCaller(r)
+	engine.SanitizeDocumentDetail(detail, isAdmin, isAdmin)
 	writeJSON(w, http.StatusCreated, detail)
 }
 
@@ -642,6 +671,8 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	isAdmin := s.isAdminCaller(r)
+	engine.SanitizeDocumentDetail(detail, isAdmin, isAdmin)
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -674,6 +705,8 @@ func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	isAdmin := s.isAdminCaller(r)
+	engine.SanitizeDocumentDetail(detail, isAdmin, isAdmin)
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -700,6 +733,8 @@ func (s *Server) handleReextract(w http.ResponseWriter, r *http.Request) {
 		pipe = detail.Document.PipelineName
 	}
 	s.recordAPIAudit(r, pipe, docID, "document_reextracted", "", "human", map[string]any{"model": req.Model})
+	isAdmin := s.isAdminCaller(r)
+	engine.SanitizeDocumentDetail(detail, isAdmin, isAdmin)
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -718,6 +753,8 @@ func (s *Server) handleRetryDelivery(w http.ResponseWriter, r *http.Request) {
 		pipe = detail.Document.PipelineName
 	}
 	s.recordAPIAudit(r, pipe, docID, "delivery_retried", "", "human", map[string]any{"succeeded": err == nil})
+	isAdmin := s.isAdminCaller(r)
+	engine.SanitizeDocumentDetail(detail, isAdmin, isAdmin)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error":    err.Error(),
@@ -746,6 +783,13 @@ func (s *Server) handleListCorrections(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if !s.isAdminCaller(r) {
+		for i := range list {
+			if cfg, ok := s.engine.GetPipeline(list[i].PipelineName); ok {
+				list[i] = engine.SanitizeCorrectionRecord(cfg, list[i], false)
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"corrections": list})
 }
@@ -1131,13 +1175,16 @@ func (s *Server) handleFetchLiveModels(w http.ResponseWriter, r *http.Request) {
 
 	spec, baseURL, apiKey := s.engine.ResolveProviderCredentials(r.Context(), req.Provider, req.APIBase, req.APIKey)
 
-	// Respect compliance.local_only when all registered pipelines are strictly air-gapped.
-	pipes := s.engine.ListPipelines()
-	allLocalOnly := len(pipes) > 0
-	for _, p := range pipes {
-		if !p.Compliance.LocalOnly {
-			allLocalOnly = false
-			break
+	// Respect compliance.local_only when globally forced or all registered pipelines are air-gapped.
+	allLocalOnly := engine.ForceLocalOnly()
+	if !allLocalOnly {
+		pipes := s.engine.ListPipelines()
+		allLocalOnly = len(pipes) > 0
+		for _, p := range pipes {
+			if !p.Compliance.LocalOnly {
+				allLocalOnly = false
+				break
+			}
 		}
 	}
 	if allLocalOnly && spec.Protocol != "demo" && !netguard.IsLoopbackURL(baseURL) {
@@ -1235,7 +1282,12 @@ func (s *Server) handleDryRunPipeline(w http.ResponseWriter, r *http.Request) {
 			defer file.Close()
 			filename = hdr.Filename
 			contentType = hdr.Header.Get("Content-Type")
-			rawBytes, _ = io.ReadAll(file)
+			readBytes, readErr := io.ReadAll(file)
+			if readErr != nil {
+				writeError(w, http.StatusBadRequest, "read dry-run file: "+readErr.Error())
+				return
+			}
+			rawBytes = readBytes
 		}
 	} else {
 		var req struct {
@@ -1303,7 +1355,12 @@ func (s *Server) handleDraftPipeline(w http.ResponseWriter, r *http.Request) {
 			defer file.Close()
 			req.Filename = hdr.Filename
 			req.ContentType = hdr.Header.Get("Content-Type")
-			req.RawBytes, _ = io.ReadAll(file)
+			readBytes, readErr := io.ReadAll(file)
+			if readErr != nil {
+				writeError(w, http.StatusBadRequest, "read sample file: "+readErr.Error())
+				return
+			}
+			req.RawBytes = readBytes
 		}
 	} else {
 		var body struct {
@@ -1338,6 +1395,23 @@ func (s *Server) handleDraftPipeline(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ContentType == "" && len(req.RawBytes) > 0 {
 		req.ContentType = detectContentType(req.Filename, req.RawBytes)
+	}
+	if engine.ForceLocalOnly() {
+		req.LocalOnly = true
+	} else if !req.LocalOnly {
+		pipes := s.engine.ListPipelines()
+		if len(pipes) > 0 {
+			allLocal := true
+			for _, p := range pipes {
+				if !p.Compliance.LocalOnly {
+					allLocal = false
+					break
+				}
+			}
+			if allLocal {
+				req.LocalOnly = true
+			}
+		}
 	}
 	res, err := s.engine.DraftPipeline(r.Context(), req)
 	if err != nil {
@@ -1531,12 +1605,17 @@ func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "alert webhook url is required")
 		return
 	}
-	if allPipes := s.engine.ListPipelines(); len(allPipes) > 0 && !netguard.IsLoopbackURL(target) {
-		allLocalOnly := true
-		for _, p := range allPipes {
-			if !p.Compliance.LocalOnly {
-				allLocalOnly = false
-				break
+	if !netguard.IsLoopbackURL(target) {
+		allLocalOnly := engine.ForceLocalOnly()
+		if !allLocalOnly {
+			if allPipes := s.engine.ListPipelines(); len(allPipes) > 0 {
+				allLocalOnly = true
+				for _, p := range allPipes {
+					if !p.Compliance.LocalOnly {
+						allLocalOnly = false
+						break
+					}
+				}
 			}
 		}
 		if allLocalOnly {

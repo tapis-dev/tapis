@@ -67,7 +67,7 @@ Standard SaaS ERPs only handle generic invoices inside their own cloud. Tapis is
 | **Healthcare & Clinical Labs** | `healthcare/lab-medical-report` | Every panel verified for valid `[ref_low, ref_high]` and abnormal-flag consistency; critical/abnormal physician hold | `local_only: true`, 30d retention, patient PII masked |
 | **HR & Payroll Operations** | `hr/payroll-payslip` | `basic + allowances + OT == gross`; `gross - tax - statutory - deductions == net`; OT >= 50% & executive payout audit | `local_only: true`, 90d retention, ID/bank PII masked |
 | **Education & Commodities** | `education/transcript-admission` & `commodities/weighbridge-ticket` | Course credits sum + GPA scale bounds; weighbridge `gross - tare == net`, moisture/impurity spec limits, downgrade hold | Student PII masked; offline mill/campus ready |
-| **Global & Regional Finance / Tax** | 13 regional templates (MY, SG, CN, EU, JP, KR, AR, BR, US, SA) | LHDN MyInvois QR, IRAS 9% GST, China GB 32100 USCC Base-31 Fapiao, EU Mod-97 IBAN, JP NTA Mod-9, KR BRN, AR CUIT, BR CNPJ, SA ZATCA, 3-Way Match | Zero cloud lock-in, portable context bundles |
+| **Global & Regional Finance / Tax** | 14 regional templates (MY, SG, CN, EU, JP, KR, AR, BR, US, SA) | LHDN MyInvois QR, IRAS 9% GST, China GB 32100 USCC Base-31 Fapiao, EU Mod-97 IBAN, JP NTA Mod-9, KR BRN, AR CUIT, BR CNPJ, SA ZATCA, 3-Way Match | Zero cloud lock-in, portable context bundles |
 
 ## How Tapis Compares
 

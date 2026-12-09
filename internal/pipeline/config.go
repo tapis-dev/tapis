@@ -11,6 +11,7 @@ import (
 
 	"github.com/tapis-dev/tapis/internal/expr"
 	"github.com/tapis-dev/tapis/internal/extractor"
+	"github.com/tapis-dev/tapis/internal/pathguard"
 	"github.com/tapis-dev/tapis/internal/textnorm"
 	"gopkg.in/yaml.v3"
 )
@@ -256,7 +257,7 @@ func (c *Config) applyDefaults() {
 	if (c.Sink.Type == "csv" || c.Sink.Type == "csv_flat") && strings.TrimSpace(c.Sink.Path) == "" {
 		c.Sink.Path = fmt.Sprintf("./data/%s.csv", c.Pipeline)
 	}
-	if c.Sink.Type == "postgres" && strings.TrimSpace(c.Sink.Table) == "" {
+	if (c.Sink.Type == "postgres" || c.Sink.Type == "mysql" || c.Sink.Type == "mssql") && strings.TrimSpace(c.Sink.Table) == "" {
 		c.Sink.Table = strings.ReplaceAll(c.Pipeline, "-", "_")
 	}
 }
@@ -344,6 +345,11 @@ func (c *Config) Validate() error {
 		low := strings.ToLower(base)
 		if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
 			return fmt.Errorf("extractor.base_url %q must start with http:// or https://", base)
+		}
+	}
+	if keyEnv := strings.TrimSpace(c.Extractor.APIKeyEnv); keyEnv != "" {
+		if err := pathguard.ValidateSecretEnvName(keyEnv); err != nil {
+			return fmt.Errorf("extractor.api_key_env: %w", err)
 		}
 	}
 	if mk := strings.TrimSpace(c.Extractor.MemoryKeyField); mk != "" {

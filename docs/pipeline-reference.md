@@ -42,9 +42,9 @@ extractor:
   model: ""                       # Optional pipeline override; omit to inherit Studio Settings / TAPIS_MODEL
   fallback_model: ""              # Optional escalation model, or "none" / "off" to disable second-pass calls
   reasoning_effort: auto          # Optional: auto | none | minimal | low | medium | high | xhigh
-  fallback_reasoning_effort: auto # Optional effort override used only during Moat 2 escalation/repair
+  fallback_reasoning_effort: auto # Optional effort override used only during self-correction / escalation
   base_url: ""                    # Optional per-pipeline API endpoint (e.g. local vLLM for sensitive docs)
-  api_key_env: ""                 # Optional env var name holding a pipeline-specific API key
+  api_key_env: ""                 # Optional TAPIS_EXTRACTOR_* / TAPIS_SECRET_* env var holding a pipeline-specific API key
   use_vendor_memory: true         # Inject entity-isolated historical corrections as few-shot hints
   memory_key_field: carrier_name  # Optional schema field used to group learned rules (any domain)
   instructions: |                 # Optional domain prompt guidance passed to the extractor
@@ -217,4 +217,4 @@ routing:
 
 ## `source` & `sink`
 
-See [Connectors Reference](connectors.md) for full configuration keys and examples for all Sources (`upload`, `folder`, `email_imap`, `s3`, webhooks) and Sinks (`jsonl`, `csv`, `csv_flat`, `postgres`, `webhook`).
+See [Connectors Reference](connectors.md) for full configuration keys and examples for all Sources (`upload`, `folder`, `email_imap`, `s3`, webhooks) and Sinks (`jsonl`, `csv`, `csv_flat`, `postgres`, `mysql`, `mssql`, `webhook`).

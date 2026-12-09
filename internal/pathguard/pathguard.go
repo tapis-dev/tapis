@@ -60,6 +60,7 @@ var deniedSecretEnvs = map[string]bool{
 // referenced from declarative pipeline YAML files.
 var allowedSecretPrefixes = []string{
 	"TAPIS_SECRET_",
+	"TAPIS_EXTRACTOR_",
 	"TAPIS_SINK_",
 	"TAPIS_SOURCE_",
 	"TAPIS_PG_",
@@ -97,7 +98,7 @@ func ValidateSecretEnvName(envName string) error {
 			}
 		}
 	}
-	return fmt.Errorf("pipeline secret env %q is not in an allowed prefix (use TAPIS_SECRET_* / TAPIS_PG_* / TAPIS_S3_* / TAPIS_IMAP_* / TAPIS_WEBHOOK_* or opt in via TAPIS_ALLOWED_SECRET_ENVS)", name)
+	return fmt.Errorf("pipeline secret env %q is not in an allowed prefix (use TAPIS_SECRET_* / TAPIS_EXTRACTOR_* / TAPIS_PG_* / TAPIS_MYSQL_* / TAPIS_MSSQL_* / TAPIS_S3_* / TAPIS_IMAP_* / TAPIS_WEBHOOK_* or opt in via TAPIS_ALLOWED_SECRET_ENVS)", name)
 }
 
 // ResolveSecretEnv validates envName against the secret allowlist before reading os.Getenv.

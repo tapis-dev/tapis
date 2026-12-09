@@ -8,7 +8,7 @@ If a platform requires you to log into a third-party cloud account to access you
 
 ### 1. Local Physical Ownership (Zero Cloud Lock-In)
 - **Single binary, zero cloud account**: Run `tapis up` locally with no sign-up, no telemetry, and no hosted control panel. Optional auth (`TAPIS_AUTH_TOKEN` / `TAPIS_USERS`) is controlled solely by you on your own infrastructure.
-- **Open storage**: Workflows are plain YAML validated by [`schemas/pipeline.schema.json`](../schemas/pipeline.schema.json); runtime state is stored in standard SQLite WAL (`tapis.db`, readable directly with `sqlite3` even without Tapis running); outputs write to standard `PostgreSQL`, `JSONL`, `CSV`, or `csv_flat`.
+- **Open storage**: Workflows are plain YAML validated by [`schemas/pipeline.schema.json`](../schemas/pipeline.schema.json); runtime state is stored in standard SQLite WAL (`tapis.db`, readable directly with `sqlite3` even without Tapis running); outputs write to standard `PostgreSQL`, `MySQL / MariaDB`, `Microsoft SQL Server`, `JSONL`, `CSV`, or `csv_flat`.
 - **Model & agent independence**: Switch freely between Gemini, Claude, OpenAI, OpenRouter, or 100% air-gapped local Ollama (`compliance.local_only: true`) without losing a single validation rule or learned vendor convention.
 
 ### 2. Model Context Protocol: Tools + Resources (`tapis mcp`)
@@ -49,7 +49,7 @@ tapis-context/
 ```
 
 Safety defaults on export and import:
-- **Secrets redacted by default**: Literal `sink.dsn` values are replaced with `dsn_env: TAPIS_POSTGRES_DSN` (keeping exported YAML valid and importable) and non-`${ENV}` `sink.headers` values become `<REDACTED>`. Pass `--include-secrets` only for private infrastructure migration.
+- **Secrets redacted by default**: Literal `sink.dsn` values are replaced with the matching `dsn_env` (`TAPIS_POSTGRES_DSN`, `TAPIS_MYSQL_DSN`, or `TAPIS_MSSQL_DSN`, keeping exported YAML valid and importable) and non-`${ENV}` `sink.headers` values become `<REDACTED>`. Pass `--include-secrets` only for private infrastructure migration.
 - **PII masked by default**: Fields listed in `compliance.pii_fields` are masked across `vendor_rules/*.json`, `vendor_rules/*.md`, and `records/*.jsonl`. Pass `--include-pii` only for private sovereign backups.
 - **Idempotent fresh-DB import**: `tapis context import` validates every YAML/CEL file before writing, rejects symlinks, and upserts pipelines and vendor rules cleanly into brand-new or existing SQLite databases without requiring source document blobs.
 

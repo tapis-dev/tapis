@@ -91,7 +91,7 @@ docker compose ps   # Verify status transitions to (healthy)
 
 For sensitive financial, legal, or healthcare documents that must never leave your network:
 
-1. Point `TAPIS_API_BASE` to a loopback or private Ollama / vLLM vision server (for example `http://127.0.0.1:11434/v1` with `qwen3-vl:8b` or `gemma4:12b`).
+1. Point `TAPIS_API_BASE` to a loopback or private Ollama / vLLM vision server (for example `http://127.0.0.1:11434/v1` with `qwen3-vl:8b-instruct` or `gemma4:12b`). Set `TAPIS_FORCE_LOCAL_ONLY=true` to lock an entire Tapis instance into global zero-egress air-gapped mode regardless of individual pipeline YAML settings.
 2. Add a `compliance` block to your pipeline YAML:
 
 ```yaml
@@ -123,7 +123,7 @@ tar -czf "/backups/tapis-uploads-$(date +%F).tar.gz" -C /data uploads
 - **Alerts**: Set `TAPIS_ALERT_WEBHOOK_URL` (Slack, MS Teams, or custom HTTPS endpoint) to receive instant notifications with `/?doc=<id>` deep-links on `DELIVERY_FAILED` and `require_review_if` triggers. When all registered pipelines enable `compliance.local_only: true`, remote test alerts are blocked (`403`).
 - **Inbound Messaging Webhooks**: Always set provider-native verification secrets (`WHATSAPP_APP_SECRET`, `TELEGRAM_WEBHOOK_SECRET`, `INBOUND_EMAIL_SECRET`) when exposing `/inbound-*` endpoints.
 - **SSRF Protection**: Outbound webhooks, alerts, remote template imports (`tapis init --from https://...`), PostgreSQL/IMAP dialers, and media fetches enforce `internal/netguard` (blocks cloud metadata IPs `169.254.169.254`, blocks LAN/loopback on public HTTPS fetches, disables automatic redirect following to internal hosts, and validates allowed CDN origins).
-- **Path & Secret Env Sandboxing**: `internal/pathguard` confines file sinks (`TAPIS_ALLOWED_SINK_DIRS`), `folder` sources (`TAPIS_ALLOWED_SOURCE_DIRS`), `LocalBlobStore`, and MCP `file_path` reads (rejecting symlinks and workspace escapes), and restricts YAML `*_env` references to safe connector prefixes (`TAPIS_SECRET_*`, `TAPIS_PG_*`, `TAPIS_IMAP_*`, `TAPIS_S3_*`, `TAPIS_WEBHOOK_*`, `TAPIS_COMPLIANCE_*`, or explicit `TAPIS_ALLOWED_SECRET_ENVS`) while hard-denying core AI/auth secrets (`GEMINI_API_KEY`, `TAPIS_AUTH_TOKEN`, `TAPIS_MASTER_KEY`, etc.).
+- **Path & Secret Env Sandboxing**: `internal/pathguard` confines file sinks (`TAPIS_ALLOWED_SINK_DIRS`), `folder` sources (`TAPIS_ALLOWED_SOURCE_DIRS`), `LocalBlobStore`, and MCP `file_path` reads (rejecting symlinks, workspace escapes, `.env*`, and `*.db*`), and restricts YAML `*_env` references to safe prefixes (`TAPIS_SECRET_*`, `TAPIS_EXTRACTOR_*`, `TAPIS_PG_*`, `TAPIS_MYSQL_*`, `TAPIS_MSSQL_*`, `TAPIS_IMAP_*`, `TAPIS_S3_*`, `TAPIS_WEBHOOK_*`, `TAPIS_COMPLIANCE_*`, or explicit `TAPIS_ALLOWED_SECRET_ENVS`) while hard-denying core AI/auth secrets (`GEMINI_API_KEY`, `TAPIS_AUTH_TOKEN`, `TAPIS_MASTER_KEY`, etc.).
 
 ## 8. Tamper-Evident Audit Ledger & Indirect Prompt-Injection Defense
 

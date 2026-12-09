@@ -74,7 +74,9 @@ func isUnsupportedReasoningErr(err error) bool {
 	if !hasField {
 		return false
 	}
-	return strings.Contains(msg, "status 400") ||
+	return strings.Contains(msg, "http 400") ||
+		strings.Contains(msg, "http 422") ||
+		strings.Contains(msg, "status 400") ||
 		strings.Contains(msg, "status 422") ||
 		strings.Contains(msg, "unsupported") ||
 		strings.Contains(msg, "not support") ||
@@ -156,7 +158,7 @@ func doJSONWithRetry(
 	buildReq func(ctx context.Context) (*http.Request, error),
 ) ([]byte, error) {
 	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+		client = netguard.SafeHTTPClient(60 * time.Second)
 	}
 	var lastErr error
 	for attempt := 0; attempt < defaultRetryAttempts; attempt++ {

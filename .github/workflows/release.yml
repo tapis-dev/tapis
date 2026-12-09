@@ -26,17 +26,22 @@ jobs:
           node-version: "22"
           cache: "pnpm"
           cache-dependency-path: web/pnpm-lock.yaml
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - name: Go vet & race test suite
         run: |
           go vet ./...
           go test -race -count=1 ./...
-      - name: UX copy & SDK checks
+      - name: UX copy, frontend, SDK & fixture checks
         run: |
-          cd web && pnpm install --frozen-lockfile && pnpm check:copy && cd ..
+          cd web && pnpm install --frozen-lockfile && pnpm check:copy && pnpm test && cd ..
           ./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json --noEmit
           ./web/node_modules/.bin/tsc -p sdk/typescript/tsconfig.json
           node --test sdk/typescript/index.test.mjs
           node --test examples/integrations/xero-webhook/bridge.test.mjs
+          python3 -m py_compile sdk/python/tapis_sdk.py
+          python3 -m unittest discover -s sdk/python -p "test_*.py" -v
 
   build-binaries:
     name: Build Cross-Platform Binaries & Attest Provenance
@@ -129,6 +134,10 @@ jobs:
           push: true
           build-args: |
             VERSION=${{ github.ref_name }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/tapis-dev/tapis
+            org.opencontainers.image.description=Open-source deterministic AI-to-database guardrail engine
+            org.opencontainers.image.licenses=Apache-2.0
           tags: |
             ghcr.io/tapis-dev/tapis:${{ github.ref_name }}
             ghcr.io/tapis-dev/tapis:latest

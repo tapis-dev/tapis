@@ -423,51 +423,74 @@ func (s *Store) GetSettings(ctx context.Context) (RuntimeSettings, error) {
 
 func (s *Store) SaveSettings(ctx context.Context, cfg RuntimeSettings) error {
 	now := nowUTC()
-	sealedAPI, err := SealSecret(cfg.APIKey)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	sealedGem, err := SealSecret(cfg.GeminiKey)
+	defer func() { _ = tx.Rollback() }()
+
+	sealOrPreserve := func(key, plain string) (string, error) {
+		if strings.TrimSpace(plain) == "" {
+			// Guard against silently wiping encrypted secrets if TAPIS_MASTER_KEY is temporarily missing/rotated.
+			var existing string
+			if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&existing); err == nil {
+				if strings.HasPrefix(existing, secretBoxPrefix) {
+					if _, decErr := OpenSecret(existing); decErr != nil {
+						return existing, nil
+					}
+				}
+			}
+		}
+		return SealSecret(plain)
+	}
+
+	sealedAPI, err := sealOrPreserve("api_key", cfg.APIKey)
 	if err != nil {
 		return err
 	}
-	sealedAnt, err := SealSecret(cfg.AnthropicKey)
+	sealedGem, err := sealOrPreserve("gemini_key", cfg.GeminiKey)
+	if err != nil {
+		return err
+	}
+	sealedAnt, err := sealOrPreserve("anthropic_key", cfg.AnthropicKey)
 	if err != nil {
 		return err
 	}
 	pairs := map[string]string{
-		"default_provider":  strings.TrimSpace(cfg.DefaultProvider),
-		"api_base":          strings.TrimSpace(cfg.APIBase),
-		"api_key":           sealedAPI,
+		"default_provider":          strings.TrimSpace(cfg.DefaultProvider),
+		"api_base":                  strings.TrimSpace(cfg.APIBase),
+		"api_key":                   sealedAPI,
 		"api_model":                 strings.TrimSpace(cfg.APIModel),
 		"fallback_model":            strings.TrimSpace(cfg.FallbackModel),
 		"reasoning_effort":          strings.TrimSpace(cfg.ReasoningEffort),
 		"fallback_reasoning_effort": strings.TrimSpace(cfg.FallbackReasoningEffort),
 		"gemini_key":                sealedGem,
-		"anthropic_key":     sealedAnt,
-		"monthly_cap_usd":   strconv.FormatFloat(cfg.MonthlyCapUSD, 'f', -1, 64),
-		"alert_webhook_url": strings.TrimSpace(cfg.AlertWebhookURL),
-		"public_base_url":   strings.TrimSpace(cfg.PublicBaseURL),
+		"anthropic_key":             sealedAnt,
+		"monthly_cap_usd":           strconv.FormatFloat(cfg.MonthlyCapUSD, 'f', -1, 64),
+		"alert_webhook_url":         strings.TrimSpace(cfg.AlertWebhookURL),
+		"public_base_url":           strings.TrimSpace(cfg.PublicBaseURL),
 	}
 	for k, v := range pairs {
-		if _, err := s.db.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
 		`, k, v, now); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) MonthlySpendUSD(ctx context.Context) (float64, error) {
-	monthPrefix := time.Now().UTC().Format("2006-01") + "%"
+	now := time.Now().UTC()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format(utcTimestampFormat)
+	nextMonthStart := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Format(utcTimestampFormat)
 	var sum float64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
-			COALESCE((SELECT SUM(token_cost_usd) FROM extractions WHERE created_at LIKE ?), 0) +
-			COALESCE((SELECT SUM(total_cost_usd) FROM eval_runs WHERE created_at LIKE ?), 0)
-	`, monthPrefix, monthPrefix).Scan(&sum)
+			COALESCE((SELECT SUM(token_cost_usd) FROM extractions WHERE created_at >= ? AND created_at < ?), 0) +
+			COALESCE((SELECT SUM(total_cost_usd) FROM eval_runs WHERE created_at >= ? AND created_at < ?), 0)
+	`, monthStart, nextMonthStart, monthStart, nextMonthStart).Scan(&sum)
 	return sum, err
 }
 

@@ -239,7 +239,9 @@ func isUnsupportedTemperatureErr(err error) bool {
 	if !strings.Contains(msg, "temperature") {
 		return false
 	}
-	return strings.Contains(msg, "status 400") ||
+	return strings.Contains(msg, "http 400") ||
+		strings.Contains(msg, "http 422") ||
+		strings.Contains(msg, "status 400") ||
 		strings.Contains(msg, "status 422") ||
 		strings.Contains(msg, "unsupported") ||
 		strings.Contains(msg, "does not support") ||
@@ -261,7 +263,9 @@ func isUnsupportedResponseFormatErr(err error) bool {
 	if !strings.Contains(msg, "response_format") && !strings.Contains(msg, "json_object") {
 		return false
 	}
-	return strings.Contains(msg, "status 400") ||
+	return strings.Contains(msg, "http 400") ||
+		strings.Contains(msg, "http 422") ||
+		strings.Contains(msg, "status 400") ||
 		strings.Contains(msg, "status 422") ||
 		strings.Contains(msg, "unsupported") ||
 		strings.Contains(msg, "does not support") ||

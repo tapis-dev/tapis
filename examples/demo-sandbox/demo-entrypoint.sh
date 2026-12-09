@@ -24,6 +24,8 @@ seed_samples() {
 
 start_server() {
   rm -rf "${DATA_DIR:?}"/*
+  # Hard-lock global zero-egress air-gapped mode so anonymous visitors cannot bypass local_only by editing YAML.
+  export TAPIS_FORCE_LOCAL_ONLY=true
   /usr/local/bin/tapis up \
     --addr "0.0.0.0:${PORT}" \
     --db "${DB_PATH}" \

@@ -21,7 +21,9 @@ case "$ARCH" in
 esac
 
 if [ "$VERSION" = "latest" ]; then
-  TAG="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  # Resolve latest tag via HTML redirect to avoid unauthenticated GitHub REST API rate limits (60 req/hr).
+  LATEST_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" || true)"
+  TAG="$(printf '%s' "$LATEST_URL" | sed -n 's#.*/releases/tag/\([^/?]*\).*#\1#p')"
   if [ -z "$TAG" ]; then
     echo "No published GitHub Release found yet. Build from source with: git clone https://github.com/${REPO}.git && cd tapis && make build" >&2
     exit 1
@@ -60,10 +62,12 @@ if [ "$EXPECTED" != "$ACTUAL" ]; then
 fi
 
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}"
-mkdir -p "${INSTALL_DIR}"
-if [ -w "${INSTALL_DIR}" ]; then
+if [ -d "${INSTALL_DIR}" ] && [ -w "${INSTALL_DIR}" ]; then
+  install -m 0755 "${TMP_DIR}/tapis" "${INSTALL_DIR}/tapis"
+elif mkdir -p "${INSTALL_DIR}" 2>/dev/null && [ -w "${INSTALL_DIR}" ]; then
   install -m 0755 "${TMP_DIR}/tapis" "${INSTALL_DIR}/tapis"
 else
+  sudo mkdir -p "${INSTALL_DIR}"
   sudo install -m 0755 "${TMP_DIR}/tapis" "${INSTALL_DIR}/tapis"
 fi
 

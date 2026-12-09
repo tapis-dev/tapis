@@ -22,6 +22,14 @@ class Tapis < Formula
     system "go", "build", "-trimpath", *std_go_args(ldflags: ldflags), "./cmd/tapis"
   end
 
+  def caveats
+    <<~EOS
+      For scanned PDF rasterization with OpenAI-compatible or local Ollama vision models,
+      install poppler:
+        brew install poppler
+    EOS
+  end
+
   test do
     assert_match "tapis", shell_output("#{bin}/tapis version")
   end

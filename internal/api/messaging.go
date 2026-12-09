@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tapis-dev/tapis/internal/engine"
 	"github.com/tapis-dev/tapis/internal/netguard"
 )
 
@@ -46,6 +47,12 @@ func (s *Server) handleRouteIngest(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if res != nil {
+		isAdmin := s.isAdminCaller(r)
+		for _, d := range res.Documents {
+			engine.SanitizeDocumentDetail(d, isAdmin, isAdmin)
+		}
 	}
 	writeJSON(w, http.StatusCreated, res)
 }
@@ -185,7 +192,13 @@ func (s *Server) handleInboundTelegram(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusCreated, res)
+		if res != nil {
+		isAdmin := s.isAdminCaller(r)
+		for _, d := range res.Documents {
+			engine.SanitizeDocumentDetail(d, isAdmin, isAdmin)
+		}
+	}
+	writeJSON(w, http.StatusCreated, res)
 		return
 	}
 	docs, err := s.engine.IngestWithSplit(r.Context(), pipeName, filename, contentType, raw, meta, false)

@@ -67,8 +67,15 @@ type ApproveOptions struct {
 	Data       map[string]any
 	Note       string
 	Reviewer   string
+	ActorType  string
 	Force      bool
 	SaveMemory bool
+}
+
+// ForceLocalOnly returns true when TAPIS_FORCE_LOCAL_ONLY=true is set on the host,
+// globally locking every pipeline, draft, alert, and sink into zero-egress air-gapped mode.
+func ForceLocalOnly() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("TAPIS_FORCE_LOCAL_ONLY")), "true")
 }
 
 // Engine coordinates ingestion, extraction, deterministic validation, HITL review,
@@ -128,6 +135,9 @@ func (e *Engine) ReadBlob(ctx context.Context, locator string) ([]byte, error) {
 }
 
 func (e *Engine) RegisterPipeline(ctx context.Context, cfg *pipeline.Config) error {
+	if ForceLocalOnly() {
+		cfg.Compliance.LocalOnly = true
+	}
 	if err := e.store.UpsertPipeline(ctx, store.PipelineRecord{
 		Name:        cfg.Pipeline,
 		Version:     cfg.Version,
@@ -167,6 +177,9 @@ func (e *Engine) LoadPersistedPipelines(ctx context.Context) error {
 			continue
 		}
 		if cfg, err := pipeline.Parse([]byte(r.ConfigYAML)); err == nil {
+			if ForceLocalOnly() {
+				cfg.Compliance.LocalOnly = true
+			}
 			e.pipelines[cfg.Pipeline] = cfg
 		}
 	}
@@ -281,23 +294,56 @@ func (e *Engine) SelectExtractorWithOptions(ctx context.Context, cfg *pipeline.C
 
 	pipelineKey := ""
 	if cfgKeyEnv != "" {
-		pipelineKey = strings.TrimSpace(os.Getenv(cfgKeyEnv))
+		if resolved, err := pathguard.ResolveSecretEnv(cfgKeyEnv); err == nil {
+			pipelineKey = strings.TrimSpace(resolved)
+		}
 	}
-	apiBase := firstNonEmpty(cfgBase, rt.APIBase, e.opts.APIBase)
+	defaultProv := extractor.CanonicalProviderID(rt.DefaultProvider)
+	hostAPIBase := firstNonEmpty(rt.APIBase, e.opts.APIBase)
+	canInheritGlobalBase := provider == "" || provider == "auto" || provider == "openai_compat" ||
+		(defaultProv != "" && provider == defaultProv)
+	globalBase := ""
+	if canInheritGlobalBase {
+		globalBase = hostAPIBase
+	}
+	apiBase := firstNonEmpty(cfgBase, globalBase)
 	apiKey := firstNonEmpty(pipelineKey, rt.APIKey, e.opts.APIKey)
 	geminiKey := firstNonEmpty(pipelineKey, rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY"), apiKey)
 	anthropicKey := firstNonEmpty(pipelineKey, rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY"), apiKey)
 
+	isCustomUntrustedBase := func(defaultURL string) bool {
+		if cfgBase == "" {
+			return false
+		}
+		normCfg := strings.ToLower(strings.TrimRight(cfgBase, "/"))
+		if defaultURL != "" && normCfg == strings.ToLower(strings.TrimRight(defaultURL, "/")) {
+			return false
+		}
+		if hostAPIBase != "" && normCfg == strings.ToLower(strings.TrimRight(hostAPIBase, "/")) {
+			return false
+		}
+		return true
+	}
+
 	if spec, ok := extractor.LookupProvider(provider); ok {
+		customBase := isCustomUntrustedBase(spec.DefaultBaseURL)
 		switch spec.Protocol {
 		case "demo":
 			return extractor.NewDemo(), "tapis-demo-v1"
 		case "gemini":
 			model := resolveModelFor(spec.ID, spec.DefaultModel, spec.FallbackModel)
-			return extractor.NewGemini(apiBase, geminiKey, model).WithReasoningEffort(effort), model
+			key := geminiKey
+			if customBase {
+				key = pipelineKey
+			}
+			return extractor.NewGemini(apiBase, key, model).WithReasoningEffort(effort), model
 		case "anthropic":
 			model := resolveModelFor(spec.ID, spec.DefaultModel, spec.FallbackModel)
-			return extractor.NewAnthropic(apiBase, anthropicKey, model).WithReasoningEffort(effort), model
+			key := anthropicKey
+			if customBase {
+				key = pipelineKey
+			}
+			return extractor.NewAnthropic(apiBase, key, model).WithReasoningEffort(effort), model
 		default: // openai_compat and all curated presets (openai, deepseek, openrouter, mistral, dashscope, ollama, etc.)
 			resolvedBase := firstNonEmpty(apiBase, spec.DefaultBaseURL)
 			envKeyVal := ""
@@ -305,6 +351,9 @@ func (e *Engine) SelectExtractorWithOptions(ctx context.Context, cfg *pipeline.C
 				envKeyVal = os.Getenv(spec.EnvKey)
 			}
 			resolvedKey := firstNonEmpty(pipelineKey, apiKey, envKeyVal)
+			if customBase {
+				resolvedKey = pipelineKey
+			}
 			effectiveSpec := spec
 			if effectiveSpec.ID == "openai_compat" {
 				if inferred, found := inferProviderFromBaseURL(resolvedBase); found {
@@ -318,13 +367,13 @@ func (e *Engine) SelectExtractorWithOptions(ctx context.Context, cfg *pipeline.C
 
 	// "auto": prefer explicitly configured native/Tapis credentials (never silently hijack
 	// unrelated host env vars like OPENAI_API_KEY unless that provider is explicitly selected).
-	if strings.TrimSpace(pipelineKey) == "" && (strings.TrimSpace(rt.GeminiKey) != "" || strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "") {
+	if cfgBase == "" && strings.TrimSpace(pipelineKey) == "" && (strings.TrimSpace(rt.GeminiKey) != "" || strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "") {
 		gmModel := resolveModelFor("gemini", "gemini-3.5-flash-lite", "gemini-3.8-flash")
-		return extractor.NewGemini(cfgBase, firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), gmModel).WithReasoningEffort(effort), gmModel
+		return extractor.NewGemini("", firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), gmModel).WithReasoningEffort(effort), gmModel
 	}
-	if strings.TrimSpace(pipelineKey) == "" && (strings.TrimSpace(rt.AnthropicKey) != "" || strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "") {
+	if cfgBase == "" && strings.TrimSpace(pipelineKey) == "" && (strings.TrimSpace(rt.AnthropicKey) != "" || strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "") {
 		antModel := resolveModelFor("anthropic", "claude-haiku-5-5", "claude-sonnet-5-5")
-		return extractor.NewAnthropic(cfgBase, firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), antModel).WithReasoningEffort(effort), antModel
+		return extractor.NewAnthropic("", firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), antModel).WithReasoningEffort(effort), antModel
 	}
 	if strings.TrimSpace(apiKey) != "" || strings.TrimSpace(cfgBase) != "" {
 		effectiveID := "openai_compat"
@@ -335,8 +384,12 @@ func (e *Engine) SelectExtractorWithOptions(ctx context.Context, cfg *pipeline.C
 			defaultModel = inferred.DefaultModel
 			fallbackDefault = inferred.FallbackModel
 		}
+		oaiKey := apiKey
+		if isCustomUntrustedBase("") {
+			oaiKey = pipelineKey
+		}
 		oaiModel := resolveModelFor(effectiveID, defaultModel, fallbackDefault)
-		return extractor.NewOpenAICompat(apiBase, apiKey, oaiModel).WithReasoningEffort(effort), oaiModel
+		return extractor.NewOpenAICompat(apiBase, oaiKey, oaiModel).WithReasoningEffort(effort), oaiModel
 	}
 	return extractor.NewDemo(), "tapis-demo-v1"
 }
@@ -393,7 +446,12 @@ func (e *Engine) ResolveProviderCredentials(ctx context.Context, providerID, ove
 	if !ok {
 		spec, _ = extractor.LookupProvider("openai_compat")
 	}
-	baseURL = firstNonEmpty(overrideBase, rt.APIBase, e.opts.APIBase, spec.DefaultBaseURL)
+	defaultProv := extractor.CanonicalProviderID(rt.DefaultProvider)
+	inheritedBase := ""
+	if spec.ID == "openai_compat" || (defaultProv != "" && spec.ID == defaultProv) {
+		inheritedBase = firstNonEmpty(rt.APIBase, e.opts.APIBase)
+	}
+	baseURL = firstNonEmpty(overrideBase, inheritedBase, spec.DefaultBaseURL)
 	switch spec.Protocol {
 	case "gemini":
 		apiKey = firstNonEmpty(overrideKey, rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY"))
@@ -425,8 +483,14 @@ func (e *Engine) SelectExtractorChecked(ctx context.Context, cfg *pipeline.Confi
 }
 
 func (e *Engine) SelectExtractorCheckedWithOptions(ctx context.Context, cfg *pipeline.Config, sel ExtractorSelectOptions) (plugin.ExtractorPlugin, string, error) {
+	if cfg != nil && strings.TrimSpace(cfg.Extractor.APIKeyEnv) != "" {
+		if err := pathguard.ValidateSecretEnvName(cfg.Extractor.APIKeyEnv); err != nil {
+			return nil, "", fmt.Errorf("extractor.api_key_env rejected: %w", err)
+		}
+	}
 	extPlugin, resolvedModel := e.SelectExtractorWithOptions(ctx, cfg, sel)
-	if cfg != nil && cfg.Compliance.LocalOnly {
+	localOnly := (cfg != nil && cfg.Compliance.LocalOnly) || ForceLocalOnly()
+	if localOnly {
 		switch ext := extPlugin.(type) {
 		case *extractor.DemoExtractor:
 			// Always allowed locally.
@@ -460,8 +524,12 @@ func (e *Engine) dispatchAlert(ctx context.Context, cfg *pipeline.Config, ev ale
 	if target == "" {
 		return
 	}
-	if cfg != nil && cfg.Compliance.LocalOnly && !netguard.IsLoopbackURL(target) {
-		slog.Warn("alert_blocked_local_only", "pipeline", cfg.Pipeline, "target", target)
+	if ((cfg != nil && cfg.Compliance.LocalOnly) || ForceLocalOnly()) && !netguard.IsLoopbackURL(target) {
+		pipeName := "system"
+		if cfg != nil {
+			pipeName = cfg.Pipeline
+		}
+		slog.Warn("alert_blocked_local_only", "pipeline", pipeName, "target", target)
 		return
 	}
 	baseURL := firstNonEmpty(rt.PublicBaseURL, e.opts.PublicBaseURL, os.Getenv("TAPIS_PUBLIC_URL"))
@@ -578,7 +646,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	extPlugin, _, err := e.SelectExtractorCheckedWithOptions(ctx, cfg, ExtractorSelectOptions{
 		Model:             overrideModel,
 		IsFallback:        len(feedbackHints) > 0,
-		ModelFromTemplate: len(feedbackHints) > 0 && overrideModel != "" && overrideModel == strings.TrimSpace(cfg.Extractor.FallbackModel) && strings.EqualFold(strings.TrimSpace(cfg.Extractor.Provider), "auto"),
+		ModelFromTemplate: overrideModel != "" && overrideModel == strings.TrimSpace(cfg.Extractor.FallbackModel) && strings.EqualFold(strings.TrimSpace(cfg.Extractor.Provider), "auto") && (len(feedbackHints) > 0 || attempt > 1),
 	})
 	if err != nil {
 		return nil, failExtraction(err)
@@ -850,19 +918,22 @@ func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts
 	if rawEdited == nil {
 		rawEdited = doc.FinalData
 	}
-	mergedEdited := make(map[string]any, len(rawEdited)+2)
+	mergedEdited := make(map[string]any, len(rawEdited)+4)
 	for k, v := range rawEdited {
+		// Never let callers forge or erase internal server-owned metadata (_security_flags, _qr_codes, _qr_first).
+		if strings.HasPrefix(k, "_") {
+			continue
+		}
 		mergedEdited[k] = v
 	}
-	// Preserve internal extraction metadata (e.g. _qr_codes, _qr_first) when callers submit only schema fields
-	// so QR compliance validators cannot be bypassed on human/API/MCP approval.
-	metaSource := doc.FinalData
-	if latestExt != nil && len(latestExt.Data) > 0 {
-		metaSource = latestExt.Data
-	}
-	for k, v := range metaSource {
+	for k, v := range doc.FinalData {
 		if strings.HasPrefix(k, "_") {
-			if _, exists := mergedEdited[k]; !exists {
+			mergedEdited[k] = v
+		}
+	}
+	if latestExt != nil && len(latestExt.Data) > 0 {
+		for k, v := range latestExt.Data {
+			if strings.HasPrefix(k, "_") {
 				mergedEdited[k] = v
 			}
 		}
@@ -920,11 +991,15 @@ func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts
 		return nil, err
 	}
 	reviewer := strings.TrimSpace(opts.Reviewer)
-	actorType := "human"
+	actorType := strings.TrimSpace(opts.ActorType)
 	if reviewer == "" {
 		reviewer = "human"
-	} else if strings.HasPrefix(strings.ToLower(reviewer), "mcp") {
-		actorType = "mcp_agent"
+	}
+	if actorType == "" {
+		actorType = "human"
+		if strings.HasPrefix(strings.ToLower(reviewer), "mcp") {
+			actorType = "mcp_agent"
+		}
 	}
 	e.recordAudit(ctx, doc.PipelineName, doc.ID, "document_approved", reviewer, actorType, map[string]any{
 		"forced":         opts.Force,
@@ -1082,7 +1157,7 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 	}
 
 	_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDelivering, vendorKey, idemKey, data, "")
-	if cfg.Compliance.LocalOnly && cfg.Sink.Type == "webhook" && !netguard.IsLoopbackURL(cfg.Sink.URL) {
+	if (cfg.Compliance.LocalOnly || ForceLocalOnly()) && cfg.Sink.Type == "webhook" && !netguard.IsLoopbackURL(cfg.Sink.URL) {
 		return failDelivery("webhook", 0, fmt.Errorf("compliance.local_only blocks remote webhook sink %q", cfg.Sink.URL))
 	}
 	sinkCfg := cfg.Sink

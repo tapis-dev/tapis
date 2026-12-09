@@ -8,7 +8,6 @@ source:
 
 extractor:
   provider: auto
-  model: gemini-3.8-flash
   use_vendor_memory: true
 
 schema:

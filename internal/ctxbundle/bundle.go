@@ -419,7 +419,14 @@ func renderExportYAML(cfg *pipeline.Config, redactSecrets bool) ([]byte, error) 
 		if strings.TrimSpace(cp.Sink.DSN) != "" {
 			cp.Sink.DSN = ""
 			if strings.TrimSpace(cp.Sink.DSNEnv) == "" {
-				cp.Sink.DSNEnv = "TAPIS_POSTGRES_DSN"
+				switch strings.ToLower(strings.TrimSpace(cp.Sink.Type)) {
+				case "mysql":
+					cp.Sink.DSNEnv = "TAPIS_MYSQL_DSN"
+				case "mssql":
+					cp.Sink.DSNEnv = "TAPIS_MSSQL_DSN"
+				default:
+					cp.Sink.DSNEnv = "TAPIS_POSTGRES_DSN"
+				}
 			}
 		}
 		if len(cp.Sink.Headers) > 0 {

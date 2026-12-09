@@ -103,14 +103,20 @@ func (s *Store) AppendAuditEvent(ctx context.Context, ev AuditEvent) (AuditEvent
 			return AuditEvent{}, err
 		}
 
+		rollbackAndClose := func() {
+			rbCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, _ = conn.ExecContext(rbCtx, `ROLLBACK`)
+			_ = conn.Close()
+		}
+
 		prevHash := AuditGenesisHash
 		var lastHash string
 		err = conn.QueryRowContext(ctx, `SELECT entry_hash FROM audit_events ORDER BY seq DESC LIMIT 1`).Scan(&lastHash)
 		if err == nil && strings.TrimSpace(lastHash) != "" {
 			prevHash = lastHash
 		} else if err != nil && err != sql.ErrNoRows {
-			_, _ = conn.ExecContext(ctx, `ROLLBACK`)
-			_ = conn.Close()
+			rollbackAndClose()
 			return AuditEvent{}, err
 		}
 
@@ -126,16 +132,14 @@ func (s *Store) AppendAuditEvent(ctx context.Context, ev AuditEvent) (AuditEvent
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, ev.ID, ev.PipelineName, ev.DocumentID, ev.Action, ev.Actor, ev.ActorType, detailsJSON, ev.PrevHash, ev.EntryHash, ev.CreatedAt)
 		if err != nil {
-			_, _ = conn.ExecContext(ctx, `ROLLBACK`)
-			_ = conn.Close()
+			rollbackAndClose()
 			return AuditEvent{}, err
 		}
 		if seq, seqErr := res.LastInsertId(); seqErr == nil {
 			ev.Seq = seq
 		}
 		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-			_, _ = conn.ExecContext(ctx, `ROLLBACK`)
-			_ = conn.Close()
+			rollbackAndClose()
 			return AuditEvent{}, err
 		}
 		_ = conn.Close()

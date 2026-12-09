@@ -8,8 +8,7 @@ source:
   split_pdf_pages: true
 
 extractor:
-  provider: openai_compat
-  model: qwen2.5vl:7b
+  provider: ollama
   use_vendor_memory: true
 
 compliance:

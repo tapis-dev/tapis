@@ -62,7 +62,7 @@ Keep core orchestration vendor- and domain-agnostic through clean internal inter
   - `SourcePlugin`: Watch external inputs (local folders, S3, IMAP, webhooks, messaging channels).
   - `ExtractorPlugin`: Plug in cloud VLMs, local Ollama/vLLM models, or dedicated OCR/layout parsers.
   - `ValidatorPlugin`: Add domain-specific deterministic or compliance rules.
-  - `SinkPlugin`: Deliver idempotently to PostgreSQL (JSONB or Parent/Child ACID), HMAC-signed webhooks, CSV, JSONL, or ERP/accounting APIs.
+  - `SinkPlugin`: Deliver idempotently to PostgreSQL, MySQL / MariaDB / TiDB, or Microsoft SQL Server / Azure SQL (JSON or Parent/Child ACID), HMAC-signed webhooks, CSV, JSONL, or ERP/accounting APIs.
 - **Storage Interfaces (`internal/store/repository.go`, `internal/store/blob.go`)**:
   - `store.Repository`: Persistence interface backed by single-binary SQLite WAL by default, keeping `Engine`, `API`, `MCP`, `Eval`, and `CtxBundle` decoupled from concrete database drivers.
   - `store.BlobStore`: Raw document binary storage interface backed by `LocalBlobStore` by default.

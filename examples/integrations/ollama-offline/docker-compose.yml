@@ -23,7 +23,7 @@ services:
     environment:
       - TAPIS_API_BASE=http://127.0.0.1:11434/v1
       - TAPIS_API_KEY=ollama
-      - TAPIS_MODEL=qwen3-vl:8b
+      - TAPIS_MODEL=qwen3-vl:8b-instruct
     volumes:
       - tapis_offline_data:/data
       - ./pipeline.yaml:/app/pipelines/private_invoices.yaml:ro

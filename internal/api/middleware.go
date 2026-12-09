@@ -58,9 +58,20 @@ func clientIP(r *http.Request) string {
 }
 
 func isInboundWebhookPath(path string) bool {
-	return strings.HasSuffix(path, "/inbound-email") ||
-		strings.HasSuffix(path, "/inbound-telegram") ||
-		strings.HasSuffix(path, "/inbound-whatsapp")
+	if path == "/api/v1/route/inbound-telegram" || path == "/api/v1/route/inbound-whatsapp" {
+		return true
+	}
+	const prefix = "/api/v1/pipelines/"
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(path, prefix)
+	slash := strings.IndexByte(rest, '/')
+	if slash <= 0 {
+		return false
+	}
+	tail := rest[slash+1:]
+	return tail == "inbound-email" || tail == "inbound-telegram" || tail == "inbound-whatsapp"
 }
 
 // checkBrowserCSRF validates Origin and Sec-Fetch-Site headers on mutating browser requests

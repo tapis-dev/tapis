@@ -10,6 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 from typing import Any
 
 
@@ -266,6 +267,48 @@ class TapisClient:
 
     def verify_audit_chain(self) -> dict[str, Any]:
         return self._json_request("GET", "/api/v1/audit/verify")
+
+    def draft_pipeline(
+        self,
+        description: str = "",
+        file_path: str | Path | None = None,
+        provider: str = "",
+        model: str = "",
+        reasoning_effort: str = "",
+        local_only: bool = False,
+    ) -> dict[str, Any]:
+        if file_path is not None:
+            p = Path(file_path)
+            fields = {
+                k: v
+                for k, v in {
+                    "description": description,
+                    "provider": provider,
+                    "model": model,
+                    "reasoning_effort": reasoning_effort,
+                    "local_only": "true" if local_only else "",
+                }.items()
+                if v
+            }
+            return self._multipart_request(
+                "/api/v1/pipelines/draft",
+                filename=p.name,
+                raw=p.read_bytes(),
+                fields=fields,
+                timeout=max(self.timeout, 120.0),
+            )
+        return self._json_request(
+            "POST",
+            "/api/v1/pipelines/draft",
+            {
+                "description": description,
+                "provider": provider,
+                "model": model,
+                "reasoning_effort": reasoning_effort,
+                "local_only": local_only,
+            },
+            timeout=max(self.timeout, 120.0),
+        )
 
     def list_audit_events(self, pipeline: str = "", document_id: str = "", limit: int = 0) -> dict[str, Any]:
         params: dict[str, str] = {}

@@ -253,6 +253,51 @@ export class TapisClient {
     });
   }
 
+  async draftPipeline(opts: {
+    description?: string;
+    filename?: string;
+    data?: Blob | Uint8Array;
+    provider?: string;
+    model?: string;
+    reasoningEffort?: string;
+    localOnly?: boolean;
+  }): Promise<{
+    pipeline: string;
+    yaml: string;
+    summary: string;
+    model: string;
+    attempts: number;
+    token_cost_usd?: number;
+    latency_ms: number;
+    warnings?: string[];
+  }> {
+    if (opts.data && opts.filename) {
+      const form = new FormData();
+      if (opts.description) form.append("description", opts.description);
+      if (opts.provider) form.append("provider", opts.provider);
+      if (opts.model) form.append("model", opts.model);
+      if (opts.reasoningEffort) form.append("reasoning_effort", opts.reasoningEffort);
+      if (opts.localOnly) form.append("local_only", "true");
+      form.append("file", this.toBlob(opts.data), opts.filename);
+      return this.requestJSON("/api/v1/pipelines/draft", { method: "POST", body: form }, 120_000);
+    }
+    return this.requestJSON(
+      "/api/v1/pipelines/draft",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: opts.description ?? "",
+          provider: opts.provider ?? "",
+          model: opts.model ?? "",
+          reasoning_effort: opts.reasoningEffort ?? "",
+          local_only: Boolean(opts.localOnly),
+        }),
+      },
+      120_000,
+    );
+  }
+
   async exportPipeline(
     pipeline: string,
     format: "csv_flat" | "jsonl" = "csv_flat",

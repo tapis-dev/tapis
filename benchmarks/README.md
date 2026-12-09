@@ -3,7 +3,7 @@
 This benchmark measures what happens when a high-confidence multimodal LLM (`confidence >= 0.94`) extracts 24 realistic messy business documents across global, APAC, EU, and logistics templates, comparing:
 
 1. **Raw Confidence-Only VLM -> DB** (trusting LLM confidence scores >= 0.90 directly)
-2. **Tapis Deterministic Guardrails** (10 declarative normalizers + L1 YAML validators + L2 sandboxed Google CEL + cross-doc 3-way lookup + idempotency duplicate check + policy sign-off triggers + Vendor Memory flywheel)
+2. **Tapis Deterministic Guardrails** (14 declarative normalizers + L1 YAML validators + L2 sandboxed Google CEL + cross-doc 3-way lookup + idempotency duplicate check + policy sign-off triggers + Vendor Memory flywheel)
 
 ## Run It Yourself (Zero API Keys Required)
 
@@ -40,5 +40,5 @@ To benchmark real multimodal models (Gemini, Claude, OpenAI, OpenRouter, or loca
 
 ```bash
 tapis eval --pipeline supplier_invoices --provider gemini --model gemini-3.8-flash
-tapis eval --pipeline supplier_invoices --provider openai_compat --model qwen2.5vl:7b
+tapis eval --pipeline supplier_invoices --provider ollama --model qwen3-vl:8b-instruct
 ```

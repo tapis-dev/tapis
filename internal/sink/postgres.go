@@ -122,7 +122,7 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 		return plugin.DeliveryResult{
 			SinkType:       p.Name(),
 			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("parse postgres dsn: %w", err)
+		}, fmt.Errorf("parse postgres dsn: %w", redactDSNError(err, p.DSN))
 	}
 	connCfg.DialFunc = netguard.SafeDialContext(10*time.Second, p.LocalOnly)
 	conn, err := pgx.ConnectConfig(ctx, connCfg)
@@ -130,7 +130,7 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 		return plugin.DeliveryResult{
 			SinkType:       p.Name(),
 			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("connect postgres: %w", err)
+		}, fmt.Errorf("connect postgres: %w", redactDSNError(err, p.DSN))
 	}
 	defer conn.Close(ctx)
 
@@ -170,10 +170,11 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 	}
 	safePayloadJSON := strings.ReplaceAll(string(payloadJSON), `\u0000`, "")
 
+	safeIdemKey := strings.ReplaceAll(idempotencyKey, "\x00", "")
 	insertCols := []string{`"idempotency_key"`, `"pipeline_name"`, `"payload"`}
 	placeholders := []string{"$1", "$2", "$3::jsonb"}
 	updates := []string{`"payload" = EXCLUDED."payload"`, `"delivered_at" = NOW()`}
-	args := []any{strings.ReplaceAll(idempotencyKey, "\x00", ""), p.PipelineName, safePayloadJSON}
+	args := []any{safeIdemKey, p.PipelineName, safePayloadJSON}
 
 	for _, col := range extraCols {
 		srcField := p.ColumnMap[col]
@@ -217,15 +218,16 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 				return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("evolve child column %s: %w", c, err)
 			}
 		}
-		if _, err := tx.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = $1", qChild, qFK), idempotencyKey); err != nil {
+		if _, err := tx.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = $1", qChild, qFK), safeIdemKey); err != nil {
 			return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("reset child rows: %w", err)
 		}
 		items := extractRowMaps(data[p.ChildArrayField])
 		for idx, itemMap := range items {
 			itemJSON, _ := json.Marshal(itemMap)
+			safeItemJSON := strings.ReplaceAll(string(itemJSON), `\u0000`, "")
 			cCols := []string{qFK, `"line_index"`, `"payload"`}
 			cPlace := []string{"$1", "$2", "$3::jsonb"}
-			cArgs := []any{idempotencyKey, idx, string(itemJSON)}
+			cArgs := []any{safeIdemKey, idx, safeItemJSON}
 			for _, col := range childCols {
 				cCols = append(cCols, pgIdent(col))
 				cArgs = append(cArgs, formatSQLScalar(itemMap[p.ChildColumns[col]]))

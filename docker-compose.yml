@@ -10,6 +10,10 @@ services:
     ports:
       # Bound to loopback by default; set TAPIS_BIND_HOST=0.0.0.0 with TAPIS_AUTH_TOKEN/TAPIS_USERS for LAN exposure.
       - "${TAPIS_BIND_HOST:-127.0.0.1}:8080:8080"
+    # Forward all optional provider API keys, DB DSNs, and tuning vars from local .env when present.
+    env_file:
+      - path: .env
+        required: false
     environment:
       # Optional BYOK vision model configuration (leave empty to use built-in demo extractor)
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}

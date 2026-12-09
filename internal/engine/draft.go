@@ -50,6 +50,9 @@ func (e *Engine) DraftPipeline(ctx context.Context, req DraftPipelineRequest) (*
 		return nil, fmt.Errorf("provide a sample document or a plain-language workflow description")
 	}
 
+	if ForceLocalOnly() {
+		req.LocalOnly = true
+	}
 	stubCfg := &pipeline.Config{
 		Pipeline:  "draft_pipeline",
 		Extractor: pipeline.ExtractorConfig{Provider: "auto"},
@@ -146,7 +149,7 @@ func (e *Engine) DraftPipeline(ctx context.Context, req DraftPipelineRequest) (*
 			summary = "Generated compiler-verified Tapis workflow draft."
 		}
 
-		cfg, verifyErr := verifyDraftYAML(rawYAML)
+		cfg, verifyErr := verifyDraftYAML(rawYAML, req.LocalOnly)
 		if verifyErr == nil {
 			return &DraftPipelineResult{
 				Pipeline:     cfg.Pipeline,
@@ -200,10 +203,10 @@ Top-level keys allowed ONLY: pipeline, version, description, meta, source, extra
   - ratio_in: { name, type: ratio_in, field, denominator_field, allowed_ratios: [...], tolerance, when: { field, gt: 0 }, message }
   - regex: { name, type: regex, field, pattern, message }
   - gt / gte / lt / lte: { name, type, field, value, message }
-  - date_compare: { name, type: date_compare, field, target_field, op (lt|lte|gt|gte|eq), message }
+  - date_compare: { name, type: date_compare, field, compare_field, op (lt|lte|gt|gte|eq), message }
   - expr (CEL): { name, type: expr, field, expr, message } using helpers get_num(doc, "f"), get_str(doc, "f"), abs(x), sum_field(doc, "arr", "col")
   - DO NOT generate type: webhook validators in drafts.
-- routing: { min_confidence: 0.90, on_duplicate: review_queue, match_keywords: [...], require_review_if: [{ field, op (gt|gte|lt|lte|eq|neq), value, message }] }
+- routing: { min_confidence: 0.90, on_duplicate: review_queue, match_keywords: [...], require_review_if: [{ field, op (gt|gte|lt|lte|eq), value, message }] }
 - sink: MUST use safe local file sink: { type: jsonl, path: "./data/<pipeline>.jsonl", idempotency_key: "{{field1}}::{{field2}}" } (DO NOT output external DB DSNs or webhooks).
 `)
 	if hasSampleFile && adminRequirements != "" {
@@ -245,7 +248,7 @@ func cleanGeneratedYAML(raw string) string {
 	return strings.TrimSpace(s) + "\n"
 }
 
-func verifyDraftYAML(rawYAML string) (*pipeline.Config, error) {
+func verifyDraftYAML(rawYAML string, requireLocalOnly bool) (*pipeline.Config, error) {
 	if strings.TrimSpace(rawYAML) == "" {
 		return nil, fmt.Errorf("empty YAML output")
 	}
@@ -253,7 +256,20 @@ func verifyDraftYAML(rawYAML string) (*pipeline.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Safety invariants on AI-generated drafts: no unreviewed external sinks, webhooks, or path escapes.
+	// Safety invariants on AI-generated drafts: no unreviewed external sinks, webhooks,
+	// custom extractor endpoints/keys, non-upload sources, or path escapes.
+	if cfg.Source.Type != "upload" {
+		return nil, fmt.Errorf("draft source.type %q is not allowed; drafts must use source.type: upload", cfg.Source.Type)
+	}
+	if strings.TrimSpace(cfg.Extractor.BaseURL) != "" {
+		return nil, fmt.Errorf("draft extractor.base_url must be empty; configure endpoints in Studio Settings")
+	}
+	if strings.TrimSpace(cfg.Extractor.APIKeyEnv) != "" {
+		return nil, fmt.Errorf("draft extractor.api_key_env must be empty; configure credentials in Studio Settings")
+	}
+	if requireLocalOnly && !cfg.Compliance.LocalOnly {
+		return nil, fmt.Errorf("draft must declare compliance.local_only: true when local-only mode is active")
+	}
 	switch cfg.Sink.Type {
 	case "jsonl", "csv", "csv_flat":
 		cleanPath := filepath.ToSlash(filepath.Clean(strings.TrimSpace(cfg.Sink.Path)))

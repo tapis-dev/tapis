@@ -18,7 +18,7 @@ docker compose up --build
 
 Open **http://127.0.0.1:8080**, load or upload an invoice, approve it, and inspect the delivery detail in **Sync & Export History** to see the mapped Xero `ACCPAY` bill response.
 
-> Note: Tapis's `netguard.SafeHTTPClient` blocks private/loopback webhook targets by default to prevent SSRF. For local Docker testing between `tapis` and `xero-bridge`, point `sink.url` at your public HTTPS bridge URL (or a tunnel/staging endpoint) in production.
+> Note: Tapis's `netguard.SafeHTTPClient` blocks link-local / cloud metadata (`169.254.0.0/16`) and redirects by default while allowing trusted localhost/RFC1918 LAN targets for self-hosted ERP bridges. In production with `compliance.local_only: true`, only loopback webhook destinations are permitted.
 
 ## Live Xero Mode
 

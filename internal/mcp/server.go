@@ -767,23 +767,23 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		if !ok {
 			return errResult(fmt.Errorf("pipeline %q not found", doc.PipelineName))
 		}
-		// Preserve internal security/QR metadata before policy evaluation so agents cannot strip _security_flags.
-		policyData := make(map[string]any, len(args.Data)+2)
+		// Strip caller-supplied internal metadata (_security_flags, _qr_codes, _qr_first)
+		// and unconditionally restore server-owned values before policy evaluation.
+		policyData := make(map[string]any, len(args.Data)+4)
 		for k, v := range args.Data {
+			if strings.HasPrefix(k, "_") {
+				continue
+			}
 			policyData[k] = v
+		}
+		for k, v := range doc.FinalData {
+			if strings.HasPrefix(k, "_") {
+				policyData[k] = v
+			}
 		}
 		if latest, lErr := s.store.GetLatestExtraction(ctx, docID); lErr == nil && latest != nil {
 			for k, v := range latest.Data {
 				if strings.HasPrefix(k, "_") {
-					if _, exists := policyData[k]; !exists {
-						policyData[k] = v
-					}
-				}
-			}
-		}
-		for k, v := range doc.FinalData {
-			if strings.HasPrefix(k, "_") {
-				if _, exists := policyData[k]; !exists {
 					policyData[k] = v
 				}
 			}
@@ -819,6 +819,7 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 			Data:       args.Data,
 			Note:       args.Note,
 			Reviewer:   reviewer,
+			ActorType:  "mcp_agent",
 			Force:      false, // AI agents may never force-override failed deterministic checks
 			SaveMemory: args.SaveMemory,
 		})
@@ -899,6 +900,12 @@ func (s *Server) readLocalRegularFile(path string) ([]byte, string, string, erro
 	safePath, err := pathguard.ConfinePath(cleaned, s.allowedFileRoots()...)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("file_path rejected by workspace sandbox: %w", err)
+	}
+	baseLower := strings.ToLower(filepath.Base(safePath))
+	if baseLower == ".env" || strings.HasPrefix(baseLower, ".env.") ||
+		strings.HasSuffix(baseLower, ".db") || strings.HasSuffix(baseLower, ".db-wal") ||
+		strings.HasSuffix(baseLower, ".db-shm") || strings.HasSuffix(baseLower, ".sqlite") {
+		return nil, "", "", fmt.Errorf("file_path %q is blocked by secret/database protection policy", filepath.Base(safePath))
 	}
 	info, err := os.Lstat(safePath)
 	if err != nil {

@@ -47,6 +47,14 @@ func (e *Engine) DryRunWithOptions(ctx context.Context, rawYAML, filename, conte
 	if err != nil {
 		return nil, err
 	}
+	if disableWebhooks {
+		if strings.TrimSpace(cfg.Extractor.BaseURL) != "" || strings.TrimSpace(cfg.Extractor.APIKeyEnv) != "" {
+			return nil, fmt.Errorf("read-only dry-run blocks custom extractor.base_url and extractor.api_key_env overrides")
+		}
+	}
+	if ForceLocalOnly() {
+		cfg.Compliance.LocalOnly = true
+	}
 	if useSample || len(rawBytes) == 0 {
 		dateStr := time.Now().UTC().Format("2006-01-02")
 		filename = "dryrun_sample.svg"

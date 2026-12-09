@@ -732,7 +732,7 @@ func FetchLiveModels(ctx context.Context, providerID, baseURL, apiKey string, cl
 	case "gemini":
 		endpoint = base + "/models"
 	case "anthropic":
-		endpoint = base + "/v1/models"
+		endpoint = strings.TrimSuffix(base, "/v1") + "/v1/models"
 	default:
 		endpoint = base + "/models"
 	}

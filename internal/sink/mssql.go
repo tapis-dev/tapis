@@ -27,7 +27,7 @@ func (d mssqlSafeDialer) DialContext(ctx context.Context, network, addr string) 
 }
 
 func mssqlIdent(name string) string {
-	return "[" + name + "]"
+	return "[" + strings.ReplaceAll(name, "]", "]]") + "]"
 }
 
 // MSSQLSink delivers validated records idempotently into Microsoft SQL Server / Azure SQL
@@ -116,12 +116,15 @@ func (m *MSSQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		}, fmt.Errorf("mssql sink DSN is empty")
 	}
 
+	if !safeTableIdent.MatchString(m.Table) {
+		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("invalid mssql table identifier %q", m.Table)
+	}
 	connector, err := mssql.NewConnector(m.DSN)
 	if err != nil {
 		return plugin.DeliveryResult{
 			SinkType:       m.Name(),
 			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("parse mssql dsn: %w", err)
+		}, fmt.Errorf("parse mssql dsn: %w", redactDSNError(err, m.DSN))
 	}
 	connector.Dialer = mssqlSafeDialer{
 		dial: netguard.SafeDialContext(10*time.Second, m.LocalOnly),
@@ -134,7 +137,7 @@ func (m *MSSQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		return plugin.DeliveryResult{
 			SinkType:       m.Name(),
 			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("connect mssql: %w", err)
+		}, fmt.Errorf("connect mssql: %w", redactDSNError(err, m.DSN))
 	}
 
 	qParent := "[dbo]." + mssqlIdent(m.Table)

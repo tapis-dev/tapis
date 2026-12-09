@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -38,7 +40,26 @@ func ensureMySQLDialersRegistered() {
 }
 
 func mysqlIdent(name string) string {
-	return "`" + name + "`"
+	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
+func redactDSNError(err error, dsn string) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if trimmed := strings.TrimSpace(dsn); trimmed != "" {
+		msg = strings.ReplaceAll(msg, trimmed, "<REDACTED_DSN>")
+		if u, parseErr := url.Parse(trimmed); parseErr == nil && u.User != nil {
+			if pw, ok := u.User.Password(); ok && pw != "" {
+				msg = strings.ReplaceAll(msg, pw, "<REDACTED>")
+			}
+		}
+		if cfg, parseErr := mysql.ParseDSN(trimmed); parseErr == nil && cfg.Passwd != "" {
+			msg = strings.ReplaceAll(msg, cfg.Passwd, "<REDACTED>")
+		}
+	}
+	return errors.New(msg)
 }
 
 // MySQLSink delivers validated records idempotently into MySQL / MariaDB / TiDB
@@ -126,15 +147,18 @@ func parseMySQLDSN(raw string) (*mysql.Config, error) {
 	if strings.HasPrefix(strings.ToLower(trimmed), "mysql://") || strings.HasPrefix(strings.ToLower(trimmed), "mariadb://") {
 		u, err := url.Parse(trimmed)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("invalid mysql uri format")
 		}
 		cfg := mysql.NewConfig()
 		cfg.Net = "tcp"
-		host := u.Host
-		if host != "" && !strings.Contains(host, ":") {
-			host += ":3306"
+		host := u.Hostname()
+		port := u.Port()
+		if host != "" {
+			if port == "" {
+				port = "3306"
+			}
+			cfg.Addr = net.JoinHostPort(host, port)
 		}
-		cfg.Addr = host
 		if u.User != nil {
 			cfg.User = u.User.Username()
 			if pw, ok := u.User.Password(); ok {
@@ -143,24 +167,42 @@ func parseMySQLDSN(raw string) (*mysql.Config, error) {
 		}
 		cfg.DBName = strings.TrimPrefix(u.Path, "/")
 		if len(u.Query()) > 0 {
-			cfg.Params = make(map[string]string, len(u.Query()))
 			for k, vals := range u.Query() {
 				if len(vals) == 0 {
 					continue
 				}
+				val := vals[0]
 				switch strings.ToLower(k) {
 				case "tls":
-					cfg.TLSConfig = vals[0]
+					cfg.TLSConfig = val
 				case "parsetime":
-					cfg.ParseTime = strings.EqualFold(vals[0], "true")
-				default:
-					cfg.Params[k] = vals[0]
+					cfg.ParseTime = strings.EqualFold(val, "true")
+				case "timeout":
+					if d, dErr := time.ParseDuration(val); dErr == nil {
+						cfg.Timeout = d
+					}
+				case "readtimeout":
+					if d, dErr := time.ParseDuration(val); dErr == nil {
+						cfg.ReadTimeout = d
+					}
+				case "writetimeout":
+					if d, dErr := time.ParseDuration(val); dErr == nil {
+						cfg.WriteTimeout = d
+					}
+				case "collation":
+					cfg.Collation = val
+				case "charset", "allowallfiles", "multistatements":
+					// Ignore unsafe or driver-only URI params so they are never sent as SET SESSION SQL.
 				}
 			}
 		}
 		return cfg, nil
 	}
-	return mysql.ParseDSN(trimmed)
+	parsed, err := mysql.ParseDSN(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("invalid mysql dsn format")
+	}
+	return parsed, nil
 }
 
 func (m *MySQLSink) Deliver(ctx context.Context, idempotencyKey string, data map[string]any) (plugin.DeliveryResult, error) {
@@ -171,14 +213,20 @@ func (m *MySQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		}, fmt.Errorf("mysql sink DSN is empty")
 	}
 
+	if !safeTableIdent.MatchString(m.Table) {
+		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("invalid mysql table identifier %q", m.Table)
+	}
 	ensureMySQLDialersRegistered()
 	connCfg, err := parseMySQLDSN(m.DSN)
 	if err != nil {
 		return plugin.DeliveryResult{
 			SinkType:       m.Name(),
 			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("parse mysql dsn: %w", err)
+		}, fmt.Errorf("parse mysql dsn: %w", redactDSNError(err, m.DSN))
 	}
+	// Hard-disable local infile reads and stacked SQL statements regardless of DSN parameters.
+	connCfg.AllowAllFiles = false
+	connCfg.MultiStatements = false
 	if m.LocalOnly {
 		connCfg.Net = mysqlDialNetLocalOnly
 	} else {
@@ -191,13 +239,13 @@ func (m *MySQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 
 	connector, err := mysql.NewConnector(connCfg)
 	if err != nil {
-		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("create mysql connector: %w", err)
+		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("create mysql connector: %w", redactDSNError(err, m.DSN))
 	}
 	db := sql.OpenDB(connector)
 	defer db.Close()
 
 	if err := db.PingContext(ctx); err != nil {
-		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("connect mysql: %w", err)
+		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("connect mysql: %w", redactDSNError(err, m.DSN))
 	}
 
 	qParent := mysqlIdent(m.Table)
@@ -342,7 +390,11 @@ func ensureMySQLColumns(ctx context.Context, db *sql.DB, table string, cols []st
 			existing[strings.ToLower(name)] = true
 		}
 	}
+	rowsErr := rows.Err()
 	_ = rows.Close()
+	if rowsErr != nil {
+		return fmt.Errorf("read mysql columns for %s: %w", table, rowsErr)
+	}
 
 	qTable := mysqlIdent(table)
 	for _, col := range cols {
@@ -351,6 +403,11 @@ func ensureMySQLColumns(ctx context.Context, db *sql.DB, table string, cols []st
 		}
 		alter := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s TEXT NULL", qTable, mysqlIdent(col))
 		if _, err := db.ExecContext(ctx, alter); err != nil {
+			// Ignore MySQL Error 1060 (Duplicate column name) caused by concurrent schema evolution.
+			var myErr *mysql.MySQLError
+			if errors.As(err, &myErr) && myErr.Number == 1060 {
+				continue
+			}
 			return fmt.Errorf("evolve mysql column %s.%s: %w", table, col, err)
 		}
 	}

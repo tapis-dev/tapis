@@ -159,7 +159,7 @@ func (a *AnthropicExtractor) Extract(ctx context.Context, doc plugin.RawDocument
 		payload["temperature"] = 0
 	}
 
-	endpoint := a.BaseURL + "/v1/messages"
+	endpoint := strings.TrimSuffix(a.BaseURL, "/v1") + "/v1/messages"
 	postAnthropic := func(p map[string]any) ([]byte, error) {
 		body, err := json.Marshal(p)
 		if err != nil {
