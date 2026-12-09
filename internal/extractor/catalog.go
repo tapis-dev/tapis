@@ -261,6 +261,7 @@ var providerCatalog = []ProviderSpec{
 		Models: []ModelSpec{
 			{ID: "kimi-k2.5", Label: "Kimi K2.5 Vision", Tier: "recommended", InputPer1M: 0.45, OutputPer1M: 1.80, ContextWindow: 262144, Vision: true, Notes: "Strong long-context Chinese/English contract and multi-page BOQ extraction."},
 			{ID: "kimi-k3", Label: "Kimi K3", Tier: "flagship", InputPer1M: 1.20, OutputPer1M: 4.80, ContextWindow: 1000000, Vision: true, Notes: "1M-context flagship multimodal reasoning tier."},
+			{ID: "kimi-k3.1-pro", Label: "Kimi K3.1 Pro", Tier: "flagship", InputPer1M: 1.50, OutputPer1M: 6.00, ContextWindow: 1000000, Vision: true, Notes: "Pro-tier multimodal reasoning for dense legal and financial schedules."},
 		},
 	},
 	{
@@ -276,7 +277,7 @@ var providerCatalog = []ProviderSpec{
 		LocalOnlySafe:  false,
 		NativePDF:      false,
 		DocsURL:        "https://docs.byteplus.com/en/docs/ModelArk",
-		Description:    "BytePlus ModelArk APAC endpoint for Doubao Vision models (China mainland users can set https://ark.cn-beijing.volces.com/api/v3).",
+		Description:    "BytePlus ModelArk APAC endpoint for Doubao Vision models (paste your deployed Endpoint ID ep-... or model ID; China mainland users can set https://ark.cn-beijing.volces.com/api/v3).",
 		Models: []ModelSpec{
 			{ID: "doubao-seed-1-6-vision", Label: "Doubao Seed 1.6 Vision", Tier: "recommended", InputPer1M: 0.25, OutputPer1M: 1.00, ContextWindow: 256000, Vision: true, Notes: "High-accuracy APAC & CJK multimodal document extraction."},
 			{ID: "doubao-1-5-vision-pro-32k", Label: "Doubao 1.5 Vision Pro", Tier: "fast", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 32768, Vision: true},
@@ -318,6 +319,7 @@ var providerCatalog = []ProviderSpec{
 		Models: []ModelSpec{
 			{ID: "grok-4-fast", Label: "Grok 4 Fast", Tier: "recommended", InputPer1M: 0.20, OutputPer1M: 0.50, ContextWindow: 256000, Vision: true, Notes: "Fast, low-cost vision & structured extraction."},
 			{ID: "grok-4", Label: "Grok 4", Tier: "flagship", InputPer1M: 3.00, OutputPer1M: 15.00, ContextWindow: 256000, Vision: true, Notes: "Flagship reasoning and dense visual understanding."},
+			{ID: "grok-4.7", Label: "Grok 4.7", Tier: "flagship", InputPer1M: 3.00, OutputPer1M: 15.00, ContextWindow: 256000, Vision: true, Notes: "Latest xAI flagship reasoning and multimodal model."},
 		},
 	},
 	{
@@ -326,17 +328,16 @@ var providerCatalog = []ProviderSpec{
 		Protocol:       "openai_compat",
 		Category:       "cloud",
 		DefaultBaseURL: "https://api.groq.com/openai/v1",
-		DefaultModel:   "meta-llama/llama-4-scout-17b-16e-instruct",
-		FallbackModel:  "meta-llama/llama-4-maverick-17b-128e-instruct",
+		DefaultModel:   "qwen/qwen3.8-27b",
 		EnvKey:         "GROQ_API_KEY",
 		RequiresAPIKey: true,
 		LocalOnlySafe:  false,
 		NativePDF:      false,
 		DocsURL:        "https://console.groq.com/docs/models",
-		Description:    "Sub-second LPU inference for open-weight Llama 4 vision models.",
+		Description:    "Sub-second LPU inference for open-weight multimodal vision models (Qwen 3.8, Llama).",
 		Models: []ModelSpec{
-			{ID: "meta-llama/llama-4-scout-17b-16e-instruct", Label: "Llama 4 Scout 17B Vision", Tier: "fast", InputPer1M: 0.11, OutputPer1M: 0.34, ContextWindow: 131072, Vision: true, Notes: "Ultra-low-latency vision extraction."},
-			{ID: "meta-llama/llama-4-maverick-17b-128e-instruct", Label: "Llama 4 Maverick 17B Vision", Tier: "recommended", InputPer1M: 0.20, OutputPer1M: 0.60, ContextWindow: 131072, Vision: true, Notes: "Higher-accuracy MoE vision extraction on Groq."},
+			{ID: "qwen/qwen3.8-27b", Label: "Qwen 3.8 27B Vision (Groq)", Tier: "recommended", InputPer1M: 0.20, OutputPer1M: 0.60, ContextWindow: 131072, Vision: true, Notes: "Ultra-low-latency multimodal vision & JSON extraction on Groq LPU."},
+			{ID: "meta-llama/llama-4-scout-17b-16e-instruct", Label: "Llama 4 Scout 17B Vision (Legacy)", Tier: "fast", InputPer1M: 0.11, OutputPer1M: 0.34, ContextWindow: 131072, Vision: true, Notes: "Optional lightweight vision tier if enabled in your Groq console."},
 		},
 	},
 	{
@@ -344,16 +345,17 @@ var providerCatalog = []ProviderSpec{
 		Name:           "Together AI",
 		Protocol:       "openai_compat",
 		Category:       "cloud",
-		DefaultBaseURL: "https://api.together.xyz/v1",
+		DefaultBaseURL: "https://api.together.ai/v1",
 		DefaultModel:   "Qwen/Qwen3-VL-32B-Instruct",
 		EnvKey:         "TOGETHER_API_KEY",
 		RequiresAPIKey: true,
 		LocalOnlySafe:  false,
 		NativePDF:      false,
 		DocsURL:        "https://docs.together.ai/docs/serverless-models",
-		Description:    "Serverless open-weight vision models (Qwen3-VL, Llama 4) with strict JSON mode.",
+		Description:    "Serverless open-weight vision models (Qwen3-VL, Kimi K3, Llama 4) with strict JSON mode.",
 		Models: []ModelSpec{
 			{ID: "Qwen/Qwen3-VL-32B-Instruct", Label: "Qwen3-VL 32B Instruct", Tier: "recommended", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 131072, Vision: true},
+			{ID: "moonshotai/Kimi-K3", Label: "Kimi K3 (Together)", Tier: "flagship", InputPer1M: 1.20, OutputPer1M: 4.80, ContextWindow: 262144, Vision: true},
 			{ID: "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8", Label: "Llama 4 Maverick FP8", Tier: "fast", InputPer1M: 0.27, OutputPer1M: 0.85, ContextWindow: 131072, Vision: true},
 		},
 	},
@@ -369,9 +371,10 @@ var providerCatalog = []ProviderSpec{
 		LocalOnlySafe:  false,
 		NativePDF:      false,
 		DocsURL:        "https://fireworks.ai/models",
-		Description:    "High-throughput serverless open-weight vision inference.",
+		Description:    "High-throughput serverless open-weight vision inference (Qwen3-VL, Kimi K2.5).",
 		Models: []ModelSpec{
 			{ID: "accounts/fireworks/models/qwen3-vl-32b-instruct", Label: "Qwen3-VL 32B Instruct", Tier: "recommended", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 131072, Vision: true},
+			{ID: "accounts/fireworks/models/kimi-k2p5", Label: "Kimi K2.5 Vision (Fireworks)", Tier: "flagship", InputPer1M: 0.60, OutputPer1M: 2.40, ContextWindow: 262144, Vision: true},
 			{ID: "accounts/fireworks/models/llama4-maverick-instruct-basic", Label: "Llama 4 Maverick", Tier: "fast", InputPer1M: 0.22, OutputPer1M: 0.88, ContextWindow: 131072, Vision: true},
 		},
 	},

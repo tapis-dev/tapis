@@ -78,7 +78,7 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 	}
 
 	respBytes, err := e.postChatCompletion(ctx, payload)
-	for retry := 0; err != nil && retry < 2; retry++ {
+	for retry := 0; err != nil && retry < 3; retry++ {
 		changed := false
 		if payload["temperature"] != nil && isUnsupportedTemperatureErr(err) {
 			delete(payload, "temperature")
@@ -86,6 +86,10 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 		}
 		if payload["reasoning_effort"] != nil && isUnsupportedReasoningErr(err) {
 			delete(payload, "reasoning_effort")
+			changed = true
+		}
+		if payload["response_format"] != nil && isUnsupportedResponseFormatErr(err) {
+			delete(payload, "response_format")
 			changed = true
 		}
 		if !changed {
@@ -203,15 +207,22 @@ func (e *OpenAICompatExtractor) postChatCompletion(ctx context.Context, payload 
 	})
 }
 
-// supportsZeroTemperature returns false for reasoning/thinking model families (OpenAI GPT-5+,
-// GPT-6+, o1/o3/o4, DeepSeek Reasoner/R1, Qwen3/QwQ) that either reject temperature=0 or loop
-// greedily when forced to temperature=0 during thinking.
+// supportsZeroTemperature returns false for reasoning/thinking and fixed-temperature model families
+// (OpenAI GPT-5+/GPT-6+/o1/o3/o4, DeepSeek Reasoner/R1, Qwen3/Qwen4/QwQ, Kimi K2/K3, GLM-5)
+// that either reject temperature=0 or loop greedily when forced to temperature=0 during thinking.
 func supportsZeroTemperature(model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if idx := strings.LastIndex(m, "/"); idx >= 0 {
 		m = m[idx+1:]
 	}
-	for _, prefix := range []string{"gpt-5", "gpt-6", "gpt-7", "o1", "o3", "o4", "deepseek-reasoner", "deepseek-r1", "qwen3", "qwq"} {
+	for _, prefix := range []string{
+		"gpt-5", "gpt-6", "gpt-7",
+		"o1", "o3", "o4",
+		"deepseek-reasoner", "deepseek-r1",
+		"qwen3", "qwen4", "qwq",
+		"kimi-k2", "kimi-k3",
+		"glm-5",
+	} {
 		if strings.HasPrefix(m, prefix) {
 			return false
 		}
@@ -224,5 +235,34 @@ func isUnsupportedTemperatureErr(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "temperature") && (strings.Contains(msg, "unsupported") || strings.Contains(msg, "does not support"))
+	if !strings.Contains(msg, "temperature") {
+		return false
+	}
+	return strings.Contains(msg, "unsupported") ||
+		strings.Contains(msg, "does not support") ||
+		strings.Contains(msg, "not support") ||
+		strings.Contains(msg, "invalid") ||
+		strings.Contains(msg, "fixed") ||
+		strings.Contains(msg, "only 1") ||
+		strings.Contains(msg, "must be 1") ||
+		strings.Contains(msg, "not allowed")
+}
+
+func isUnsupportedResponseFormatErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if !strings.Contains(msg, "response_format") && !strings.Contains(msg, "json_object") {
+		return false
+	}
+	return strings.Contains(msg, "status 400") ||
+		strings.Contains(msg, "status 422") ||
+		strings.Contains(msg, "unsupported") ||
+		strings.Contains(msg, "does not support") ||
+		strings.Contains(msg, "not support") ||
+		strings.Contains(msg, "invalid") ||
+		strings.Contains(msg, "unknown") ||
+		strings.Contains(msg, "unrecognized") ||
+		strings.Contains(msg, "not allowed")
 }

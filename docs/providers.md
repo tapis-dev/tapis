@@ -34,9 +34,9 @@ curl http://127.0.0.1:8080/api/v1/providers
 | `volcengine` (`doubao`, `ark`) | BytePlus / Volcengine Ark | `openai_compat` | `https://ark.ap-southeast.bytepluses.com/api/v3` | `doubao-seed-1-6-vision` | `ARK_API_KEY` | Via `pdftoppm` / text | No |
 | `deepseek` | DeepSeek | `openai_compat` | `https://api.deepseek.com/v1` | `deepseek-flash` | `DEEPSEEK_API_KEY` | Selectable PDF / Office | No |
 | `xai` (`grok`) | xAI Grok | `openai_compat` | `https://api.x.ai/v1` | `grok-4-fast` | `XAI_API_KEY` | Via `pdftoppm` / text | No |
-| `groq` | Groq Cloud | `openai_compat` | `https://api.groq.com/openai/v1` | `meta-llama/llama-4-scout-17b-16e-instruct` | `GROQ_API_KEY` | Via `pdftoppm` / text | No |
+| `groq` | Groq Cloud | `openai_compat` | `https://api.groq.com/openai/v1` | `qwen/qwen3.8-27b` | `GROQ_API_KEY` | Via `pdftoppm` / text | No |
 | `siliconflow` | SiliconFlow | `openai_compat` | `https://api.siliconflow.com/v1` | `Qwen/Qwen3-VL-8B-Instruct` | `SILICONFLOW_API_KEY` | Via `pdftoppm` / text | No |
-| `together` | Together AI | `openai_compat` | `https://api.together.xyz/v1` | `Qwen/Qwen3-VL-32B-Instruct` | `TOGETHER_API_KEY` | Via `pdftoppm` / text | No |
+| `together` | Together AI | `openai_compat` | `https://api.together.ai/v1` | `Qwen/Qwen3-VL-32B-Instruct` | `TOGETHER_API_KEY` | Via `pdftoppm` / text | No |
 | `fireworks` | Fireworks AI | `openai_compat` | `https://api.fireworks.ai/inference/v1` | `accounts/fireworks/models/qwen3-vl-32b-instruct` | `FIREWORKS_API_KEY` | Via `pdftoppm` / text | No |
 | `nvidia` (`nim`) | NVIDIA NIM | `openai_compat` | `https://integrate.api.nvidia.com/v1` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | `NVIDIA_API_KEY` | Via `pdftoppm` / text | No |
 | `litellm` | LiteLLM Proxy (Bedrock / Vertex) | `openai_compat` | `http://127.0.0.1:4000/v1` | `bedrock/anthropic.claude-haiku-5-5` | `LITELLM_API_KEY` | Via `pdftoppm` / text | **Yes (Loopback)** |
@@ -77,13 +77,15 @@ Tapis never locks you into a model allowlist: **you own the API bill, so any mod
 - `gpt-6.2-sol` (balanced everyday multimodal workhorse)
 - `gpt-6.2-astra` (flagship visual reasoning)
 - `gpt-4.1` / `gpt-4.1-mini` (1M context legacy-compatible vision)
-- Note: Tapis automatically omits `temperature=0` on OpenAI GPT-5/GPT-6/o3/o4 and reasoning models (and auto-retries without `temperature` if any future endpoint rejects it).
+- Note: Tapis automatically omits `temperature=0` on OpenAI GPT-5/GPT-6/o3/o4, Qwen3/Qwen4, Kimi K2/K3, and GLM-5 reasoning/fixed-temperature models, and auto-retries without `temperature`, `reasoning_effort`, or `response_format` if any OpenAI-compatible provider rejects them with HTTP 400/422.
 
 ### Enterprise Clouds, European/APAC & Local Open-Weight Models
 - **Azure OpenAI / AI Foundry (`provider: azure`)**: Enterprise regional deployments (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-4.1`); Tapis sends both `api-key` and `Authorization: Bearer` headers automatically on `*.azure.com` endpoints.
 - **AWS Bedrock & Google Vertex AI (`provider: litellm`)**: Connect via a self-hosted LiteLLM Proxy (`http://127.0.0.1:4000/v1`) for multi-cloud IAM governance.
 - **Mistral AI (`provider: mistral`)**: `mistral-small-latest` (Apache-2.0 hybrid MoE vision), `mistral-large-latest` (1M context), `ministral-8b-latest`
-- **APAC & CJK Vision Specialists**: **Alibaba Qwen / DashScope** (`dashscope` / `qwen`: `qwen3.6-plus`, `qwen3.7-plus`, `qwen4-max`), **Zhipu AI** (`zhipu` / `glm`: `glm-4.6v-flash`, `glm-4.6v`, `glm-5`), **Moonshot AI** (`moonshot` / `kimi`: `kimi-k2.5`, `kimi-k3`), **BytePlus / Volcengine Ark** (`volcengine` / `doubao`), **SiliconFlow** (`siliconflow`), and **NVIDIA NIM** (`nvidia` / `nim`: `nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `mistralai/mistral-large-4-1t-a52b`).
+- **xAI Grok (`provider: xai`)**: `grok-4-fast`, `grok-4`, `grok-4.7`
+- **Serverless Open-Weight Inference**: **Groq Cloud** (`groq`: `qwen/qwen3.8-27b`), **Together AI** (`together`: `https://api.together.ai/v1`, `Qwen/Qwen3-VL-32B-Instruct`, `moonshotai/Kimi-K3`), **Fireworks AI** (`fireworks`: `accounts/fireworks/models/qwen3-vl-32b-instruct`, `accounts/fireworks/models/kimi-k2p5`), **SiliconFlow** (`siliconflow`), and **NVIDIA NIM** (`nvidia` / `nim`: `nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `mistralai/mistral-large-4-1t-a52b`).
+- **APAC & CJK Vision Specialists**: **Alibaba Qwen / DashScope** (`dashscope` / `qwen`: `qwen3.6-plus`, `qwen3.7-plus`, `qwen4-max`), **Zhipu AI** (`zhipu` / `glm`: `glm-4.6v-flash`, `glm-4.6v`, `glm-5`), **Moonshot AI** (`moonshot` / `kimi`: `kimi-k2.5`, `kimi-k3`, `kimi-k3.1-pro`, automatic fixed-temperature compliance), and **BytePlus / Volcengine Ark** (`volcengine` / `doubao`, supports both model IDs and deployed `ep-...` Endpoint IDs).
 - **Local Air-Gapped (`provider: ollama` / `lmstudio` / `vllm` / `llamacpp`)**: `qwen3-vl:8b-instruct`, `qwen3-vl:4b-instruct` (live-verified on Apple M4 16GB), `gemma4:12b`, `glm-ocr`, `minicpm-v:8b`, `qwen3.8:27b` (`$0.00/doc`, automatic 180s loopback timeout, works with `compliance.local_only: true`).
 
 ---

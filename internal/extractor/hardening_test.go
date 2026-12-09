@@ -113,11 +113,28 @@ func TestLocalOllamaReportsZeroCost(t *testing.T) {
 }
 
 func TestOpenAICompatTemperatureHandlingForGPT6AndFutureReasoningModels(t *testing.T) {
-	// 1. Known GPT-5+/6+/o3 and Qwen3 thinking models omit temperature=0 proactively.
-	if supportsZeroTemperature("gpt-6-luna") || supportsZeroTemperature("openai/gpt-6.2-sol") || supportsZeroTemperature("gpt-5-mini") || supportsZeroTemperature("o3") || supportsZeroTemperature("qwen3-vl:8b") || supportsZeroTemperature("qwen3-vl:4b") {
-		t.Fatal("expected GPT-5/GPT-6/o3/Qwen3 thinking models to omit explicit temperature=0")
+	// 1. Known GPT-5+/6+/o3, Qwen3/Qwen4, Kimi K2/K3, and GLM-5 models omit temperature=0 proactively.
+	for _, model := range []string{
+		"gpt-6-luna",
+		"openai/gpt-6.2-sol",
+		"gpt-5-mini",
+		"o3",
+		"qwen3-vl:8b",
+		"qwen3-vl:4b",
+		"qwen/qwen3.8-27b",
+		"qwen4-max",
+		"kimi-k2.5",
+		"kimi-k3",
+		"kimi-k3.1-pro",
+		"accounts/fireworks/models/kimi-k2p5",
+		"moonshotai/Kimi-K3",
+		"glm-5",
+	} {
+		if supportsZeroTemperature(model) {
+			t.Fatalf("expected %q to omit explicit temperature=0", model)
+		}
 	}
-	if !supportsZeroTemperature("gpt-4.1-mini") || !supportsZeroTemperature("qwen2.5vl:7b") {
+	if !supportsZeroTemperature("gpt-4.1-mini") || !supportsZeroTemperature("qwen2.5vl:7b") || !supportsZeroTemperature("glm-4.6v-flash") {
 		t.Fatal("expected standard non-thinking vision models to keep temperature=0")
 	}
 
@@ -129,7 +146,7 @@ func TestOpenAICompatTemperatureHandlingForGPT6AndFutureReasoningModels(t *testi
 		_ = json.NewDecoder(r.Body).Decode(&payload)
 		if _, hasTemp := payload["temperature"]; hasTemp && n == 1 {
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported value: 'temperature' does not support 0 with this model.","code":"unsupported_value"}}`))
+			_, _ = w.Write([]byte(`{"error":{"type":"invalid_request_error","message":"invalid temperature: only 1 is allowed for this model"}}`))
 			return
 		}
 		if _, hasTemp := payload["temperature"]; hasTemp {
@@ -149,5 +166,36 @@ func TestOpenAICompatTemperatureHandlingForGPT6AndFutureReasoningModels(t *testi
 	}
 	if calls.Load() != 2 || res.Data["vendor"] != "Acme" {
 		t.Fatalf("expected 2 calls and vendor=Acme, got calls=%d data=%+v", calls.Load(), res.Data)
+	}
+}
+
+func TestOpenAICompatResponseFormatAutoStripRecovery(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if _, hasRF := payload["response_format"]; hasRF && n == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"response_format json_object is not supported for this vision model"}}`))
+			return
+		}
+		if _, hasRF := payload["response_format"]; hasRF {
+			t.Errorf("retry request must omit response_format field, got %+v", payload)
+		}
+		_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"```json\\n{\\\"data\\\":{\\\"vendor\\\":\\\"Northwind\\\"},\\\"confidences\\\":{\\\"vendor\\\":0.97}}\\n```\"}}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":8}}"))
+	}))
+	defer srv.Close()
+
+	ext := NewOpenAICompat(srv.URL, "test-key", "custom-vlm-no-json-mode")
+	ext.Client = srv.Client()
+	res, err := ext.Extract(context.Background(), plugin.RawDocument{
+		Filename: "inv.txt", ContentType: "text/plain", Bytes: []byte("Vendor: Northwind"),
+	}, map[string]any{"vendor": map[string]any{"type": "string"}}, nil)
+	if err != nil {
+		t.Fatalf("expected auto-retry without response_format to succeed, got %v", err)
+	}
+	if calls.Load() != 2 || res.Data["vendor"] != "Northwind" {
+		t.Fatalf("expected 2 calls and vendor=Northwind, got calls=%d data=%+v", calls.Load(), res.Data)
 	}
 }
