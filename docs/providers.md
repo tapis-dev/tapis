@@ -81,7 +81,7 @@ Tapis never locks you into a model allowlist: **you own the API bill, so any mod
 - `gpt-6.2-sol` (balanced everyday multimodal workhorse)
 - `gpt-6.2-astra` (flagship visual reasoning)
 - `gpt-4.1` / `gpt-4.1-mini` (1M context legacy-compatible vision)
-- Note: Tapis automatically omits `temperature=0` on OpenAI GPT-5/GPT-6/o3/o4, Qwen3/Qwen4, Kimi K2/K3, and GLM-5 reasoning/fixed-temperature models, and auto-retries without `temperature`, `reasoning_effort`, or `response_format` if any OpenAI-compatible provider rejects them with HTTP 400/422.
+- Note: Tapis automatically omits `temperature=0` on OpenAI GPT-5/GPT-6/o3/o4, Qwen3/Qwen4, Kimi K2/K3, GLM-5, and MiniMax reasoning/strict-range models, and auto-retries without `temperature`, `reasoning_effort`, or `response_format` if any OpenAI-compatible provider rejects them with HTTP 400/422.
 
 ### Enterprise Clouds, European/APAC & Local Open-Weight Models
 - **Azure OpenAI / AI Foundry (`provider: azure`)**: Enterprise regional deployments (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-4.1`); Tapis sends both `api-key` and `Authorization: Bearer` headers automatically on `*.azure.com` endpoints.

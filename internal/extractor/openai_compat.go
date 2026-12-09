@@ -208,8 +208,8 @@ func (e *OpenAICompatExtractor) postChatCompletion(ctx context.Context, payload 
 }
 
 // supportsZeroTemperature returns false for reasoning/thinking and fixed-temperature model families
-// (OpenAI GPT-5+/GPT-6+/o1/o3/o4, DeepSeek Reasoner/R1, Qwen3/Qwen4/QwQ, Kimi K2/K3, GLM-5)
-// that either reject temperature=0 or loop greedily when forced to temperature=0 during thinking.
+// (OpenAI GPT-5+/GPT-6+/o1/o3/o4, DeepSeek Reasoner/R1, Qwen3/Qwen4/QwQ, Kimi K2/K3, GLM-5, MiniMax)
+// that either reject temperature=0 (e.g. strict (0, 1] range) or loop greedily during thinking.
 func supportsZeroTemperature(model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if idx := strings.LastIndex(m, "/"); idx >= 0 {
@@ -222,6 +222,7 @@ func supportsZeroTemperature(model string) bool {
 		"qwen3", "qwen4", "qwq",
 		"kimi-k2", "kimi-k3",
 		"glm-5",
+		"minimax-",
 	} {
 		if strings.HasPrefix(m, prefix) {
 			return false
@@ -238,13 +239,17 @@ func isUnsupportedTemperatureErr(err error) bool {
 	if !strings.Contains(msg, "temperature") {
 		return false
 	}
-	return strings.Contains(msg, "unsupported") ||
+	return strings.Contains(msg, "status 400") ||
+		strings.Contains(msg, "status 422") ||
+		strings.Contains(msg, "unsupported") ||
 		strings.Contains(msg, "does not support") ||
 		strings.Contains(msg, "not support") ||
 		strings.Contains(msg, "invalid") ||
 		strings.Contains(msg, "fixed") ||
 		strings.Contains(msg, "only 1") ||
 		strings.Contains(msg, "must be 1") ||
+		strings.Contains(msg, "out of range") ||
+		strings.Contains(msg, "greater than 0") ||
 		strings.Contains(msg, "not allowed")
 }
 

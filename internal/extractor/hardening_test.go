@@ -129,6 +129,9 @@ func TestOpenAICompatTemperatureHandlingForGPT6AndFutureReasoningModels(t *testi
 		"accounts/fireworks/models/kimi-k2p5",
 		"moonshotai/Kimi-K3",
 		"glm-5",
+		"MiniMax-M3.1-Flash",
+		"MiniMax-M4",
+		"minimax/minimax-m4",
 	} {
 		if supportsZeroTemperature(model) {
 			t.Fatalf("expected %q to omit explicit temperature=0", model)
