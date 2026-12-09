@@ -145,7 +145,7 @@ Run `make bench` (zero API keys required) to reproduce all **24 hard-document sc
 - **Indirect Prompt-Injection Scanner & Data/Control Plane Isolation (`internal/extractor/prompt_guard.go`)**: Automatically scans untrusted documents for hidden HTML/CSS smuggling (`display:none`, `opacity:0`, `font-size:0`), instruction-override/approval-bypass attacks, and invisible zero-width/Unicode Tag steganography; wraps untrusted document text in randomized nonce-bounded `<untrusted_document_data>` blocks across Gemini, Anthropic, and OpenAI-compatible adapters; automatically quarantines flagged documents into `NEEDS_REVIEW` (`_security_flags`) and blocks AI agents from approving them via MCP.
 - **Deterministic Error-Feedback Self-Correction Loop (`internal/engine/orchestrator.go`)**: When a real VLM fails deterministic L1/L2/L3 validation on attempt 1 (e.g. a `$0.01` subtotal/tax misread), Tapis feeds the exact failed rule names, fields, and messages back into the VLM (`SELF-CORRECTION FEEDBACK FROM DETERMINISTIC VALIDATOR`) for a single targeted repair pass (escalating to `fallback_model` when configured, or repairing on the same model), turning near-misses into verified Straight-Through Processing automatically.
 - **Tamper-Evident SHA-256 Hash-Chained Audit Ledger & Structured MCP Rejections (`internal/store/audit.go`, `tapis audit`)**: Every ingestion, prompt-injection quarantine, self-correction pass, approval, override, rejection, and delivery is appended to a sequential SHA-256 hash chain (`prev_hash -> entry_hash`) verifiable via `tapis audit verify`, `tapis audit list`, `GET /api/v1/audit/verify` (`409 Conflict` on tampering), and the `verify_audit_chain` MCP tool. Blocked MCP approvals return structured machine-readable JSON (`allowed: false`, `blocked_by`, `required_role`, `suggested_action`, `review_url`, `validation_errors`) so downstream agents escalate cleanly to human reviewers.
-- **24 Built-in LLM & Vision Providers + Live Model Discovery ([`docs/providers.md`](docs/providers.md))**: Native multimodal PDF/image adapters for **Google Gemini** (`gemini-3.5-flash-lite` -> `gemini-3.8-flash`) and **Anthropic Claude** (`claude-haiku-5-5` -> `claude-sonnet-5-5`), plus zero-config presets for **OpenAI** (`gpt-6-luna` -> `gpt-6.1-terra`), **Azure OpenAI / AI Foundry**, **OpenRouter**, **LiteLLM Proxy** (AWS Bedrock / GCP Vertex AI), **Mistral AI**, **Alibaba Qwen (DashScope)**, **Zhipu AI (GLM)**, **Moonshot AI (Kimi)**, **BytePlus / Volcengine Ark**, **DeepSeek**, **xAI Grok**, **Groq**, **SiliconFlow**, **Together AI**, **Fireworks AI**, **NVIDIA NIM**, **Ollama** (`qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`, `minicpm-v:8b`), **LM Studio**, **vLLM / SGLang**, **llama.cpp Server**, custom OpenAI-compatible endpoints, and zero-key `demo` mode, with 1-click **Fetch Live Models** (`POST /api/v1/settings/models`), `tapis providers` CLI, and `fallback_model` auto-escalation.
+- **User-Owned Model, Effort & Endpoint Freedom Across 24 Providers ([`docs/providers.md`](docs/providers.md))**: You own the API bill, so Tapis never locks you into a model allowlist. All 28 embedded templates default to `provider: auto` with zero hardcoded models, forwarding any primary model, `fallback_model` (or `none` for single-pass budget control), `reasoning_effort` / `fallback_reasoning_effort` (`auto` / `none` / `minimal` / `low` / `medium` / `high` / `xhigh`), and optional per-pipeline `base_url` / `api_key_env` verbatim across **Google Gemini**, **Anthropic Claude**, **OpenAI**, **Azure OpenAI / AI Foundry**, **OpenRouter**, **LiteLLM Proxy** (AWS Bedrock / GCP Vertex AI), **Mistral AI**, **Alibaba Qwen (DashScope)**, **Zhipu AI (GLM)**, **Moonshot AI (Kimi)**, **BytePlus / Volcengine Ark**, **DeepSeek**, **xAI Grok**, **Groq**, **SiliconFlow**, **Together AI**, **Fireworks AI**, **NVIDIA NIM**, **Ollama**, **LM Studio**, **vLLM / SGLang**, **llama.cpp Server**, custom OpenAI-compatible endpoints, and zero-key `demo` mode, with 1-click **Fetch Live Models** (`POST /api/v1/settings/models`) and `tapis providers` CLI.
 
 ## Quickstart (30 Seconds, Zero API Key Required)
 
@@ -228,10 +228,14 @@ export GEMINI_API_KEY="AIza..."
 # Option B: Anthropic Claude (native PDF & image vision)
 export ANTHROPIC_API_KEY="sk-ant-..."
 
-# Option C: OpenAI / OpenRouter / local Ollama (auto-rasterizes PDFs via pdftoppm or pure-Go text fallback)
+# Option C: Any OpenAI-compatible endpoint (OpenAI / DeepSeek / OpenRouter / local Ollama / vLLM)
 export TAPIS_API_BASE="https://api.openai.com/v1"
 export TAPIS_API_KEY="sk-..."
 export TAPIS_MODEL="gpt-6-luna"
+# Optional: pick any fallback model (or "none" for single-pass budget control) & reasoning effort (auto|none|low|medium|high|xhigh)
+# export TAPIS_FALLBACK_MODEL="none"
+# export TAPIS_REASONING_EFFORT="low"
+# export TAPIS_FALLBACK_REASONING_EFFORT="high"
 
 # Optional: Encrypt stored BYOK keys at rest in SQLite with AES-256-GCM
 # export TAPIS_MASTER_KEY="replace-with-strong-32-char-master-key"
@@ -291,9 +295,8 @@ version: 1
 description: "Malaysia LHDN MyInvois / SST tax invoice with conditional rate and policy checks"
 
 extractor:
-  provider: auto
-  model: gemini-3.5-flash-lite
-  fallback_model: gemini-3.8-flash
+  provider: auto                  # Uses your Studio Settings / .env model choice
+  # Optional per-pipeline overrides: model, fallback_model (or "none"), reasoning_effort, base_url
   use_vendor_memory: true
 
 schema:

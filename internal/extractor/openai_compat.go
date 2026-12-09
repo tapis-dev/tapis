@@ -17,10 +17,11 @@ import (
 // OpenAICompatExtractor calls any OpenAI-compatible multimodal Chat Completions
 // endpoint (OpenAI, Gemini OpenAI-compat, OpenRouter, Ollama, vLLM).
 type OpenAICompatExtractor struct {
-	BaseURL string
-	APIKey  string
-	Model   string
-	Client  *http.Client
+	BaseURL         string
+	APIKey          string
+	Model           string
+	ReasoningEffort string
+	Client          *http.Client
 }
 
 func NewOpenAICompat(baseURL, apiKey, model string) *OpenAICompatExtractor {
@@ -37,6 +38,13 @@ func NewOpenAICompat(baseURL, apiKey, model string) *OpenAICompatExtractor {
 		Model:   strings.TrimSpace(model),
 		Client:  netguard.SafeHTTPClient(60 * time.Second),
 	}
+}
+
+func (e *OpenAICompatExtractor) WithReasoningEffort(effort string) *OpenAICompatExtractor {
+	if norm, err := NormalizeReasoningEffort(effort); err == nil {
+		e.ReasoningEffort = norm
+	}
+	return e
 }
 
 func (e *OpenAICompatExtractor) Name() string { return "openai_compat" }
@@ -57,14 +65,27 @@ func (e *OpenAICompatExtractor) Extract(ctx context.Context, doc plugin.RawDocum
 		},
 		"response_format": map[string]string{"type": "json_object"},
 	}
-	if supportsZeroTemperature(e.Model) {
+	if effort := strings.ToLower(strings.TrimSpace(e.ReasoningEffort)); effort != "" {
+		payload["reasoning_effort"] = effort
+	}
+	if supportsZeroTemperature(e.Model) && (payload["reasoning_effort"] == nil || payload["reasoning_effort"] == "none") {
 		payload["temperature"] = 0
 	}
 
 	respBytes, err := e.postChatCompletion(ctx, payload)
-	if err != nil && payload["temperature"] != nil && isUnsupportedTemperatureErr(err) {
-		// Auto-recover for any future reasoning/unified model that rejects temperature=0.
-		delete(payload, "temperature")
+	for retry := 0; err != nil && retry < 2; retry++ {
+		changed := false
+		if payload["temperature"] != nil && isUnsupportedTemperatureErr(err) {
+			delete(payload, "temperature")
+			changed = true
+		}
+		if payload["reasoning_effort"] != nil && isUnsupportedReasoningErr(err) {
+			delete(payload, "reasoning_effort")
+			changed = true
+		}
+		if !changed {
+			break
+		}
 		respBytes, err = e.postChatCompletion(ctx, payload)
 	}
 	if err != nil {

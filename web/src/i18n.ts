@@ -289,6 +289,19 @@ export interface UIStrings {
     optAnthropic: string;
     optOpenAI: string;
     modelOverrideLabel: string;
+    fallbackModelLabel: string;
+    fallbackModelPlaceholder: string;
+    disableFallbackBtn: string;
+    reasoningEffortLabel: string;
+    fallbackEffortLabel: string;
+    effortAuto: string;
+    effortSameAsPrimary: string;
+    effortNone: string;
+    effortMinimal: string;
+    effortLow: string;
+    effortMedium: string;
+    effortHigh: string;
+    effortXHigh: string;
     spendCapLabel: string;
     geminiKeyLabel: string;
     anthropicKeyLabel: string;
@@ -674,7 +687,20 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       optGemini: "Google Gemini (native PDF & image reading)",
       optAnthropic: "Anthropic Claude (native PDF & image reading)",
       optOpenAI: "OpenAI-Compatible (OpenAI / OpenRouter / Ollama)",
-      modelOverrideLabel: "Default Model Name (optional)",
+      modelOverrideLabel: "Primary Model ID (any model supported by your endpoint)",
+      fallbackModelLabel: "Fallback / Escalation Model (optional; \"none\" = single-pass only)",
+      fallbackModelPlaceholder: "Blank = retry same model, or type \"none\" to disable escalation",
+      disableFallbackBtn: "Disable (none)",
+      reasoningEffortLabel: "Reasoning Effort (optional)",
+      fallbackEffortLabel: "Fallback Reasoning Effort (optional)",
+      effortAuto: "Auto (provider / model default)",
+      effortSameAsPrimary: "Same as Primary / Auto",
+      effortNone: "Off (none / disable thinking)",
+      effortMinimal: "Minimal",
+      effortLow: "Low (fast & low cost)",
+      effortMedium: "Medium (balanced)",
+      effortHigh: "High (deep reasoning)",
+      effortXHigh: "Extra High (xhigh)",
       spendCapLabel: "Monthly AI Spend Limit ($USD, 0 = unlimited)",
       geminiKeyLabel: "Google Gemini API Key",
       anthropicKeyLabel: "Anthropic API Key",
@@ -714,7 +740,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       modelsLoadedPrefix: "Loaded",
       modelsLoadedSuffix: "live models from provider.",
       modelsFailedPrefix: "Model discovery failed:",
-      recommendedModelsLabel: "Curated models (click to apply):",
+      recommendedModelsLabel: "Optional quick-fill suggestions (you may type any custom model ID above):",
       liveModelsLabel: "Live models from endpoint (click to apply):",
       localPrivateBadge: "Local / Offline",
       nativePdfBadge: "Native PDF",
@@ -1064,7 +1090,20 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       optGemini: "Google Gemini（原生 PDF 与图像识别）",
       optAnthropic: "Anthropic Claude（原生 PDF 与图像识别）",
       optOpenAI: "OpenAI 兼容接口（OpenAI / OpenRouter / Ollama）",
-      modelOverrideLabel: "默认模型名称（选填）",
+      modelOverrideLabel: "主力模型名称（可自由填写任意模型 ID）",
+      fallbackModelLabel: "回退 / 升级模型（选填；填 none 可关闭自动二次调用）",
+      fallbackModelPlaceholder: "留空 = 同模型报错自修，填 none = 仅跑一轮控预算",
+      disableFallbackBtn: "关闭自动回退 (none)",
+      reasoningEffortLabel: "推理深度 / Effort（选填）",
+      fallbackEffortLabel: "回退轮推理深度（选填）",
+      effortAuto: "Auto（遵循模型默认）",
+      effortSameAsPrimary: "跟随主力 / Auto",
+      effortNone: "关闭思考 (none)",
+      effortMinimal: "极低 (minimal)",
+      effortLow: "低 (low，更快更省)",
+      effortMedium: "中 (medium，均衡)",
+      effortHigh: "高 (high，深度推理)",
+      effortXHigh: "极高 (xhigh)",
       spendCapLabel: "每月 AI 费用上限（美元，0 表示不限）",
       geminiKeyLabel: "Google Gemini API 密钥",
       anthropicKeyLabel: "Anthropic API 密钥",
@@ -1104,7 +1143,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       modelsLoadedPrefix: "已拉取",
       modelsLoadedSuffix: "个可用实时模型。",
       modelsFailedPrefix: "拉取模型失败：",
-      recommendedModelsLabel: "推荐模型（点击填入）：",
+      recommendedModelsLabel: "快捷参考模型（不限此列表，上方可自由填写任意模型 ID）：",
       liveModelsLabel: "接口实时模型（点击填入）：",
       localPrivateBadge: "本地离线",
       nativePdfBadge: "原生 PDF",
@@ -1454,7 +1493,20 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       optGemini: "Google Gemini (bacaan PDF & imej asli)",
       optAnthropic: "Anthropic Claude (bacaan PDF & imej asli)",
       optOpenAI: "Serasi OpenAI (OpenAI / OpenRouter / Ollama)",
-      modelOverrideLabel: "Nama Model Lalai (pilihan)",
+      modelOverrideLabel: "ID Model Utama (bebas masukkan mana-mana model)",
+      fallbackModelLabel: "Model Sandaran / Eskalasi (pilihan; \"none\" = satu pusingan sahaja)",
+      fallbackModelPlaceholder: "Kosong = cuba semula model sama, atau \"none\" untuk matikan",
+      disableFallbackBtn: "Matikan (none)",
+      reasoningEffortLabel: "Tahap Penaakulan / Effort (pilihan)",
+      fallbackEffortLabel: "Tahap Penaakulan Sandaran (pilihan)",
+      effortAuto: "Auto (lalai pembekal / model)",
+      effortSameAsPrimary: "Sama seperti Utama / Auto",
+      effortNone: "Matikan (none)",
+      effortMinimal: "Minimum (minimal)",
+      effortLow: "Rendah (low)",
+      effortMedium: "Sederhana (medium)",
+      effortHigh: "Tinggi (high)",
+      effortXHigh: "Sangat Tinggi (xhigh)",
       spendCapLabel: "Had Kos AI Bulanan ($USD, 0 = tanpa had)",
       geminiKeyLabel: "Kunci API Google Gemini",
       anthropicKeyLabel: "Kunci API Anthropic",
@@ -1494,7 +1546,7 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       modelsLoadedPrefix: "Berjaya memuat",
       modelsLoadedSuffix: "model langsung daripada pembekal.",
       modelsFailedPrefix: "Gagal memuat model:",
-      recommendedModelsLabel: "Model disyorkan (klik untuk guna):",
+      recommendedModelsLabel: "Cadangan pantas (pilihan, anda bebas menaip sebarang ID model):",
       liveModelsLabel: "Model langsung daripada API (klik untuk guna):",
       localPrivateBadge: "Tempatan / Luar Talian",
       nativePdfBadge: "PDF Asli",

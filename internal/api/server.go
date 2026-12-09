@@ -1002,18 +1002,21 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"default_provider":       cfg.DefaultProvider,
-		"api_base":               cfg.APIBase,
-		"api_model":              cfg.APIModel,
-		"monthly_cap_usd":        cfg.MonthlyCapUSD,
-		"monthly_spend_usd":      spend,
-		"alert_webhook_url":      cfg.AlertWebhookURL,
-		"public_base_url":        cfg.PublicBaseURL,
-		"keys_encrypted_at_rest": store.SecretBoxEncryptionEnabled(),
-		"has_api_key":            cfg.APIKey != "" || hasCompatEnv,
-		"has_gemini_key":         cfg.GeminiKey != "" || os.Getenv("GEMINI_API_KEY") != "" || os.Getenv("GOOGLE_API_KEY") != "",
-		"has_anthropic_key":      cfg.AnthropicKey != "" || os.Getenv("ANTHROPIC_API_KEY") != "",
-		"detected_env_providers": detectedEnvs,
+		"default_provider":          cfg.DefaultProvider,
+		"api_base":                  cfg.APIBase,
+		"api_model":                 cfg.APIModel,
+		"fallback_model":            cfg.FallbackModel,
+		"reasoning_effort":          cfg.ReasoningEffort,
+		"fallback_reasoning_effort": cfg.FallbackReasoningEffort,
+		"monthly_cap_usd":           cfg.MonthlyCapUSD,
+		"monthly_spend_usd":         spend,
+		"alert_webhook_url":         cfg.AlertWebhookURL,
+		"public_base_url":           cfg.PublicBaseURL,
+		"keys_encrypted_at_rest":    store.SecretBoxEncryptionEnabled(),
+		"has_api_key":               cfg.APIKey != "" || hasCompatEnv,
+		"has_gemini_key":            cfg.GeminiKey != "" || os.Getenv("GEMINI_API_KEY") != "" || os.Getenv("GOOGLE_API_KEY") != "",
+		"has_anthropic_key":         cfg.AnthropicKey != "" || os.Getenv("ANTHROPIC_API_KEY") != "",
+		"detected_env_providers":    detectedEnvs,
 	})
 }
 
@@ -1037,14 +1040,29 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if req.AnthropicKey == "" {
 		req.AnthropicKey = existing.AnthropicKey
 	}
+	normEffort, err := extractor.NormalizeReasoningEffort(req.ReasoningEffort)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.ReasoningEffort = normEffort
+	normFbEffort, err := extractor.NormalizeReasoningEffort(req.FallbackReasoningEffort)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "fallback_"+err.Error())
+		return
+	}
+	req.FallbackReasoningEffort = normFbEffort
 	if err := s.store.SaveSettings(r.Context(), req); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.recordAPIAudit(r, "", "", "settings_updated", "", "human", map[string]any{
-		"default_provider": req.DefaultProvider,
-		"api_model":        req.APIModel,
-		"monthly_cap_usd":  req.MonthlyCapUSD,
+		"default_provider":          req.DefaultProvider,
+		"api_model":                 req.APIModel,
+		"fallback_model":            req.FallbackModel,
+		"reasoning_effort":          req.ReasoningEffort,
+		"fallback_reasoning_effort": req.FallbackReasoningEffort,
+		"monthly_cap_usd":           req.MonthlyCapUSD,
 	})
 	s.handleGetSettings(w, r)
 }
@@ -1054,8 +1072,9 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Provider string `json:"provider"`
-		Model    string `json:"model"`
+		Provider        string `json:"provider"`
+		Model           string `json:"model"`
+		ReasoningEffort string `json:"reasoning_effort"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req)
 	pipes := s.engine.ListPipelines()
@@ -1065,7 +1084,11 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 	} else {
 		cfg = &pipeline.Config{Pipeline: "test", Extractor: pipeline.ExtractorConfig{Provider: "demo"}}
 	}
-	ext, model, err := s.engine.SelectExtractorChecked(r.Context(), cfg, req.Provider, req.Model)
+	ext, model, err := s.engine.SelectExtractorCheckedWithOptions(r.Context(), cfg, engine.ExtractorSelectOptions{
+		Provider:        req.Provider,
+		Model:           req.Model,
+		ReasoningEffort: req.ReasoningEffort,
+	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

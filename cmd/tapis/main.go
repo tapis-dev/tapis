@@ -200,14 +200,17 @@ func runUp(args []string) error {
 	defer st.Close()
 
 	eng := engine.New(st, engine.Options{
-		DataDir:         *dataDir,
-		APIBase:         os.Getenv("TAPIS_API_BASE"),
-		APIKey:          os.Getenv("TAPIS_API_KEY"),
-		APIModel:        os.Getenv("TAPIS_MODEL"),
-		GeminiKey:       os.Getenv("GEMINI_API_KEY"),
-		AnthropicKey:    os.Getenv("ANTHROPIC_API_KEY"),
-		AlertWebhookURL: os.Getenv("TAPIS_ALERT_WEBHOOK_URL"),
-		PublicBaseURL:   os.Getenv("TAPIS_PUBLIC_URL"),
+		DataDir:                 *dataDir,
+		APIBase:                 os.Getenv("TAPIS_API_BASE"),
+		APIKey:                  os.Getenv("TAPIS_API_KEY"),
+		APIModel:                os.Getenv("TAPIS_MODEL"),
+		FallbackModel:           os.Getenv("TAPIS_FALLBACK_MODEL"),
+		ReasoningEffort:         os.Getenv("TAPIS_REASONING_EFFORT"),
+		FallbackReasoningEffort: os.Getenv("TAPIS_FALLBACK_REASONING_EFFORT"),
+		GeminiKey:               os.Getenv("GEMINI_API_KEY"),
+		AnthropicKey:            os.Getenv("ANTHROPIC_API_KEY"),
+		AlertWebhookURL:         os.Getenv("TAPIS_ALERT_WEBHOOK_URL"),
+		PublicBaseURL:           os.Getenv("TAPIS_PUBLIC_URL"),
 	})
 
 	ctx, cancelSources := context.WithCancel(context.Background())
@@ -561,11 +564,14 @@ func runEval(args []string) error {
 	defer st.Close()
 
 	eng := engine.New(st, engine.Options{
-		APIBase:      os.Getenv("TAPIS_API_BASE"),
-		APIKey:       os.Getenv("TAPIS_API_KEY"),
-		APIModel:     os.Getenv("TAPIS_MODEL"),
-		GeminiKey:    os.Getenv("GEMINI_API_KEY"),
-		AnthropicKey: os.Getenv("ANTHROPIC_API_KEY"),
+		APIBase:                 os.Getenv("TAPIS_API_BASE"),
+		APIKey:                  os.Getenv("TAPIS_API_KEY"),
+		APIModel:                os.Getenv("TAPIS_MODEL"),
+		FallbackModel:           os.Getenv("TAPIS_FALLBACK_MODEL"),
+		ReasoningEffort:         os.Getenv("TAPIS_REASONING_EFFORT"),
+		FallbackReasoningEffort: os.Getenv("TAPIS_FALLBACK_REASONING_EFFORT"),
+		GeminiKey:               os.Getenv("GEMINI_API_KEY"),
+		AnthropicKey:            os.Getenv("ANTHROPIC_API_KEY"),
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -782,14 +788,17 @@ func runMCP(args []string) error {
 	defer st.Close()
 
 	eng := engine.New(st, engine.Options{
-		DataDir:         *dataDir,
-		APIBase:         os.Getenv("TAPIS_API_BASE"),
-		APIKey:          os.Getenv("TAPIS_API_KEY"),
-		APIModel:        os.Getenv("TAPIS_MODEL"),
-		GeminiKey:       os.Getenv("GEMINI_API_KEY"),
-		AnthropicKey:    os.Getenv("ANTHROPIC_API_KEY"),
-		AlertWebhookURL: os.Getenv("TAPIS_ALERT_WEBHOOK_URL"),
-		PublicBaseURL:   os.Getenv("TAPIS_PUBLIC_URL"),
+		DataDir:                 *dataDir,
+		APIBase:                 os.Getenv("TAPIS_API_BASE"),
+		APIKey:                  os.Getenv("TAPIS_API_KEY"),
+		APIModel:                os.Getenv("TAPIS_MODEL"),
+		FallbackModel:           os.Getenv("TAPIS_FALLBACK_MODEL"),
+		ReasoningEffort:         os.Getenv("TAPIS_REASONING_EFFORT"),
+		FallbackReasoningEffort: os.Getenv("TAPIS_FALLBACK_REASONING_EFFORT"),
+		GeminiKey:               os.Getenv("GEMINI_API_KEY"),
+		AnthropicKey:            os.Getenv("ANTHROPIC_API_KEY"),
+		AlertWebhookURL:         os.Getenv("TAPIS_ALERT_WEBHOOK_URL"),
+		PublicBaseURL:           os.Getenv("TAPIS_PUBLIC_URL"),
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

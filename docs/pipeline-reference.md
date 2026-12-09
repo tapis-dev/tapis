@@ -39,14 +39,19 @@ sink: { ... }                    # Optional (defaults to jsonl at ./data/<pipeli
 ```yaml
 extractor:
   provider: auto                  # auto | demo | gemini | anthropic | openai | azure | openrouter | litellm | mistral | dashscope | zhipu | moonshot | volcengine | deepseek | xai | groq | siliconflow | together | fireworks | nvidia | ollama | lmstudio | vllm | llamacpp | openai_compat
-  model: gemini-3.5-flash-lite    # Primary model identifier (see docs/providers.md or run `tapis providers`)
-  fallback_model: gemini-3.8-flash # Optional escalation model if primary fails validation/confidence
+  model: ""                       # Optional pipeline override; omit to inherit Studio Settings / TAPIS_MODEL
+  fallback_model: ""              # Optional escalation model, or "none" / "off" to disable second-pass calls
+  reasoning_effort: auto          # Optional: auto | none | minimal | low | medium | high | xhigh
+  fallback_reasoning_effort: auto # Optional effort override used only during Moat 2 escalation/repair
+  base_url: ""                    # Optional per-pipeline API endpoint (e.g. local vLLM for sensitive docs)
+  api_key_env: ""                 # Optional env var name holding a pipeline-specific API key
   use_vendor_memory: true         # Inject entity-isolated historical corrections as few-shot hints
   memory_key_field: carrier_name  # Optional schema field used to group learned rules (any domain)
   instructions: |                 # Optional domain prompt guidance passed to the extractor
     Extract totals strictly excluding deposits. Preserve exact supplier TIN formatting.
 ```
 
+- When `provider: auto` and `model` is omitted (the default across all 28 embedded templates), Tapis strictly honors the user's configured Studio Settings or `TAPIS_MODEL` / `TAPIS_FALLBACK_MODEL` / `TAPIS_REASONING_EFFORT` verbatim without silently rewriting model IDs.
 - When `provider: auto`, Tapis picks explicitly configured credentials in order: runtime Settings / `GEMINI_API_KEY` -> `ANTHROPIC_API_KEY` -> `TAPIS_API_KEY` (`openai_compat`) -> built-in `demo`.
 - Explicit provider presets across all **24 built-in providers** (`openai`, `azure`, `openrouter`, `litellm`, `mistral`, `dashscope`/`qwen`, `zhipu`/`glm`, `moonshot`/`kimi`, `volcengine`/`doubao`, `deepseek`, `xai`, `groq`, `siliconflow`, `together`, `fireworks`, `nvidia`/`nim`, `ollama`, `lmstudio`, `vllm`, `llamacpp`, etc.) automatically resolve their official default base URL and provider-specific env var (`OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `DASHSCOPE_API_KEY`, etc.). See [LLM & Vision Model Providers Catalog](providers.md).
 - Loopback OpenAI-compatible endpoints (`127.0.0.1` / `localhost` Ollama, LM Studio, vLLM, or llama.cpp) are automatically billed at `$0.00` and permitted under `compliance.local_only: true`.

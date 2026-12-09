@@ -119,15 +119,18 @@ type EvalRunRecord struct {
 }
 
 type RuntimeSettings struct {
-	DefaultProvider string  `json:"default_provider"`
-	APIBase         string  `json:"api_base"`
-	APIKey          string  `json:"api_key"`
-	APIModel        string  `json:"api_model"`
-	GeminiKey       string  `json:"gemini_key"`
-	AnthropicKey    string  `json:"anthropic_key"`
-	MonthlyCapUSD   float64 `json:"monthly_cap_usd"`
-	AlertWebhookURL string  `json:"alert_webhook_url"`
-	PublicBaseURL   string  `json:"public_base_url"`
+	DefaultProvider         string  `json:"default_provider"`
+	APIBase                 string  `json:"api_base"`
+	APIKey                  string  `json:"api_key"`
+	APIModel                string  `json:"api_model"`
+	FallbackModel           string  `json:"fallback_model"`
+	ReasoningEffort         string  `json:"reasoning_effort"`
+	FallbackReasoningEffort string  `json:"fallback_reasoning_effort"`
+	GeminiKey               string  `json:"gemini_key"`
+	AnthropicKey            string  `json:"anthropic_key"`
+	MonthlyCapUSD           float64 `json:"monthly_cap_usd"`
+	AlertWebhookURL         string  `json:"alert_webhook_url"`
+	PublicBaseURL           string  `json:"public_base_url"`
 }
 
 type Metrics struct {
@@ -393,6 +396,12 @@ func (s *Store) GetSettings(ctx context.Context) (RuntimeSettings, error) {
 			}
 		case "api_model":
 			cfg.APIModel = v
+		case "fallback_model":
+			cfg.FallbackModel = v
+		case "reasoning_effort":
+			cfg.ReasoningEffort = v
+		case "fallback_reasoning_effort":
+			cfg.FallbackReasoningEffort = v
 		case "gemini_key":
 			if plain, err := OpenSecret(v); err == nil {
 				cfg.GeminiKey = plain
@@ -430,8 +439,11 @@ func (s *Store) SaveSettings(ctx context.Context, cfg RuntimeSettings) error {
 		"default_provider":  strings.TrimSpace(cfg.DefaultProvider),
 		"api_base":          strings.TrimSpace(cfg.APIBase),
 		"api_key":           sealedAPI,
-		"api_model":         strings.TrimSpace(cfg.APIModel),
-		"gemini_key":        sealedGem,
+		"api_model":                 strings.TrimSpace(cfg.APIModel),
+		"fallback_model":            strings.TrimSpace(cfg.FallbackModel),
+		"reasoning_effort":          strings.TrimSpace(cfg.ReasoningEffort),
+		"fallback_reasoning_effort": strings.TrimSpace(cfg.FallbackReasoningEffort),
+		"gemini_key":                sealedGem,
 		"anthropic_key":     sealedAnt,
 		"monthly_cap_usd":   strconv.FormatFloat(cfg.MonthlyCapUSD, 'f', -1, 64),
 		"alert_webhook_url": strings.TrimSpace(cfg.AlertWebhookURL),

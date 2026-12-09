@@ -16,10 +16,11 @@ import (
 
 // AnthropicExtractor calls Anthropic's Messages API with native PDF and image vision support.
 type AnthropicExtractor struct {
-	BaseURL string
-	APIKey  string
-	Model   string
-	Client  *http.Client
+	BaseURL         string
+	APIKey          string
+	Model           string
+	ReasoningEffort string
+	Client          *http.Client
 }
 
 func NewAnthropic(baseURL, apiKey, model string) *AnthropicExtractor {
@@ -35,6 +36,30 @@ func NewAnthropic(baseURL, apiKey, model string) *AnthropicExtractor {
 		APIKey:  strings.TrimSpace(apiKey),
 		Model:   strings.TrimSpace(model),
 		Client:  netguard.SafeHTTPClient(60 * time.Second),
+	}
+}
+
+func (a *AnthropicExtractor) WithReasoningEffort(effort string) *AnthropicExtractor {
+	if norm, err := NormalizeReasoningEffort(effort); err == nil {
+		a.ReasoningEffort = norm
+	}
+	return a
+}
+
+func anthropicThinkingBudget(effort string) int {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "minimal":
+		return 1024
+	case "low":
+		return 2048
+	case "medium":
+		return 4096
+	case "high":
+		return 8192
+	case "xhigh":
+		return 16384
+	default:
+		return 0
 	}
 }
 
@@ -80,30 +105,48 @@ func (a *AnthropicExtractor) Extract(ctx context.Context, doc plugin.RawDocument
 	})
 
 	payload := map[string]any{
-		"model":       a.Model,
-		"max_tokens":  4096,
-		"temperature": 0,
-		"system":      sysPrompt,
+		"model":      a.Model,
+		"max_tokens": 4096,
+		"system":     sysPrompt,
 		"messages": []map[string]any{
 			{"role": "user", "content": content},
 		},
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return plugin.ExtractionResult{}, err
+	if budget := anthropicThinkingBudget(a.ReasoningEffort); budget > 0 {
+		payload["thinking"] = map[string]any{
+			"type":          "enabled",
+			"budget_tokens": budget,
+		}
+		payload["max_tokens"] = budget + 4096
+		// Anthropic Messages API requires temperature to be omitted (or 1) when thinking is enabled.
+	} else {
+		payload["temperature"] = 0
 	}
 
 	endpoint := a.BaseURL + "/v1/messages"
-	respBytes, err := doJSONWithRetry(ctx, a.Client, "anthropic", a.APIKey, func(rCtx context.Context) (*http.Request, error) {
-		req, err := http.NewRequestWithContext(rCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+	postAnthropic := func(p map[string]any) ([]byte, error) {
+		body, err := json.Marshal(p)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("x-api-key", a.APIKey)
-		req.Header.Set("anthropic-version", "2023-06-01")
-		return req, nil
-	})
+		return doJSONWithRetry(ctx, a.Client, "anthropic", a.APIKey, func(rCtx context.Context) (*http.Request, error) {
+			req, err := http.NewRequestWithContext(rCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("x-api-key", a.APIKey)
+			req.Header.Set("anthropic-version", "2023-06-01")
+			return req, nil
+		})
+	}
+	respBytes, err := postAnthropic(payload)
+	if err != nil && payload["thinking"] != nil && isUnsupportedReasoningErr(err) {
+		delete(payload, "thinking")
+		payload["max_tokens"] = 4096
+		payload["temperature"] = 0
+		respBytes, err = postAnthropic(payload)
+	}
 	if err != nil {
 		return plugin.ExtractionResult{}, err
 	}

@@ -15,9 +15,7 @@ source:
   accept: [".pdf", ".png", ".jpg", ".jpeg", ".xml", ".ofd"]
 
 extractor:
-  provider: auto
-  model: gemini-3.5-flash-lite
-  fallback_model: gemini-3.8-flash
+  provider: auto # Uses your Studio Settings / .env model choice (or set model, fallback_model, reasoning_effort here)
   use_vendor_memory: true
   memory_key_field: seller_name
   instructions: "Extract the China Digital VAT Fapiao (数电发票) 20-digit invoice number, issue date (YYYY-MM-DD), seller and buyer names and 18-character Unified Social Credit Codes (USCC / 统一社会信用代码), invoice type, subtotal (金额合计), VAT tax amount (税额合计), grand total (价税合计), and line items."

@@ -15,9 +15,7 @@ source:
   accept: [".pdf", ".png", ".jpg", ".jpeg"]
 
 extractor:
-  provider: auto
-  model: gemini-3.5-flash-lite
-  fallback_model: gemini-3.8-flash
+  provider: auto # Uses your Studio Settings / .env model choice (or set model, fallback_model, reasoning_effort here)
   use_vendor_memory: true
   memory_key_field: subcontractor_name
   instructions: "Extract the subcontractor progress claim / interim payment certificate totals: original contract sum, approved variation orders, cumulative work done, previous certified amount, retention deduction, net current claim, and BOQ line breakdown."

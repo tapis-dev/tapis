@@ -49,16 +49,20 @@ curl http://127.0.0.1:8080/api/v1/providers
 
 ---
 
-## Curated Current Models & Two-Tier Cost Escalation
+## Curated Reference Models, Effort Control & Two-Tier Cost Escalation
 
-Tapis supports automatic `fallback_model` escalation: extract fast and cheaply first, and only escalate to a stronger reasoning model if deterministic math, regex, or CEL checks fail (or confidence falls below `routing.min_confidence`).
+Tapis never locks you into a model allowlist: **you own the API bill, so any model ID you specify in Studio Settings, `TAPIS_MODEL` / `TAPIS_FALLBACK_MODEL`, or pipeline YAML is forwarded verbatim to your provider endpoint.** All 28 embedded templates default to `provider: auto` with no hardcoded model names so they immediately honor your chosen provider and model.
+
+- **Optional Reasoning / Thinking Effort (`reasoning_effort`, `fallback_reasoning_effort`)**: Defaults to `auto` (provider default). Set `none`, `minimal`, `low`, `medium`, `high`, or `xhigh` in Studio Settings, `.env` (`TAPIS_REASONING_EFFORT` / `TAPIS_FALLBACK_REASONING_EFFORT`), or pipeline YAML. Tapis translates it automatically across OpenAI-compatible `reasoning_effort`, Gemini `thinkingConfig` (`thinkingLevel` / `thinkingBudget: 0`), and Anthropic `thinking.budget_tokens` (and auto-strips the field if a custom or legacy model rejects it).
+- **Single-Pass Budget Control (`fallback_model: none`)**: Escalate failed extractions to a stronger `fallback_model` (optionally with a higher `fallback_reasoning_effort`), leave `fallback_model` blank to self-correct once on the same model, or set `fallback_model: none` (`off`) to disable automatic second-pass API calls completely.
 
 ### Google Gemini (`provider: gemini`)
-- `gemini-3.5-flash-lite` (fast, ultra-low-cost workhorse: `$0.30 / $2.50` per 1M tokens)
-- `gemini-3.8-flash` (recommended primary stable Flash model: `$0.75 / $3.75` per 1M tokens)
-- `gemini-3.6-flash` (balanced stable Flash)
-- `gemini-3.1-pro-preview` (heavy reasoning escalation for dense contracts & compliance packets)
-- Note: Legacy `gemini-2.5-flash` / `gemini-2.5-pro` models were deprecated effective December 1, 2026; Tapis defaults and all 28 embedded templates use the active Gemini 3.5 / 3.8 series.
+- `gemini-3.5-flash-lite` (fast, ultra-low-cost native-PDF workhorse, Free Tier eligible: `$0.30 / $2.50` per 1M tokens)
+- `gemini-3.8-flash` (high-intelligence Flash with `low`/`medium`/`high` thinking levels: `$0.75 / $3.75` per 1M tokens)
+- `gemini-3.6-flash` (stable previous-increment Flash, Free Tier eligible)
+- `gemini-4-hydrogen` (next-gen Gemini 4 balanced tier, Free Tier eligible: `$1.50 / $7.50` per 1M tokens)
+- `gemini-4-neon` / `gemini-4-carbon` (Gemini 4 flagship reasoning tiers for dense contracts & compliance packets, Paid Tier: `$3 / $15` and `$4 / $20` per 1M tokens)
+- Any other live Google AI Studio model (such as `gemma-4-*` or fine-tuned models) can also be typed directly.
 
 ### Anthropic Claude (`provider: anthropic`)
 - `claude-haiku-5-5` (fast, cost-efficient high-volume tier)

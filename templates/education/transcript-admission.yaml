@@ -15,9 +15,7 @@ source:
   accept: [".pdf", ".png", ".jpg", ".jpeg", ".docx", ".xlsx"]
 
 extractor:
-  provider: auto
-  model: gemini-3.5-flash-lite
-  fallback_model: gemini-3.8-flash
+  provider: auto # Uses your Studio Settings / .env model choice (or set model, fallback_model, reasoning_effort here)
   use_vendor_memory: true
   memory_key_field: institution_name
   instructions: "Extract the academic transcript header, student details, term/graduation date, GPA and GPA scale, total credits earned, and every completed course row with course_code, title, credits, and letter grade."

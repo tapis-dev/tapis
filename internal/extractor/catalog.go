@@ -86,10 +86,12 @@ var providerCatalog = []ProviderSpec{
 		DocsURL:        "https://ai.google.dev/gemini-api/docs/models",
 		Description:    "Native PDF and multimodal image extraction with 1M context and thinking-part filtering.",
 		Models: []ModelSpec{
-			{ID: "gemini-3.5-flash-lite", Label: "Gemini 3.5 Flash-Lite (Best Value)", Tier: "recommended", InputPer1M: 0.30, OutputPer1M: 2.50, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Best price-performance stable Flash-Lite tier; escalates cleanly to gemini-3.8-flash via fallback_model."},
-			{ID: "gemini-3.8-flash", Label: "Gemini 3.8 Flash", Tier: "fast", InputPer1M: 0.75, OutputPer1M: 3.75, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Primary high-intelligence stable Flash model for complex invoices, tables, and multilingual documents."},
-			{ID: "gemini-3.6-flash", Label: "Gemini 3.6 Flash", Tier: "fast", InputPer1M: 0.50, OutputPer1M: 3.00, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Balanced previous-increment stable Flash release."},
-			{ID: "gemini-3.1-pro-preview", Label: "Gemini 3.1 Pro", Tier: "flagship", InputPer1M: 2.00, OutputPer1M: 12.00, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Deep reasoning escalation model for dense contracts and multi-page compliance packets."},
+			{ID: "gemini-3.5-flash-lite", Label: "Gemini 3.5 Flash-Lite (Best Value)", Tier: "recommended", InputPer1M: 0.30, OutputPer1M: 2.50, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Fastest value native-PDF tier (Free Tier eligible); pairs cleanly with a stronger fallback_model."},
+			{ID: "gemini-3.8-flash", Label: "Gemini 3.8 Flash", Tier: "fast", InputPer1M: 0.75, OutputPer1M: 3.75, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "High-intelligence Flash model with thinking levels (low/medium/high) for complex tables and multilingual PDFs."},
+			{ID: "gemini-3.6-flash", Label: "Gemini 3.6 Flash", Tier: "fast", InputPer1M: 0.75, OutputPer1M: 3.75, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Stable previous-increment Flash release (Free Tier eligible)."},
+			{ID: "gemini-4-hydrogen", Label: "Gemini 4 Hydrogen", Tier: "fast", InputPer1M: 1.50, OutputPer1M: 7.50, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Next-gen Gemini 4 balanced model (Free Tier eligible) supporting low/medium/high/xhigh reasoning effort."},
+			{ID: "gemini-4-neon", Label: "Gemini 4 Neon", Tier: "flagship", InputPer1M: 3.00, OutputPer1M: 15.00, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "High-capability Gemini 4 reasoning tier for dense contracts and multi-page BOQs (Paid Tier)."},
+			{ID: "gemini-4-carbon", Label: "Gemini 4 Carbon", Tier: "flagship", InputPer1M: 4.00, OutputPer1M: 20.00, ContextWindow: 1048576, NativePDF: true, Vision: true, Notes: "Frontier Gemini 4 reasoning model for maximum extraction accuracy on complex compliance packets (Paid Tier)."},
 		},
 	},
 	{

@@ -33,6 +33,9 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
   const [defaultProvider, setDefaultProvider] = useState<string>("auto");
   const [apiBase, setApiBase] = useState<string>("");
   const [apiModel, setApiModel] = useState<string>("");
+  const [fallbackModel, setFallbackModel] = useState<string>("");
+  const [reasoningEffort, setReasoningEffort] = useState<string>("");
+  const [fallbackReasoningEffort, setFallbackReasoningEffort] = useState<string>("");
   const [apiKey, setApiKey] = useState<string>("");
   const [geminiKey, setGeminiKey] = useState<string>("");
   const [anthropicKey, setAnthropicKey] = useState<string>("");
@@ -50,6 +53,9 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
     prov: useId(),
     base: useId(),
     model: useId(),
+    fallbackModel: useId(),
+    effort: useId(),
+    fallbackEffort: useId(),
     key: useId(),
     gem: useId(),
     ant: useId(),
@@ -72,6 +78,9 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
       setDefaultProvider(s.default_provider || "auto");
       setApiBase(s.api_base || "");
       setApiModel(s.api_model || "");
+      setFallbackModel(s.fallback_model || "");
+      setReasoningEffort(s.reasoning_effort || "");
+      setFallbackReasoningEffort(s.fallback_reasoning_effort || "");
       setMonthlyCap(String(s.monthly_cap_usd || 0));
       setAlertWebhookURL(s.alert_webhook_url || "");
       setPublicBaseURL(s.public_base_url || "");
@@ -173,6 +182,9 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
           default_provider: defaultProvider,
           api_base: apiBase.trim(),
           api_model: apiModel.trim(),
+          fallback_model: fallbackModel.trim(),
+          reasoning_effort: reasoningEffort,
+          fallback_reasoning_effort: fallbackReasoningEffort,
           api_key: apiKey,
           gemini_key: geminiKey,
           anthropic_key: anthropicKey,
@@ -210,7 +222,11 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ provider: defaultProvider, model: apiModel }),
+          body: JSON.stringify({
+            provider: defaultProvider,
+            model: apiModel,
+            reasoning_effort: reasoningEffort,
+          }),
         }
       );
       if (res.ok && res.data?.ok) {
@@ -428,6 +444,63 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                     </option>
                   ))}
                 </datalist>
+              </div>
+
+              <div className="field-card">
+                <div className="field-head">
+                  <label htmlFor={ids.fallbackModel}>{t.fallbackModelLabel}</label>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${fallbackModel.trim().toLowerCase() === "none" ? "btn-ink" : "btn-ghost"}`}
+                    onClick={() => setFallbackModel(fallbackModel.trim().toLowerCase() === "none" ? "" : "none")}
+                  >
+                    {t.disableFallbackBtn}
+                  </button>
+                </div>
+                <input
+                  id={ids.fallbackModel}
+                  type="text"
+                  list={`${ids.model}-list`}
+                  placeholder={t.fallbackModelPlaceholder}
+                  value={fallbackModel}
+                  onChange={(e) => setFallbackModel(e.target.value)}
+                />
+              </div>
+
+              <div className="field-card">
+                <label htmlFor={ids.effort}>{t.reasoningEffortLabel}</label>
+                <select
+                  id={ids.effort}
+                  className="pipeline-select"
+                  value={reasoningEffort}
+                  onChange={(e) => setReasoningEffort(e.target.value)}
+                >
+                  <option value="">{t.effortAuto}</option>
+                  <option value="none">{t.effortNone}</option>
+                  <option value="minimal">{t.effortMinimal}</option>
+                  <option value="low">{t.effortLow}</option>
+                  <option value="medium">{t.effortMedium}</option>
+                  <option value="high">{t.effortHigh}</option>
+                  <option value="xhigh">{t.effortXHigh}</option>
+                </select>
+              </div>
+
+              <div className="field-card">
+                <label htmlFor={ids.fallbackEffort}>{t.fallbackEffortLabel}</label>
+                <select
+                  id={ids.fallbackEffort}
+                  className="pipeline-select"
+                  value={fallbackReasoningEffort}
+                  onChange={(e) => setFallbackReasoningEffort(e.target.value)}
+                >
+                  <option value="">{t.effortSameAsPrimary}</option>
+                  <option value="none">{t.effortNone}</option>
+                  <option value="minimal">{t.effortMinimal}</option>
+                  <option value="low">{t.effortLow}</option>
+                  <option value="medium">{t.effortMedium}</option>
+                  <option value="high">{t.effortHigh}</option>
+                  <option value="xhigh">{t.effortXHigh}</option>
+                </select>
               </div>
 
               <div className="field-card">

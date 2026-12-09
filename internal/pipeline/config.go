@@ -71,12 +71,16 @@ type SourceConfig struct {
 }
 
 type ExtractorConfig struct {
-	Provider        string `yaml:"provider" json:"provider"` // auto | demo | openai_compat | gemini | anthropic
-	Model           string `yaml:"model" json:"model"`
-	FallbackModel   string `yaml:"fallback_model,omitempty" json:"fallback_model,omitempty"`
-	UseVendorMemory bool   `yaml:"use_vendor_memory" json:"use_vendor_memory"`
-	MemoryKeyField  string `yaml:"memory_key_field,omitempty" json:"memory_key_field,omitempty"`
-	Instructions    string `yaml:"instructions,omitempty" json:"instructions,omitempty"`
+	Provider                string `yaml:"provider" json:"provider"` // auto | demo | openai_compat | gemini | anthropic | <preset>
+	Model                   string `yaml:"model,omitempty" json:"model,omitempty"`
+	FallbackModel           string `yaml:"fallback_model,omitempty" json:"fallback_model,omitempty"` // model ID, or "none"/"off" to disable escalation
+	ReasoningEffort         string `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"` // auto | none | minimal | low | medium | high | xhigh
+	FallbackReasoningEffort string `yaml:"fallback_reasoning_effort,omitempty" json:"fallback_reasoning_effort,omitempty"`
+	BaseURL                 string `yaml:"base_url,omitempty" json:"base_url,omitempty"`
+	APIKeyEnv               string `yaml:"api_key_env,omitempty" json:"api_key_env,omitempty"`
+	UseVendorMemory         bool   `yaml:"use_vendor_memory" json:"use_vendor_memory"`
+	MemoryKeyField          string `yaml:"memory_key_field,omitempty" json:"memory_key_field,omitempty"`
+	Instructions            string `yaml:"instructions,omitempty" json:"instructions,omitempty"`
 }
 
 type FieldSpec struct {
@@ -231,10 +235,11 @@ func (c *Config) applyDefaults() {
 	} else {
 		c.Extractor.Provider = extractor.CanonicalProviderID(c.Extractor.Provider)
 	}
-	if strings.TrimSpace(c.Extractor.Model) == "" && c.Extractor.Provider != "auto" {
-		if spec, ok := extractor.LookupProvider(c.Extractor.Provider); ok {
-			c.Extractor.Model = spec.DefaultModel
-		}
+	if norm, err := extractor.NormalizeReasoningEffort(c.Extractor.ReasoningEffort); err == nil {
+		c.Extractor.ReasoningEffort = norm
+	}
+	if norm, err := extractor.NormalizeReasoningEffort(c.Extractor.FallbackReasoningEffort); err == nil {
+		c.Extractor.FallbackReasoningEffort = norm
 	}
 	if c.Routing.MinConfidence <= 0 {
 		c.Routing.MinConfidence = 0.90
@@ -328,6 +333,18 @@ func (c *Config) Validate() error {
 	}
 	if !extractor.IsSupportedProvider(c.Extractor.Provider) {
 		return fmt.Errorf("unsupported extractor provider %q (run `tapis providers` to list supported providers)", c.Extractor.Provider)
+	}
+	if _, err := extractor.NormalizeReasoningEffort(c.Extractor.ReasoningEffort); err != nil {
+		return fmt.Errorf("extractor.%v", err)
+	}
+	if _, err := extractor.NormalizeReasoningEffort(c.Extractor.FallbackReasoningEffort); err != nil {
+		return fmt.Errorf("extractor.fallback_%v", err)
+	}
+	if base := strings.TrimSpace(c.Extractor.BaseURL); base != "" {
+		low := strings.ToLower(base)
+		if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
+			return fmt.Errorf("extractor.base_url %q must start with http:// or https://", base)
+		}
 	}
 	if mk := strings.TrimSpace(c.Extractor.MemoryKeyField); mk != "" {
 		if _, exists := c.Schema[mk]; !exists {

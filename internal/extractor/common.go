@@ -27,6 +27,61 @@ const (
 	maxRetryAfterWait      = 10 * time.Second
 )
 
+// NormalizeReasoningEffort validates and canonicalizes an optional reasoning effort setting.
+// Empty or "auto" means "do not send an explicit reasoning parameter; let the provider/model decide."
+// "off" is accepted as an alias for "none".
+func NormalizeReasoningEffort(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "", "auto":
+		return "", nil
+	case "off", "none":
+		return "none", nil
+	case "minimal", "low", "medium", "high", "xhigh":
+		return v, nil
+	default:
+		return "", fmt.Errorf("unsupported reasoning_effort %q (use auto, none, minimal, low, medium, high, or xhigh)", raw)
+	}
+}
+
+// IsFallbackDisabled returns true when the user explicitly disables automatic Moat 2
+// second-pass escalation/self-correction to keep extraction strictly single-pass.
+func IsFallbackDisabled(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "none", "off", "false", "disabled":
+		return true
+	default:
+		return false
+	}
+}
+
+func isUnsupportedReasoningErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	hasField := strings.Contains(msg, "reasoning_effort") ||
+		strings.Contains(msg, "thinkingconfig") ||
+		strings.Contains(msg, "thinking_config") ||
+		strings.Contains(msg, "thinkinglevel") ||
+		strings.Contains(msg, "thinking_level") ||
+		strings.Contains(msg, "thinkingbudget") ||
+		strings.Contains(msg, "thinking_budget") ||
+		strings.Contains(msg, "budget_tokens") ||
+		strings.Contains(msg, "thinking")
+	if !hasField {
+		return false
+	}
+	return strings.Contains(msg, "status 400") ||
+		strings.Contains(msg, "status 422") ||
+		strings.Contains(msg, "unsupported") ||
+		strings.Contains(msg, "not support") ||
+		strings.Contains(msg, "unknown") ||
+		strings.Contains(msg, "invalid") ||
+		strings.Contains(msg, "unrecognized") ||
+		strings.Contains(msg, "extra_forbidden")
+}
+
 func buildSystemPrompt(schema map[string]any, hints []plugin.CorrectionHint) string {
 	instructions := ""
 	cleanSchema := make(map[string]any, len(schema))

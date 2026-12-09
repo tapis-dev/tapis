@@ -18,10 +18,11 @@ import (
 // GeminiExtractor calls Google's Generative Language REST API with native multimodal
 // support for PDFs, PNG/JPEG/WebP images, and text documents.
 type GeminiExtractor struct {
-	BaseURL string
-	APIKey  string
-	Model   string
-	Client  *http.Client
+	BaseURL         string
+	APIKey          string
+	Model           string
+	ReasoningEffort string
+	Client          *http.Client
 }
 
 func NewGemini(baseURL, apiKey, model string) *GeminiExtractor {
@@ -38,6 +39,13 @@ func NewGemini(baseURL, apiKey, model string) *GeminiExtractor {
 		Model:   strings.TrimSpace(model),
 		Client:  netguard.SafeHTTPClient(60 * time.Second),
 	}
+}
+
+func (g *GeminiExtractor) WithReasoningEffort(effort string) *GeminiExtractor {
+	if norm, err := NormalizeReasoningEffort(effort); err == nil {
+		g.ReasoningEffort = norm
+	}
+	return g
 }
 
 func (g *GeminiExtractor) Name() string { return "gemini" }
@@ -64,6 +72,17 @@ func (g *GeminiExtractor) Extract(ctx context.Context, doc plugin.RawDocument, s
 		parts = append(parts, map[string]any{"text": WrapUntrustedDocument(doc.Filename, prepared.FormatLabel, prepared.Text)})
 	}
 
+	genCfg := map[string]any{
+		"temperature":      0,
+		"responseMimeType": "application/json",
+	}
+	if effort := strings.ToLower(strings.TrimSpace(g.ReasoningEffort)); effort != "" {
+		if effort == "none" {
+			genCfg["thinkingConfig"] = map[string]any{"thinkingBudget": 0}
+		} else {
+			genCfg["thinkingConfig"] = map[string]any{"thinkingLevel": effort}
+		}
+	}
 	payload := map[string]any{
 		"system_instruction": map[string]any{
 			"parts": []map[string]any{{"text": sysPrompt}},
@@ -71,28 +90,33 @@ func (g *GeminiExtractor) Extract(ctx context.Context, doc plugin.RawDocument, s
 		"contents": []map[string]any{
 			{"role": "user", "parts": parts},
 		},
-		"generationConfig": map[string]any{
-			"temperature":      0,
-			"responseMimeType": "application/json",
-		},
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return plugin.ExtractionResult{}, err
+		"generationConfig": genCfg,
 	}
 
 	endpoint := fmt.Sprintf("%s/models/%s:generateContent", g.BaseURL, url.PathEscape(g.Model))
-	respBytes, err := doJSONWithRetry(ctx, g.Client, "gemini", g.APIKey, func(rCtx context.Context) (*http.Request, error) {
-		req, err := http.NewRequestWithContext(rCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+	postGemini := func(p map[string]any) ([]byte, error) {
+		body, err := json.Marshal(p)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Content-Type", "application/json")
-		if g.APIKey != "" {
-			req.Header.Set("x-goog-api-key", g.APIKey)
-		}
-		return req, nil
-	})
+		return doJSONWithRetry(ctx, g.Client, "gemini", g.APIKey, func(rCtx context.Context) (*http.Request, error) {
+			req, err := http.NewRequestWithContext(rCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Content-Type", "application/json")
+			if g.APIKey != "" {
+				req.Header.Set("x-goog-api-key", g.APIKey)
+			}
+			return req, nil
+		})
+	}
+	respBytes, err := postGemini(payload)
+	if err != nil && genCfg["thinkingConfig"] != nil && isUnsupportedReasoningErr(err) {
+		// Auto-recover if the selected Gemini/Gemma model rejects thinkingConfig or a specific level.
+		delete(genCfg, "thinkingConfig")
+		respBytes, err = postGemini(payload)
+	}
 	if err != nil {
 		return plugin.ExtractionResult{}, err
 	}

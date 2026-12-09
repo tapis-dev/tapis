@@ -110,10 +110,34 @@
           ],
           "default": "auto"
         },
-        "model": { "type": "string" },
+        "model": {
+          "type": "string",
+          "description": "Optional model ID override for this pipeline. Omit to inherit the user's configured Studio Settings or TAPIS_MODEL."
+        },
         "fallback_model": {
           "type": "string",
-          "description": "Optional stronger VLM model to escalate once when primary extraction fails validation or confidence."
+          "description": "Optional stronger VLM model to escalate once when primary extraction fails validation or confidence, or 'none'/'off' to disable automatic second-pass escalation."
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": ["auto", "none", "off", "minimal", "low", "medium", "high", "xhigh"],
+          "default": "auto",
+          "description": "Optional reasoning/thinking depth forwarded to the provider (OpenAI reasoning_effort, Gemini thinkingLevel, Anthropic thinking budget). Defaults to 'auto' (provider default)."
+        },
+        "fallback_reasoning_effort": {
+          "type": "string",
+          "enum": ["auto", "none", "off", "minimal", "low", "medium", "high", "xhigh"],
+          "default": "auto",
+          "description": "Optional reasoning/thinking depth used exclusively during the Moat 2 self-correction/fallback pass."
+        },
+        "base_url": {
+          "type": "string",
+          "pattern": "^https?://",
+          "description": "Optional pipeline-specific API base URL override (e.g. route one sensitive pipeline to localhost Ollama/vLLM while others use cloud APIs)."
+        },
+        "api_key_env": {
+          "type": "string",
+          "description": "Optional environment variable name holding a pipeline-specific API key."
         },
         "use_vendor_memory": {
           "type": "boolean",

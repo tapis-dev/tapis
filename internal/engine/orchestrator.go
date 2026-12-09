@@ -34,15 +34,18 @@ import (
 
 // Options configures the Tapis orchestrator runtime.
 type Options struct {
-	DataDir         string
-	Blobs           store.BlobStore // optional; defaults to store.NewLocalBlobStore(DataDir)
-	APIBase         string
-	APIKey          string
-	APIModel        string
-	GeminiKey       string
-	AnthropicKey    string
-	AlertWebhookURL string
-	PublicBaseURL   string
+	DataDir                 string
+	Blobs                   store.BlobStore // optional; defaults to store.NewLocalBlobStore(DataDir)
+	APIBase                 string
+	APIKey                  string
+	APIModel                string
+	FallbackModel           string
+	ReasoningEffort         string
+	FallbackReasoningEffort string
+	GeminiKey               string
+	AnthropicKey            string
+	AlertWebhookURL         string
+	PublicBaseURL           string
 }
 
 // DocumentDetail bundles a document with its latest extraction and pipeline schema.
@@ -188,103 +191,152 @@ func (e *Engine) ListPipelines() []*pipeline.Config {
 	return out
 }
 
+// ExtractorSelectOptions gives callers fine-grained control over provider, model,
+// and reasoning effort without ever silently hijacking an explicitly chosen user model.
+type ExtractorSelectOptions struct {
+	Provider        string
+	Model           string
+	ReasoningEffort string
+	IsFallback      bool
+	// ModelFromTemplate marks a model string inherited from a pipeline YAML with provider=auto
+	// so cross-provider safety mapping applies only to inherited template defaults and never
+	// overrides a model explicitly selected by the user.
+	ModelFromTemplate bool
+}
+
 // SelectExtractor resolves the active ExtractorPlugin honoring persisted runtime BYOK settings,
 // provider presets (OpenAI, OpenRouter, Mistral, DashScope/Qwen, DeepSeek, xAI, Groq, Ollama, LM Studio, vLLM),
 // and environment credentials.
 func (e *Engine) SelectExtractor(ctx context.Context, cfg *pipeline.Config, overrideProvider, overrideModel string) (plugin.ExtractorPlugin, string) {
+	return e.SelectExtractorWithOptions(ctx, cfg, ExtractorSelectOptions{
+		Provider: overrideProvider,
+		Model:    overrideModel,
+	})
+}
+
+func (e *Engine) SelectExtractorWithOptions(ctx context.Context, cfg *pipeline.Config, sel ExtractorSelectOptions) (plugin.ExtractorPlugin, string) {
 	rt, _ := e.store.GetSettings(ctx)
 
-	provider := extractor.CanonicalProviderID(firstNonEmpty(overrideProvider, cfg.Extractor.Provider))
+	var cfgProv, cfgModel, cfgBase, cfgKeyEnv, cfgEffort, cfgFallbackEffort string
+	if cfg != nil {
+		cfgProv = strings.TrimSpace(cfg.Extractor.Provider)
+		cfgModel = strings.TrimSpace(cfg.Extractor.Model)
+		cfgBase = strings.TrimSpace(cfg.Extractor.BaseURL)
+		cfgKeyEnv = strings.TrimSpace(cfg.Extractor.APIKeyEnv)
+		cfgEffort = strings.TrimSpace(cfg.Extractor.ReasoningEffort)
+		cfgFallbackEffort = strings.TrimSpace(cfg.Extractor.FallbackReasoningEffort)
+	}
+
+	provider := extractor.CanonicalProviderID(firstNonEmpty(sel.Provider, cfgProv))
 	if (provider == "" || provider == "auto") && strings.TrimSpace(rt.DefaultProvider) != "" {
 		provider = extractor.CanonicalProviderID(rt.DefaultProvider)
 	}
-	model := firstNonEmpty(overrideModel, rt.APIModel, e.opts.APIModel, cfg.Extractor.Model)
-	apiBase := firstNonEmpty(rt.APIBase, e.opts.APIBase)
-	apiKey := firstNonEmpty(rt.APIKey, e.opts.APIKey)
-	geminiKey := firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY"), apiKey)
-	anthropicKey := firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY"), apiKey)
+
+	// Determine whether the chosen model was explicitly specified by the user (settings, env,
+	// request override, or a pipeline YAML that explicitly pinned its provider+model).
+	// Explicitly chosen models are passed verbatim to the provider API and never hijacked.
+	pipelinePinnedProvider := cfgProv != "" && !strings.EqualFold(cfgProv, "auto")
+	explicitModel := ""
+	inheritedTemplateModel := ""
+	if strings.TrimSpace(sel.Model) != "" {
+		if sel.ModelFromTemplate {
+			inheritedTemplateModel = strings.TrimSpace(sel.Model)
+		} else {
+			explicitModel = strings.TrimSpace(sel.Model)
+		}
+	} else if pipelinePinnedProvider && cfgModel != "" {
+		explicitModel = cfgModel
+	} else if u := firstNonEmpty(rt.APIModel, e.opts.APIModel); u != "" {
+		explicitModel = u
+	} else if cfgModel != "" {
+		inheritedTemplateModel = cfgModel
+	}
+
+	resolveModelFor := func(providerID, defaultModel, fallbackDefault string) string {
+		if explicitModel != "" {
+			return explicitModel
+		}
+		if inheritedTemplateModel != "" && !isForeignModelForProvider(providerID, inheritedTemplateModel) {
+			return inheritedTemplateModel
+		}
+		if sel.IsFallback && fallbackDefault != "" {
+			return fallbackDefault
+		}
+		return defaultModel
+	}
+
+	effort := strings.TrimSpace(sel.ReasoningEffort)
+	if effort == "" {
+		if sel.IsFallback {
+			effort = firstNonEmpty(cfgFallbackEffort, rt.FallbackReasoningEffort, e.opts.FallbackReasoningEffort, cfgEffort, rt.ReasoningEffort, e.opts.ReasoningEffort)
+		} else {
+			effort = firstNonEmpty(cfgEffort, rt.ReasoningEffort, e.opts.ReasoningEffort)
+		}
+	}
+	if norm, err := extractor.NormalizeReasoningEffort(effort); err == nil {
+		effort = norm
+	} else {
+		effort = ""
+	}
+
+	pipelineKey := ""
+	if cfgKeyEnv != "" {
+		pipelineKey = strings.TrimSpace(os.Getenv(cfgKeyEnv))
+	}
+	apiBase := firstNonEmpty(cfgBase, rt.APIBase, e.opts.APIBase)
+	apiKey := firstNonEmpty(pipelineKey, rt.APIKey, e.opts.APIKey)
+	geminiKey := firstNonEmpty(pipelineKey, rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY"), apiKey)
+	anthropicKey := firstNonEmpty(pipelineKey, rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY"), apiKey)
 
 	if spec, ok := extractor.LookupProvider(provider); ok {
 		switch spec.Protocol {
 		case "demo":
 			return extractor.NewDemo(), "tapis-demo-v1"
 		case "gemini":
-			if model == "" || isForeignModelForProvider(spec.ID, model) {
-				if overrideModel != "" && spec.FallbackModel != "" {
-					model = spec.FallbackModel
-				} else {
-					model = spec.DefaultModel
-				}
-			}
-			return extractor.NewGemini(apiBase, geminiKey, model), model
+			model := resolveModelFor(spec.ID, spec.DefaultModel, spec.FallbackModel)
+			return extractor.NewGemini(apiBase, geminiKey, model).WithReasoningEffort(effort), model
 		case "anthropic":
-			if model == "" || isForeignModelForProvider(spec.ID, model) {
-				if overrideModel != "" && spec.FallbackModel != "" {
-					model = spec.FallbackModel
-				} else {
-					model = spec.DefaultModel
-				}
-			}
-			return extractor.NewAnthropic(apiBase, anthropicKey, model), model
+			model := resolveModelFor(spec.ID, spec.DefaultModel, spec.FallbackModel)
+			return extractor.NewAnthropic(apiBase, anthropicKey, model).WithReasoningEffort(effort), model
 		default: // openai_compat and all curated presets (openai, deepseek, openrouter, mistral, dashscope, ollama, etc.)
 			resolvedBase := firstNonEmpty(apiBase, spec.DefaultBaseURL)
 			envKeyVal := ""
 			if spec.EnvKey != "" {
 				envKeyVal = os.Getenv(spec.EnvKey)
 			}
-			resolvedKey := firstNonEmpty(apiKey, envKeyVal)
+			resolvedKey := firstNonEmpty(pipelineKey, apiKey, envKeyVal)
 			effectiveSpec := spec
 			if effectiveSpec.ID == "openai_compat" {
 				if inferred, found := inferProviderFromBaseURL(resolvedBase); found {
 					effectiveSpec = inferred
 				}
 			}
-			resolvedModel := model
-			if resolvedModel == "" || isForeignModelForProvider(effectiveSpec.ID, resolvedModel) {
-				if overrideModel != "" && effectiveSpec.FallbackModel != "" {
-					resolvedModel = effectiveSpec.FallbackModel
-				} else {
-					resolvedModel = firstNonEmpty(rt.APIModel, e.opts.APIModel, effectiveSpec.DefaultModel)
-				}
-			}
-			return extractor.NewOpenAICompat(resolvedBase, resolvedKey, resolvedModel), resolvedModel
+			resolvedModel := resolveModelFor(effectiveSpec.ID, effectiveSpec.DefaultModel, effectiveSpec.FallbackModel)
+			return extractor.NewOpenAICompat(resolvedBase, resolvedKey, resolvedModel).WithReasoningEffort(effort), resolvedModel
 		}
 	}
 
 	// "auto": prefer explicitly configured native/Tapis credentials (never silently hijack
 	// unrelated host env vars like OPENAI_API_KEY unless that provider is explicitly selected).
-	if strings.TrimSpace(rt.GeminiKey) != "" || strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
-		gmModel := model
-		if gmModel == "" || isForeignModelForProvider("gemini", gmModel) {
-			if overrideModel != "" {
-				gmModel = "gemini-3.8-flash"
-			} else {
-				gmModel = "gemini-3.5-flash-lite"
-			}
-		}
-		return extractor.NewGemini("", firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), gmModel), gmModel
+	if strings.TrimSpace(pipelineKey) == "" && (strings.TrimSpace(rt.GeminiKey) != "" || strings.TrimSpace(e.opts.GeminiKey) != "" || strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "") {
+		gmModel := resolveModelFor("gemini", "gemini-3.5-flash-lite", "gemini-3.8-flash")
+		return extractor.NewGemini(cfgBase, firstNonEmpty(rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY")), gmModel).WithReasoningEffort(effort), gmModel
 	}
-	if strings.TrimSpace(rt.AnthropicKey) != "" || strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
-		antModel := model
-		if antModel == "" || isForeignModelForProvider("anthropic", antModel) {
-			if overrideModel != "" {
-				antModel = "claude-sonnet-5-5"
-			} else {
-				antModel = "claude-haiku-5-5"
-			}
-		}
-		return extractor.NewAnthropic("", firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), antModel), antModel
+	if strings.TrimSpace(pipelineKey) == "" && (strings.TrimSpace(rt.AnthropicKey) != "" || strings.TrimSpace(e.opts.AnthropicKey) != "" || strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "") {
+		antModel := resolveModelFor("anthropic", "claude-haiku-5-5", "claude-sonnet-5-5")
+		return extractor.NewAnthropic(cfgBase, firstNonEmpty(rt.AnthropicKey, e.opts.AnthropicKey, os.Getenv("ANTHROPIC_API_KEY")), antModel).WithReasoningEffort(effort), antModel
 	}
-	if strings.TrimSpace(apiKey) != "" {
-		oaiModel := firstNonEmpty(model, "gpt-6-luna")
-		if inferred, found := inferProviderFromBaseURL(apiBase); found && isForeignModelForProvider(inferred.ID, oaiModel) {
-			if overrideModel != "" && inferred.FallbackModel != "" {
-				oaiModel = inferred.FallbackModel
-			} else {
-				oaiModel = firstNonEmpty(rt.APIModel, e.opts.APIModel, inferred.DefaultModel)
-			}
+	if strings.TrimSpace(apiKey) != "" || strings.TrimSpace(cfgBase) != "" {
+		effectiveID := "openai_compat"
+		defaultModel := "gpt-6-luna"
+		fallbackDefault := "gpt-6.1-terra"
+		if inferred, found := inferProviderFromBaseURL(apiBase); found {
+			effectiveID = inferred.ID
+			defaultModel = inferred.DefaultModel
+			fallbackDefault = inferred.FallbackModel
 		}
-		return extractor.NewOpenAICompat(apiBase, apiKey, oaiModel), oaiModel
+		oaiModel := resolveModelFor(effectiveID, defaultModel, fallbackDefault)
+		return extractor.NewOpenAICompat(apiBase, apiKey, oaiModel).WithReasoningEffort(effort), oaiModel
 	}
 	return extractor.NewDemo(), "tapis-demo-v1"
 }
@@ -314,7 +366,7 @@ func isForeignModelForProvider(providerID, model string) bool {
 		// Multi-vendor routers and custom OpenAI-compat gateways accept arbitrary model IDs.
 		return false
 	case "gemini":
-		return !strings.HasPrefix(m, "gemini")
+		return !strings.HasPrefix(m, "gemini") && !strings.HasPrefix(m, "gemma") && !strings.HasPrefix(m, "models/")
 	case "anthropic":
 		return !strings.HasPrefix(m, "claude")
 	case "openai", "azure":
@@ -366,7 +418,14 @@ func (e *Engine) selectExtractor(cfg *pipeline.Config, overrideModel string) plu
 
 // SelectExtractorChecked enforces compliance.local_only before allowing any remote cloud VLM call.
 func (e *Engine) SelectExtractorChecked(ctx context.Context, cfg *pipeline.Config, overrideProvider, overrideModel string) (plugin.ExtractorPlugin, string, error) {
-	extPlugin, resolvedModel := e.SelectExtractor(ctx, cfg, overrideProvider, overrideModel)
+	return e.SelectExtractorCheckedWithOptions(ctx, cfg, ExtractorSelectOptions{
+		Provider: overrideProvider,
+		Model:    overrideModel,
+	})
+}
+
+func (e *Engine) SelectExtractorCheckedWithOptions(ctx context.Context, cfg *pipeline.Config, sel ExtractorSelectOptions) (plugin.ExtractorPlugin, string, error) {
+	extPlugin, resolvedModel := e.SelectExtractorWithOptions(ctx, cfg, sel)
 	if cfg != nil && cfg.Compliance.LocalOnly {
 		switch ext := extPlugin.(type) {
 		case *extractor.DemoExtractor:
@@ -516,7 +575,11 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		return cause
 	}
 
-	extPlugin, _, err := e.SelectExtractorChecked(ctx, cfg, "", overrideModel)
+	extPlugin, _, err := e.SelectExtractorCheckedWithOptions(ctx, cfg, ExtractorSelectOptions{
+		Model:             overrideModel,
+		IsFallback:        len(feedbackHints) > 0,
+		ModelFromTemplate: len(feedbackHints) > 0 && overrideModel != "" && overrideModel == strings.TrimSpace(cfg.Extractor.FallbackModel) && strings.EqualFold(strings.TrimSpace(cfg.Extractor.Provider), "auto"),
+	})
 	if err != nil {
 		return nil, failExtraction(err)
 	}
@@ -665,27 +728,44 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	// Deterministic Error-Feedback Self-Correction & Escalation Loop:
 	// Feed exact failed deterministic rules (math, ratio, schema, CEL) back to the VLM for a single
 	// targeted repair pass (escalating to fallback_model when configured, or repairing on the same
-	// model when no fallback is set). Skips poisoned prompt-injection docs, duplicates, and demo mode.
+	// model when no fallback is set). Setting fallback_model to "none"/"off" disables automatic
+	// second-pass calls altogether so users retain full control over API spend.
 	if !autoApprove && attempt == 1 && len(secFlags) == 0 && !isDup && len(feedbackHints) == 0 && extPlugin.Name() != "demo" {
-		repairHints := buildSelfCorrectionHints(valErrs, res.Data)
-		targetModel := strings.TrimSpace(overrideModel)
-		shouldRetry := false
-		if strings.TrimSpace(cfg.Extractor.FallbackModel) != "" && targetModel == "" {
-			targetModel = strings.TrimSpace(cfg.Extractor.FallbackModel)
-			shouldRetry = true
-		} else if len(repairHints) > 0 && !strings.EqualFold(strings.TrimSpace(os.Getenv("TAPIS_DISABLE_SELF_CORRECTION")), "true") {
-			shouldRetry = true
+		rt, _ := e.store.GetSettings(ctx)
+		userFallback := firstNonEmpty(rt.FallbackModel, e.opts.FallbackModel)
+		effectiveFallback := firstNonEmpty(cfg.Extractor.FallbackModel, userFallback)
+		// If user explicitly configured fallback_model in Settings/env (e.g. "none" or a specific model)
+		// and pipeline uses provider=auto, let user's choice take precedence over inherited template defaults.
+		if strings.EqualFold(strings.TrimSpace(cfg.Extractor.Provider), "auto") && userFallback != "" {
+			effectiveFallback = userFallback
 		}
-		if shouldRetry {
-			doc.VendorKey = vendorKey
-			_, resolvedTarget := e.SelectExtractor(ctx, cfg, "", targetModel)
-			e.recordAudit(ctx, cfg.Pipeline, doc.ID, "self_correction_attempted", "system", "system", map[string]any{
-				"from_model":    res.Model,
-				"target_model":  resolvedTarget,
-				"feedback_errs": len(repairHints),
-			})
-			if fbDetail, fbErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, targetModel, repairHints...); fbErr == nil {
-				return fbDetail, nil
+		if !extractor.IsFallbackDisabled(effectiveFallback) {
+			repairHints := buildSelfCorrectionHints(valErrs, res.Data)
+			targetModel := strings.TrimSpace(overrideModel)
+			fromTemplate := false
+			shouldRetry := false
+			if effectiveFallback != "" && targetModel == "" {
+				targetModel = effectiveFallback
+				fromTemplate = strings.EqualFold(strings.TrimSpace(cfg.Extractor.Provider), "auto") && userFallback == "" && effectiveFallback == strings.TrimSpace(cfg.Extractor.FallbackModel)
+				shouldRetry = true
+			} else if len(repairHints) > 0 && !strings.EqualFold(strings.TrimSpace(os.Getenv("TAPIS_DISABLE_SELF_CORRECTION")), "true") {
+				shouldRetry = true
+			}
+			if shouldRetry {
+				doc.VendorKey = vendorKey
+				_, resolvedTarget := e.SelectExtractorWithOptions(ctx, cfg, ExtractorSelectOptions{
+					Model:             targetModel,
+					IsFallback:        true,
+					ModelFromTemplate: fromTemplate,
+				})
+				e.recordAudit(ctx, cfg.Pipeline, doc.ID, "self_correction_attempted", "system", "system", map[string]any{
+					"from_model":    res.Model,
+					"target_model":  resolvedTarget,
+					"feedback_errs": len(repairHints),
+				})
+				if fbDetail, fbErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, targetModel, repairHints...); fbErr == nil {
+					return fbDetail, nil
+				}
 			}
 		}
 	}
@@ -913,8 +993,12 @@ func (e *Engine) Reextract(ctx context.Context, docID, overrideModel string) (*D
 	if prev, err := e.store.GetLatestExtraction(ctx, docID); err == nil {
 		attempt = prev.Attempt + 1
 	}
-	if strings.TrimSpace(overrideModel) == "" && strings.TrimSpace(cfg.Extractor.FallbackModel) != "" {
-		overrideModel = cfg.Extractor.FallbackModel
+	if strings.TrimSpace(overrideModel) == "" {
+		rt, _ := e.store.GetSettings(ctx)
+		fb := firstNonEmpty(rt.FallbackModel, e.opts.FallbackModel, cfg.Extractor.FallbackModel)
+		if !extractor.IsFallbackDisabled(fb) {
+			overrideModel = fb
+		}
 	}
 	return e.processExtraction(ctx, cfg, doc, raw, attempt, overrideModel)
 }

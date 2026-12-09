@@ -142,6 +142,9 @@ export interface RuntimeSettingsView {
   default_provider: string;
   api_base: string;
   api_model: string;
+  fallback_model?: string;
+  reasoning_effort?: string;
+  fallback_reasoning_effort?: string;
   monthly_cap_usd: number;
   monthly_spend_usd: number;
   alert_webhook_url?: string;

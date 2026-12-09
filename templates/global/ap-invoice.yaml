@@ -15,9 +15,7 @@ source:
   accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
 
 extractor:
-  provider: auto
-  model: gemini-3.5-flash-lite
-  fallback_model: gemini-3.8-flash
+  provider: auto # Uses your Studio Settings / .env model choice (or set model, fallback_model, reasoning_effort here)
   use_vendor_memory: true
 
 schema:

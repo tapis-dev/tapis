@@ -15,9 +15,7 @@ source:
   accept: [".pdf", ".png", ".jpg", ".jpeg"]
 
 extractor:
-  provider: auto
-  model: gemini-3.5-flash-lite
-  fallback_model: gemini-3.8-flash
+  provider: auto # Uses your Studio Settings / .env model choice (or set model, fallback_model, reasoning_effort here)
   use_vendor_memory: true
   memory_key_field: landlord_name
   instructions: "Extract the commercial tenancy schedule: landlord, tenant, unit number, lease start/end dates, leased floor area, base monthly rent, service charge, total monthly payable, security deposit, and annual escalation percentage."
