@@ -2,15 +2,11 @@ package sink
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net"
 	"strings"
-	"time"
 
-	mssql "github.com/microsoft/go-mssqldb"
-	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/pathguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
@@ -119,87 +115,77 @@ func (m *MSSQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 	if !safeTableIdent.MatchString(m.Table) {
 		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("invalid mssql table identifier %q", m.Table)
 	}
-	connector, err := mssql.NewConnector(m.DSN)
+	db, poolKey, err := getPooledMSSQL(m.DSN, m.LocalOnly)
 	if err != nil {
-		return plugin.DeliveryResult{
-			SinkType:       m.Name(),
-			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("parse mssql dsn: %w", redactDSNError(err, m.DSN))
-	}
-	connector.Dialer = mssqlSafeDialer{
-		dial: netguard.SafeDialContext(10*time.Second, m.LocalOnly),
-	}
-
-	db := sql.OpenDB(connector)
-	defer db.Close()
-
-	if err := db.PingContext(ctx); err != nil {
-		return plugin.DeliveryResult{
-			SinkType:       m.Name(),
-			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("connect mssql: %w", redactDSNError(err, m.DSN))
+		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, err
 	}
 
 	qParent := "[dbo]." + mssqlIdent(m.Table)
 	extraCols := sortedKeys(m.ColumnMap)
-
-	// 1. Ensure parent table and mapped columns exist before opening DML transaction.
-	colDefs := []string{
-		"[idempotency_key] NVARCHAR(255) NOT NULL PRIMARY KEY",
-		"[pipeline_name] NVARCHAR(191) NOT NULL",
-		"[payload] NVARCHAR(MAX) NOT NULL",
-		"[delivered_at] DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()",
-	}
-	for _, col := range extraCols {
-		colDefs = append(colDefs, mssqlIdent(col)+" NVARCHAR(MAX) NULL")
-	}
-	createParent := fmt.Sprintf(
-		"IF OBJECT_ID(N'dbo.%s', N'U') IS NULL CREATE TABLE %s (%s)",
-		mssqlIdent(m.Table), qParent, strings.Join(colDefs, ", "),
-	)
-	if _, err := db.ExecContext(ctx, createParent); err != nil {
-		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure parent table: %w", err)
-	}
-	for _, col := range extraCols {
-		alter := fmt.Sprintf(
-			"IF COL_LENGTH(N'dbo.%s', N'%s') IS NULL ALTER TABLE %s ADD %s NVARCHAR(MAX) NULL",
-			mssqlIdent(m.Table), col, qParent, mssqlIdent(col),
-		)
-		if _, err := db.ExecContext(ctx, alter); err != nil {
-			return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("evolve parent column %s: %w", col, err)
-		}
-	}
-
 	var childCols []string
 	if m.ChildTable != "" && m.ChildArrayField != "" {
-		qChild := "[dbo]." + mssqlIdent(m.ChildTable)
-		qFK := mssqlIdent(m.ChildForeignKey)
 		childCols = sortedKeys(m.ChildColumns)
-		childDefs := []string{
-			qFK + " NVARCHAR(255) NOT NULL",
-			"[line_index] INT NOT NULL",
+	}
+	ddlKey := schemaCacheKey(poolKey, m.Table, extraCols, m.ChildTable, m.ChildForeignKey, childCols)
+
+	// 1. Ensure parent (+ optional child) tables and mapped columns exist once per schema signature.
+	if !isSchemaReady(ddlKey) {
+		colDefs := []string{
+			"[idempotency_key] NVARCHAR(255) NOT NULL PRIMARY KEY",
+			"[pipeline_name] NVARCHAR(191) NOT NULL",
 			"[payload] NVARCHAR(MAX) NOT NULL",
-			fmt.Sprintf("PRIMARY KEY (%s, [line_index])", qFK),
+			"[delivered_at] DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()",
 		}
-		for _, c := range childCols {
-			childDefs = append(childDefs, mssqlIdent(c)+" NVARCHAR(MAX) NULL")
+		for _, col := range extraCols {
+			colDefs = append(colDefs, mssqlIdent(col)+" NVARCHAR(MAX) NULL")
 		}
-		createChild := fmt.Sprintf(
+		createParent := fmt.Sprintf(
 			"IF OBJECT_ID(N'dbo.%s', N'U') IS NULL CREATE TABLE %s (%s)",
-			mssqlIdent(m.ChildTable), qChild, strings.Join(childDefs, ", "),
+			mssqlIdent(m.Table), qParent, strings.Join(colDefs, ", "),
 		)
-		if _, err := db.ExecContext(ctx, createChild); err != nil {
-			return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure child table: %w", err)
+		if _, err := db.ExecContext(ctx, createParent); err != nil {
+			return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure parent table: %w", redactDSNError(err, m.DSN))
 		}
-		for _, c := range childCols {
+		for _, col := range extraCols {
 			alter := fmt.Sprintf(
 				"IF COL_LENGTH(N'dbo.%s', N'%s') IS NULL ALTER TABLE %s ADD %s NVARCHAR(MAX) NULL",
-				mssqlIdent(m.ChildTable), c, qChild, mssqlIdent(c),
+				mssqlIdent(m.Table), col, qParent, mssqlIdent(col),
 			)
 			if _, err := db.ExecContext(ctx, alter); err != nil {
-				return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("evolve child column %s: %w", c, err)
+				return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("evolve parent column %s: %w", col, err)
 			}
 		}
+
+		if m.ChildTable != "" && m.ChildArrayField != "" {
+			qChild := "[dbo]." + mssqlIdent(m.ChildTable)
+			qFK := mssqlIdent(m.ChildForeignKey)
+			childDefs := []string{
+				qFK + " NVARCHAR(255) NOT NULL",
+				"[line_index] INT NOT NULL",
+				"[payload] NVARCHAR(MAX) NOT NULL",
+				fmt.Sprintf("PRIMARY KEY (%s, [line_index])", qFK),
+			}
+			for _, c := range childCols {
+				childDefs = append(childDefs, mssqlIdent(c)+" NVARCHAR(MAX) NULL")
+			}
+			createChild := fmt.Sprintf(
+				"IF OBJECT_ID(N'dbo.%s', N'U') IS NULL CREATE TABLE %s (%s)",
+				mssqlIdent(m.ChildTable), qChild, strings.Join(childDefs, ", "),
+			)
+			if _, err := db.ExecContext(ctx, createChild); err != nil {
+				return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure child table: %w", err)
+			}
+			for _, c := range childCols {
+				alter := fmt.Sprintf(
+					"IF COL_LENGTH(N'dbo.%s', N'%s') IS NULL ALTER TABLE %s ADD %s NVARCHAR(MAX) NULL",
+					mssqlIdent(m.ChildTable), c, qChild, mssqlIdent(c),
+				)
+				if _, err := db.ExecContext(ctx, alter); err != nil {
+					return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("evolve child column %s: %w", c, err)
+				}
+			}
+		}
+		markSchemaReady(ddlKey)
 	}
 
 	payloadJSON, err := json.Marshal(data)
@@ -249,6 +235,7 @@ func (m *MSSQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		strings.Join(insertVals, ", "),
 	)
 	if _, err := tx.ExecContext(ctx, mergeSQL, args...); err != nil {
+		invalidateSchemaReady(ddlKey)
 		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("merge parent row: %w", err)
 	}
 

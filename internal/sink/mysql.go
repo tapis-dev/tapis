@@ -216,86 +216,65 @@ func (m *MySQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 	if !safeTableIdent.MatchString(m.Table) {
 		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("invalid mysql table identifier %q", m.Table)
 	}
-	ensureMySQLDialersRegistered()
-	connCfg, err := parseMySQLDSN(m.DSN)
+	db, poolKey, err := getPooledMySQL(m.DSN, m.LocalOnly)
 	if err != nil {
-		return plugin.DeliveryResult{
-			SinkType:       m.Name(),
-			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("parse mysql dsn: %w", redactDSNError(err, m.DSN))
-	}
-	// Hard-disable local infile reads and stacked SQL statements regardless of DSN parameters.
-	connCfg.AllowAllFiles = false
-	connCfg.MultiStatements = false
-	if m.LocalOnly {
-		connCfg.Net = mysqlDialNetLocalOnly
-	} else {
-		connCfg.Net = mysqlDialNetAll
-	}
-	if connCfg.Timeout == 0 {
-		connCfg.Timeout = 10 * time.Second
-	}
-	connCfg.ParseTime = true
-
-	connector, err := mysql.NewConnector(connCfg)
-	if err != nil {
-		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("create mysql connector: %w", redactDSNError(err, m.DSN))
-	}
-	db := sql.OpenDB(connector)
-	defer db.Close()
-
-	if err := db.PingContext(ctx); err != nil {
-		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("connect mysql: %w", redactDSNError(err, m.DSN))
+		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, err
 	}
 
 	qParent := mysqlIdent(m.Table)
 	extraCols := sortedKeys(m.ColumnMap)
-
-	// 1. Run DDL before starting the DML transaction (MySQL implicitly commits on DDL).
-	colDefs := []string{
-		"`idempotency_key` VARCHAR(255) NOT NULL PRIMARY KEY",
-		"`pipeline_name` VARCHAR(191) NOT NULL",
-		"`payload` LONGTEXT NOT NULL",
-		"`delivered_at` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)",
-	}
-	for _, col := range extraCols {
-		colDefs = append(colDefs, mysqlIdent(col)+" TEXT NULL")
-	}
-	createParent := fmt.Sprintf(
-		"CREATE TABLE IF NOT EXISTS %s (%s) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
-		qParent, strings.Join(colDefs, ", "),
-	)
-	if _, err := db.ExecContext(ctx, createParent); err != nil {
-		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure parent table: %w", err)
-	}
-	if err := ensureMySQLColumns(ctx, db, m.Table, extraCols); err != nil {
-		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, err
-	}
-
 	var childCols []string
 	if m.ChildTable != "" && m.ChildArrayField != "" {
-		qChild := mysqlIdent(m.ChildTable)
-		qFK := mysqlIdent(m.ChildForeignKey)
 		childCols = sortedKeys(m.ChildColumns)
-		childDefs := []string{
-			qFK + " VARCHAR(255) NOT NULL",
-			"`line_index` INT NOT NULL",
+	}
+	ddlKey := schemaCacheKey(poolKey, m.Table, extraCols, m.ChildTable, m.ChildForeignKey, childCols)
+
+	// 1. Run DDL once per table-schema signature before starting the DML transaction (MySQL implicitly commits on DDL).
+	if !isSchemaReady(ddlKey) {
+		colDefs := []string{
+			"`idempotency_key` VARCHAR(255) NOT NULL PRIMARY KEY",
+			"`pipeline_name` VARCHAR(191) NOT NULL",
 			"`payload` LONGTEXT NOT NULL",
-			fmt.Sprintf("PRIMARY KEY (%s, `line_index`)", qFK),
+			"`delivered_at` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)",
 		}
-		for _, c := range childCols {
-			childDefs = append(childDefs, mysqlIdent(c)+" TEXT NULL")
+		for _, col := range extraCols {
+			colDefs = append(colDefs, mysqlIdent(col)+" TEXT NULL")
 		}
-		createChild := fmt.Sprintf(
+		createParent := fmt.Sprintf(
 			"CREATE TABLE IF NOT EXISTS %s (%s) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
-			qChild, strings.Join(childDefs, ", "),
+			qParent, strings.Join(colDefs, ", "),
 		)
-		if _, err := db.ExecContext(ctx, createChild); err != nil {
-			return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure child table: %w", err)
+		if _, err := db.ExecContext(ctx, createParent); err != nil {
+			return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure parent table: %w", redactDSNError(err, m.DSN))
 		}
-		if err := ensureMySQLColumns(ctx, db, m.ChildTable, childCols); err != nil {
+		if err := ensureMySQLColumns(ctx, db, m.Table, extraCols); err != nil {
 			return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, err
 		}
+
+		if m.ChildTable != "" && m.ChildArrayField != "" {
+			qChild := mysqlIdent(m.ChildTable)
+			qFK := mysqlIdent(m.ChildForeignKey)
+			childDefs := []string{
+				qFK + " VARCHAR(255) NOT NULL",
+				"`line_index` INT NOT NULL",
+				"`payload` LONGTEXT NOT NULL",
+				fmt.Sprintf("PRIMARY KEY (%s, `line_index`)", qFK),
+			}
+			for _, c := range childCols {
+				childDefs = append(childDefs, mysqlIdent(c)+" TEXT NULL")
+			}
+			createChild := fmt.Sprintf(
+				"CREATE TABLE IF NOT EXISTS %s (%s) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+				qChild, strings.Join(childDefs, ", "),
+			)
+			if _, err := db.ExecContext(ctx, createChild); err != nil {
+				return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure child table: %w", err)
+			}
+			if err := ensureMySQLColumns(ctx, db, m.ChildTable, childCols); err != nil {
+				return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, err
+			}
+		}
+		markSchemaReady(ddlKey)
 	}
 
 	payloadJSON, err := json.Marshal(data)
@@ -330,6 +309,7 @@ func (m *MySQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		qParent, strings.Join(insertCols, ", "), strings.Join(placeholders, ", "), strings.Join(updates, ", "),
 	)
 	if _, err := tx.ExecContext(ctx, upsertParent, args...); err != nil {
+		invalidateSchemaReady(ddlKey)
 		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("upsert parent row: %w", err)
 	}
 

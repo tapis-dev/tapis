@@ -21,6 +21,7 @@ type Repository interface {
 	// Runtime Settings & Spend
 	GetSettings(ctx context.Context) (RuntimeSettings, error)
 	SaveSettings(ctx context.Context, cfg RuntimeSettings) error
+	RecordUsage(ctx context.Context, rec UsageRecord) error
 	MonthlySpendUSD(ctx context.Context) (float64, error)
 
 	// Documents & Cross-Document Lookups
@@ -44,12 +45,14 @@ type Repository interface {
 	SaveCorrection(ctx context.Context, rec CorrectionRecord) error
 	UpsertCorrection(ctx context.Context, rec CorrectionRecord) error
 	ListVendorHints(ctx context.Context, pipelineName, vendorKey string, limit int) ([]plugin.CorrectionHint, error)
+	ListDistinctVendorKeys(ctx context.Context, pipelineName string, limit int) ([]string, error)
 	ListCorrections(ctx context.Context, pipelineName string, limit int) ([]CorrectionRecord, error)
 	ListCorrectionsFiltered(ctx context.Context, pipelineName, vendorKey string, limit int) ([]CorrectionRecord, error)
 	DeleteCorrection(ctx context.Context, id string) error
 
 	// Deliveries, Evals & KPIs
 	ListDeliveries(ctx context.Context, pipelineName string, limit int) ([]DeliveryRecord, error)
+	ListRetryableDeliveries(ctx context.Context, maxAttempts int, limit int) ([]DeliveryRecord, error)
 	UpsertDelivery(ctx context.Context, rec DeliveryRecord) error
 	SaveEvalRun(ctx context.Context, rec EvalRunRecord) error
 	ListEvalRuns(ctx context.Context, pipelineName string, limit int) ([]EvalRunRecord, error)

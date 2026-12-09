@@ -170,7 +170,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, pipelineName, docID string,
 	q += " ORDER BY seq DESC LIMIT ?"
 	args = append(args, limit)
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.roDB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +194,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, pipelineName, docID string,
 // VerifyAuditChain walks the entire audit_events ledger in ascending seq order and verifies
 // every prev_hash link and SHA-256 entry_hash digest to detect tampering or row deletion.
 func (s *Store) VerifyAuditChain(ctx context.Context) (AuditChainReport, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.roDB.QueryContext(ctx, `
 		SELECT seq, id, pipeline_name, document_id, action, actor, actor_type, details_json, prev_hash, entry_hash, created_at
 		FROM audit_events
 		ORDER BY seq ASC

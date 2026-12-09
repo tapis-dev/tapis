@@ -76,6 +76,9 @@ func (g *GeminiExtractor) Extract(ctx context.Context, doc plugin.RawDocument, s
 		"temperature":      0,
 		"responseMimeType": "application/json",
 	}
+	if respSchema := CompileGeminiResponseSchema(schema); respSchema != nil {
+		genCfg["responseSchema"] = respSchema
+	}
 	if effort := strings.ToLower(strings.TrimSpace(g.ReasoningEffort)); effort != "" {
 		if effort == "none" {
 			genCfg["thinkingConfig"] = map[string]any{"thinkingBudget": 0}
@@ -112,9 +115,19 @@ func (g *GeminiExtractor) Extract(ctx context.Context, doc plugin.RawDocument, s
 		})
 	}
 	respBytes, err := postGemini(payload)
-	if err != nil && genCfg["thinkingConfig"] != nil && isUnsupportedReasoningErr(err) {
-		// Auto-recover if the selected Gemini/Gemma model rejects thinkingConfig or a specific level.
-		delete(genCfg, "thinkingConfig")
+	for retry := 0; err != nil && retry < 2; retry++ {
+		changed := false
+		if genCfg["thinkingConfig"] != nil && isUnsupportedReasoningErr(err) {
+			delete(genCfg, "thinkingConfig")
+			changed = true
+		}
+		if genCfg["responseSchema"] != nil && isUnsupportedResponseSchemaErr(err) {
+			delete(genCfg, "responseSchema")
+			changed = true
+		}
+		if !changed {
+			break
+		}
 		respBytes, err = postGemini(payload)
 	}
 	if err != nil {

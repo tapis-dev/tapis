@@ -11,6 +11,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/extractor"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
+	"github.com/tapis-dev/tapis/internal/store"
 )
 
 // DraftPipelineRequest carries an optional sample document and/or plain-language requirements
@@ -151,6 +152,14 @@ func (e *Engine) DraftPipeline(ctx context.Context, req DraftPipelineRequest) (*
 
 		cfg, verifyErr := verifyDraftYAML(rawYAML, req.LocalOnly)
 		if verifyErr == nil {
+			if totalCost > 0 {
+				_ = e.store.RecordUsage(ctx, store.UsageRecord{
+					Source:       "draft",
+					PipelineName: cfg.Pipeline,
+					Model:        finalModel,
+					TokenCostUSD: totalCost,
+				})
+			}
 			return &DraftPipelineResult{
 				Pipeline:     cfg.Pipeline,
 				YAML:         rawYAML,
@@ -177,6 +186,14 @@ func (e *Engine) DraftPipeline(ctx context.Context, req DraftPipelineRequest) (*
 		}
 	}
 
+	if totalCost > 0 {
+		_ = e.store.RecordUsage(ctx, store.UsageRecord{
+			Source:       "draft",
+			PipelineName: "draft_pipeline",
+			Model:        finalModel,
+			TokenCostUSD: totalCost,
+		})
+	}
 	return nil, fmt.Errorf("generated draft failed deterministic YAML validation after 2 attempts: %w", lastErr)
 }
 

@@ -630,7 +630,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	var hints []plugin.CorrectionHint
 	hadVendorHints := false
 	if cfg.Extractor.UseVendorMemory && strings.TrimSpace(doc.VendorKey) != "" {
-		hints, _ = e.store.ListVendorHints(ctx, cfg.Pipeline, doc.VendorKey, 3)
+		hints, _ = e.lookupVendorHintsFuzzy(ctx, cfg.Pipeline, doc.VendorKey, 3)
 		hadVendorHints = len(hints) > 0
 	}
 	if len(feedbackHints) > 0 {
@@ -785,8 +785,8 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	// vendor has saved learning rules that were not yet injected, automatically re-run once
 	// with ONLY that vendor's rules before escalating or routing to human review.
 	if !autoApprove && attempt == 1 && len(secFlags) == 0 && !hadVendorHints && cfg.Extractor.UseVendorMemory && strings.TrimSpace(vendorKey) != "" {
-		if vendorHints, err := e.store.ListVendorHints(ctx, cfg.Pipeline, vendorKey, 3); err == nil && len(vendorHints) > 0 {
-			doc.VendorKey = vendorKey
+		if vendorHints, matchedKey := e.lookupVendorHintsFuzzy(ctx, cfg.Pipeline, vendorKey, 3); len(vendorHints) > 0 {
+			doc.VendorKey = matchedKey
 			if memDetail, memErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, overrideModel); memErr == nil {
 				return memDetail, nil
 			}

@@ -28,6 +28,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/extractor"
 	"github.com/tapis-dev/tapis/internal/mcp"
 	"github.com/tapis-dev/tapis/internal/pipeline"
+	"github.com/tapis-dev/tapis/internal/sink"
 	"github.com/tapis-dev/tapis/internal/store"
 	"github.com/tapis-dev/tapis/internal/validator"
 	"github.com/tapis-dev/tapis/templates"
@@ -229,6 +230,11 @@ func runUp(args []string) error {
 	if err := eng.LoadPersistedPipelines(ctx); err != nil {
 		return fmt.Errorf("load persisted pipelines: %w", err)
 	}
+	defer sink.ResetSinkPools()
+	if recExt, recDel, recErr := eng.RecoverInterrupted(ctx); recErr == nil && (recExt > 0 || recDel > 0) {
+		fmt.Printf("  + crash recovery: %d extracting -> needs_review, %d delivering -> outbox retry\n", recExt, recDel)
+	}
+	eng.StartDeliveryOutbox(ctx)
 	watchers := eng.StartSources(ctx)
 	if watchers > 0 {
 		fmt.Printf("  + background source watchers active: %d\n", watchers)

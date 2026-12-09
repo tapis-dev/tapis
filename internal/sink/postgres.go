@@ -7,10 +7,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/tapis-dev/tapis/internal/netguard"
 	"github.com/tapis-dev/tapis/internal/pathguard"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
@@ -117,50 +115,71 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 		}, fmt.Errorf("postgres sink DSN is empty")
 	}
 
-	connCfg, err := pgx.ParseConfig(p.DSN)
+	pool, poolKey, err := getPooledPostgres(ctx, p.DSN, p.LocalOnly)
 	if err != nil {
 		return plugin.DeliveryResult{
 			SinkType:       p.Name(),
 			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("parse postgres dsn: %w", redactDSNError(err, p.DSN))
+		}, err
 	}
-	connCfg.DialFunc = netguard.SafeDialContext(10*time.Second, p.LocalOnly)
-	conn, err := pgx.ConnectConfig(ctx, connCfg)
-	if err != nil {
-		return plugin.DeliveryResult{
-			SinkType:       p.Name(),
-			IdempotencyKey: idempotencyKey,
-		}, fmt.Errorf("connect postgres: %w", redactDSNError(err, p.DSN))
-	}
-	defer conn.Close(ctx)
 
-	tx, err := conn.Begin(ctx)
+	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, err
+		return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("connect postgres: %w", redactDSNError(err, p.DSN))
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	qParent := pgIdent(p.Table)
-
-	// 1. Ensure parent table exists + evolve new mapped columns safely.
 	extraCols := sortedKeys(p.ColumnMap)
-	colDefs := []string{
-		`"idempotency_key" TEXT PRIMARY KEY`,
-		`"pipeline_name" TEXT NOT NULL`,
-		`"payload" JSONB NOT NULL`,
-		`"delivered_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+	var childCols []string
+	if p.ChildTable != "" && p.ChildArrayField != "" {
+		childCols = sortedKeys(p.ChildColumns)
 	}
-	for _, col := range extraCols {
-		colDefs = append(colDefs, pgIdent(col)+" TEXT")
-	}
-	createParent := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s)", qParent, strings.Join(colDefs, ", "))
-	if _, err := tx.Exec(ctx, createParent); err != nil {
-		return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure parent table: %w", err)
-	}
-	for _, col := range extraCols {
-		alter := fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s TEXT", qParent, pgIdent(col))
-		if _, err := tx.Exec(ctx, alter); err != nil {
-			return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("evolve parent column %s: %w", col, err)
+	ddlKey := schemaCacheKey(poolKey, p.Table, extraCols, p.ChildTable, p.ChildForeignKey, childCols)
+
+	// 1. Ensure parent (+ optional child) tables and mapped columns exist once per schema signature.
+	if !isSchemaReady(ddlKey) {
+		colDefs := []string{
+			`"idempotency_key" TEXT PRIMARY KEY`,
+			`"pipeline_name" TEXT NOT NULL`,
+			`"payload" JSONB NOT NULL`,
+			`"delivered_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+		}
+		for _, col := range extraCols {
+			colDefs = append(colDefs, pgIdent(col)+" TEXT")
+		}
+		createParent := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s)", qParent, strings.Join(colDefs, ", "))
+		if _, err := tx.Exec(ctx, createParent); err != nil {
+			return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure parent table: %w", err)
+		}
+		for _, col := range extraCols {
+			alter := fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s TEXT", qParent, pgIdent(col))
+			if _, err := tx.Exec(ctx, alter); err != nil {
+				return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("evolve parent column %s: %w", col, err)
+			}
+		}
+		if p.ChildTable != "" && p.ChildArrayField != "" {
+			qChild := pgIdent(p.ChildTable)
+			qFK := pgIdent(p.ChildForeignKey)
+			childDefs := []string{
+				qFK + " TEXT NOT NULL",
+				`"line_index" INTEGER NOT NULL`,
+				`"payload" JSONB NOT NULL`,
+				fmt.Sprintf(`PRIMARY KEY (%s, "line_index")`, qFK),
+			}
+			for _, c := range childCols {
+				childDefs = append(childDefs, pgIdent(c)+" TEXT")
+			}
+			createChild := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s)", qChild, strings.Join(childDefs, ", "))
+			if _, err := tx.Exec(ctx, createChild); err != nil {
+				return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure child table: %w", err)
+			}
+			for _, c := range childCols {
+				alter := fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s TEXT", qChild, pgIdent(c))
+				if _, err := tx.Exec(ctx, alter); err != nil {
+					return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("evolve child column %s: %w", c, err)
+				}
+			}
 		}
 	}
 
@@ -190,6 +209,7 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 		qParent, strings.Join(insertCols, ", "), strings.Join(placeholders, ", "), strings.Join(updates, ", "),
 	)
 	if _, err := tx.Exec(ctx, upsertParent, args...); err != nil {
+		invalidateSchemaReady(ddlKey)
 		return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("upsert parent row: %w", err)
 	}
 
@@ -198,27 +218,8 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 	if p.ChildTable != "" && p.ChildArrayField != "" {
 		qChild := pgIdent(p.ChildTable)
 		qFK := pgIdent(p.ChildForeignKey)
-		childCols := sortedKeys(p.ChildColumns)
-		childDefs := []string{
-			qFK + " TEXT NOT NULL",
-			`"line_index" INTEGER NOT NULL`,
-			`"payload" JSONB NOT NULL`,
-			fmt.Sprintf(`PRIMARY KEY (%s, "line_index")`, qFK),
-		}
-		for _, c := range childCols {
-			childDefs = append(childDefs, pgIdent(c)+" TEXT")
-		}
-		createChild := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s)", qChild, strings.Join(childDefs, ", "))
-		if _, err := tx.Exec(ctx, createChild); err != nil {
-			return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("ensure child table: %w", err)
-		}
-		for _, c := range childCols {
-			alter := fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s TEXT", qChild, pgIdent(c))
-			if _, err := tx.Exec(ctx, alter); err != nil {
-				return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("evolve child column %s: %w", c, err)
-			}
-		}
 		if _, err := tx.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = $1", qChild, qFK), safeIdemKey); err != nil {
+			invalidateSchemaReady(ddlKey)
 			return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("reset child rows: %w", err)
 		}
 		items := extractRowMaps(data[p.ChildArrayField])
@@ -235,6 +236,7 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 			}
 			insChild := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qChild, strings.Join(cCols, ", "), strings.Join(cPlace, ", "))
 			if _, err := tx.Exec(ctx, insChild, cArgs...); err != nil {
+				invalidateSchemaReady(ddlKey)
 				return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("insert child row %d: %w", idx, err)
 			}
 			childCount++
@@ -244,6 +246,7 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 	if err := tx.Commit(ctx); err != nil {
 		return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, err
 	}
+	markSchemaReady(ddlKey)
 
 	detail := "upserted into postgres table " + p.Table
 	if childCount > 0 {

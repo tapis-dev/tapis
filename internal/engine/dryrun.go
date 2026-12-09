@@ -12,6 +12,7 @@ import (
 	"github.com/tapis-dev/tapis/internal/normalizer"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
+	"github.com/tapis-dev/tapis/internal/store"
 	"github.com/tapis-dev/tapis/internal/validator"
 )
 
@@ -84,6 +85,14 @@ func (e *Engine) DryRunWithOptions(ctx context.Context, rawYAML, filename, conte
 	}, cfg.SchemaAsMap(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("dry-run extract: %w", err)
+	}
+	if res.TokenCostUSD > 0 {
+		_ = e.store.RecordUsage(ctx, store.UsageRecord{
+			Source:       "dry_run",
+			PipelineName: cfg.Pipeline,
+			Model:        firstNonEmpty(res.Model, resolvedModel),
+			TokenCostUSD: res.TokenCostUSD,
+		})
 	}
 
 	qrCodes := extractor.DecodeQRCodes(ctx, contentType, rawBytes)

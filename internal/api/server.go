@@ -383,6 +383,27 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		contentType = detectContentType(filename, raw)
 	}
 
+	forceAsync := strings.EqualFold(r.URL.Query().Get("async"), "true") || r.URL.Query().Get("async") == "1"
+	if forceAsync {
+		detail, err := s.engine.IngestAsync(r.Context(), pipelineName, filename, contentType, raw, map[string]string{
+			"origin": "api_upload_async",
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		isAdmin := s.isAdminCaller(r)
+		engine.SanitizeDocumentDetail(detail, isAdmin, isAdmin)
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"async":        true,
+			"document":     detail.Document,
+			"extraction":   detail.Extraction,
+			"pipeline":     detail.Pipeline,
+			"deduplicated": detail.Deduplicated,
+		})
+		return
+	}
+
 	forceSplit := strings.EqualFold(r.URL.Query().Get("split"), "true") || r.URL.Query().Get("split") == "1"
 	docs, err := s.engine.IngestWithSplit(r.Context(), pipelineName, filename, contentType, raw, map[string]string{
 		"origin": "api_upload",
@@ -1153,6 +1174,14 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 			"error":    err.Error(),
 		})
 		return
+	}
+	if res.TokenCostUSD > 0 {
+		_ = s.store.RecordUsage(r.Context(), store.UsageRecord{
+			Source:       "provider_test",
+			PipelineName: cfg.Pipeline,
+			Model:        res.Model,
+			TokenCostUSD: res.TokenCostUSD,
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,

@@ -49,6 +49,11 @@ All state lives in SQLite (`WAL` mode, `busy_timeout=5000`, foreign keys enforce
 - `settings`: Runtime BYOK provider configuration (AES-256-GCM encrypted when `TAPIS_MASTER_KEY` is set) and monthly USD spend guardrail.
 - `eval_runs`: Golden dataset regression run metrics and per-document accuracy diffs.
 - `audit_events`: Cross-process serialized (`BEGIN IMMEDIATE`) SHA-256 hash-chained compliance ledger (`prev_hash -> entry_hash`) covering ingestion, quarantine, self-correction, approvals, rejections, settings/pipeline edits, and deliveries.
+- `document_lookup_index`: Composite B-tree inverted index (`pipeline_name, field_name, norm_value`) synced atomically on document approval/delivery for O(log N) cross-document 2-way/3-way lookups with no row cap.
+- `usage_ledger`: Unified spend ledger tracking non-document VLM calls (`draft`, `dry_run`, `provider_test`) alongside `extractions` and `eval_runs` for airtight `MonthlySpendUSD` budget enforcement.
+- **SQLite WAL Read/Write Split & SQL Sink Connection Pool**: File-backed SQLite uses a dedicated single-writer pool (`MaxOpenConns(1)`) paired with a 4-connection `query_only=ON` reader pool; PostgreSQL (`pgxpool`), MySQL, and SQL Server sinks reuse process-wide idle-evicted connection pools with table-schema DDL caching (`internal/sink/pool.go`).
+- **Async Ingestion (`?async=true`), Crash Recovery & Persistent Delivery Outbox (`internal/engine/reliability.go`)**: Supports immediate `202 Accepted` background extraction with SSE progress updates, automatic startup recovery of stranded `EXTRACTING`/`DELIVERING` documents, and exponential-backoff background outbox retries for transient sink failures.
+- **Exact Financial Arithmetic (`math/big.Rat`), Fuzzy Vendor Memory & Native Structured Outputs**: `sum_match`, `add_match`, and `ratio_in` use zero-dependency `math/big.Rat` rational decimal arithmetic; Vendor Memory combines exact lookup with corporate-suffix-normalized entity fingerprint Jaccard matching (`>= 0.70`); Gemini compiles Tapis YAML schemas into native `generationConfig.responseSchema` with automatic 400 fallback.
 
 ## Embedded Template Registry (`templates/`), JSON Schema & 28/28 Fixtures
 

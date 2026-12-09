@@ -148,15 +148,28 @@ type Metrics struct {
 	TotalCostUSD     float64 `json:"total_cost_usd"`
 }
 
-// Store wraps SQLite persistence for Tapis.
+// UsageRecord tracks non-document VLM spend (AI draft synthesis, dry-runs, provider tests)
+// so MonthlySpendUSD enforces the monthly spend cap across every billable model call.
+type UsageRecord struct {
+	ID           string  `json:"id"`
+	Source       string  `json:"source"`
+	PipelineName string  `json:"pipeline_name"`
+	Model        string  `json:"model"`
+	TokenCostUSD float64 `json:"token_cost_usd"`
+	CreatedAt    string  `json:"created_at"`
+}
+
+// Store wraps SQLite persistence for Tapis with WAL read/write connection pool separation.
 type Store struct {
-	db      *sql.DB
+	db      *sql.DB // single-writer pool (MaxOpenConns=1)
+	roDB    *sql.DB // concurrent reader pool (MaxOpenConns=4, query_only=ON)
 	auditMu sync.Mutex
 }
 
-// Open initializes a pure-Go SQLite store with WAL mode and runs embedded migrations.
+// Open initializes a pure-Go SQLite store with WAL mode, read/write pool separation, and embedded migrations.
 func Open(path string) (*Store, error) {
-	if path != ":memory:" && !strings.HasPrefix(path, "file:") {
+	isFileDB := path != ":memory:" && !strings.HasPrefix(path, "file:")
+	if isFileDB {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return nil, fmt.Errorf("create db directory: %w", err)
 		}
@@ -165,7 +178,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
-	// Single writer connection keeps SQLite lock-free under concurrent HTTP requests.
+	// Single writer connection keeps SQLite lock-free under concurrent HTTP write requests.
 	db.SetMaxOpenConns(1)
 
 	pragmas := []string{
@@ -173,6 +186,7 @@ func Open(path string) (*Store, error) {
 		"PRAGMA foreign_keys=ON;",
 		"PRAGMA busy_timeout=5000;",
 		"PRAGMA synchronous=NORMAL;",
+		"PRAGMA temp_store=MEMORY;",
 	}
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
@@ -181,16 +195,36 @@ func Open(path string) (*Store, error) {
 		}
 	}
 
-	s := &Store{db: db}
+	s := &Store{db: db, roDB: db}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	if isFileDB {
+		roDSN := fmt.Sprintf("file:%s?_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)", filepath.ToSlash(path))
+		if ro, roErr := sql.Open("sqlite", roDSN); roErr == nil {
+			ro.SetMaxOpenConns(4)
+			ro.SetMaxIdleConns(4)
+			if pingErr := ro.Ping(); pingErr == nil {
+				s.roDB = ro
+			} else {
+				_ = ro.Close()
+			}
+		}
 	}
 	return s, nil
 }
 
 func (s *Store) Close() error {
-	return s.db.Close()
+	var roErr error
+	if s.roDB != nil && s.roDB != s.db {
+		roErr = s.roDB.Close()
+	}
+	wErr := s.db.Close()
+	if wErr != nil {
+		return wErr
+	}
+	return roErr
 }
 
 func (s *Store) Ping(ctx context.Context) error {
@@ -481,30 +515,72 @@ func (s *Store) SaveSettings(ctx context.Context, cfg RuntimeSettings) error {
 	return tx.Commit()
 }
 
+func (s *Store) RecordUsage(ctx context.Context, rec UsageRecord) error {
+	if rec.TokenCostUSD <= 0 {
+		return nil
+	}
+	if strings.TrimSpace(rec.ID) == "" {
+		rec.ID = fmt.Sprintf("usg_%d", time.Now().UTC().UnixNano())
+	}
+	created := strings.TrimSpace(rec.CreatedAt)
+	if created == "" {
+		created = nowUTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO usage_ledger (id, source, pipeline_name, model, token_cost_usd, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, rec.ID, strings.TrimSpace(rec.Source), strings.TrimSpace(rec.PipelineName), strings.TrimSpace(rec.Model), rec.TokenCostUSD, created)
+	return err
+}
+
 func (s *Store) MonthlySpendUSD(ctx context.Context) (float64, error) {
 	now := time.Now().UTC()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format(utcTimestampFormat)
 	nextMonthStart := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Format(utcTimestampFormat)
 	var sum float64
-	err := s.db.QueryRowContext(ctx, `
+	err := s.roDB.QueryRowContext(ctx, `
 		SELECT
 			COALESCE((SELECT SUM(token_cost_usd) FROM extractions WHERE created_at >= ? AND created_at < ?), 0) +
-			COALESCE((SELECT SUM(total_cost_usd) FROM eval_runs WHERE created_at >= ? AND created_at < ?), 0)
-	`, monthStart, nextMonthStart, monthStart, nextMonthStart).Scan(&sum)
+			COALESCE((SELECT SUM(total_cost_usd) FROM eval_runs WHERE created_at >= ? AND created_at < ?), 0) +
+			COALESCE((SELECT SUM(token_cost_usd) FROM usage_ledger WHERE created_at >= ? AND created_at < ?), 0)
+	`, monthStart, nextMonthStart, monthStart, nextMonthStart, monthStart, nextMonthStart).Scan(&sum)
 	return sum, err
 }
 
 func (s *Store) LookupApprovedField(ctx context.Context, targetPipeline, matchField, matchValue string) (map[string]any, bool, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	want := strings.ToLower(strings.TrimSpace(matchValue))
+	if want == "" {
+		return nil, false, nil
+	}
+	// Fast path: O(log N) composite index lookup with zero row-count ceiling.
+	var indexedRaw string
+	err := s.roDB.QueryRowContext(ctx, `
+		SELECT d.final_json
+		FROM document_lookup_index idx
+		JOIN documents d ON d.id = idx.document_id
+		WHERE idx.pipeline_name = ? AND idx.field_name = ? AND idx.norm_value = ?
+		  AND d.status IN (?, ?, ?)
+		ORDER BY idx.updated_at DESC
+		LIMIT 1
+	`, targetPipeline, matchField, want, StatusDelivered, StatusApprovedAuto, StatusApprovedHuman).Scan(&indexedRaw)
+	if err == nil {
+		var m map[string]any
+		if json.Unmarshal([]byte(indexedRaw), &m) == nil {
+			return m, true, nil
+		}
+	}
+
+	// Fallback for pre-migration rows that existed before document_lookup_index was populated.
+	rows, err := s.roDB.QueryContext(ctx, `
 		SELECT final_json FROM documents
 		WHERE pipeline_name = ? AND status IN (?, ?, ?)
+		  AND NOT EXISTS (SELECT 1 FROM document_lookup_index idx WHERE idx.document_id = documents.id)
 		ORDER BY updated_at DESC LIMIT 500
 	`, targetPipeline, StatusDelivered, StatusApprovedAuto, StatusApprovedHuman)
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
-	want := strings.ToLower(strings.TrimSpace(matchValue))
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
@@ -551,7 +627,7 @@ func (s *Store) ListEvalRuns(ctx context.Context, pipelineName string, limit int
 	}
 	query += " ORDER BY created_at DESC LIMIT ?"
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.roDB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +653,7 @@ func (s *Store) ListGoldenDocuments(ctx context.Context, pipelineName string, li
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.roDB.QueryContext(ctx, `
 		SELECT id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
 		       status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
 		FROM documents
@@ -620,6 +696,43 @@ func (s *Store) HasOtherDocumentWithIdempotencyKey(ctx context.Context, pipeline
 	return count > 0, err
 }
 
+func isApprovedLookupStatus(status string) bool {
+	return status == StatusDelivered || status == StatusApprovedAuto || status == StatusApprovedHuman
+}
+
+func syncLookupIndexTx(ctx context.Context, tx *sql.Tx, docID, pipelineName, status, updatedAt string, finalData map[string]any) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM document_lookup_index WHERE document_id = ?`, docID); err != nil {
+		return err
+	}
+	if !isApprovedLookupStatus(status) || len(finalData) == 0 {
+		return nil
+	}
+	for k, v := range finalData {
+		if strings.HasPrefix(k, "_") || v == nil {
+			continue
+		}
+		// Index scalar fields only (skip arrays/objects).
+		switch v.(type) {
+		case map[string]any, []any:
+			continue
+		}
+		norm := strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+		if norm == "" || len(norm) > 256 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO document_lookup_index (document_id, pipeline_name, field_name, norm_value, updated_at)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(document_id, field_name) DO UPDATE SET
+				norm_value = excluded.norm_value,
+				updated_at = excluded.updated_at
+		`, docID, pipelineName, k, norm, updatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) CreateDocument(ctx context.Context, doc DocumentRecord) error {
 	now := nowUTC()
 	metaBytes, _ := json.Marshal(doc.SourceMeta)
@@ -630,15 +743,26 @@ func (s *Store) CreateDocument(ctx context.Context, doc DocumentRecord) error {
 	if len(finalBytes) == 0 || string(finalBytes) == "null" {
 		finalBytes = []byte("{}")
 	}
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO documents (
 			id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
 			status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, doc.ID, doc.PipelineName, doc.SHA256, doc.Filename, doc.ContentType, doc.BlobPath,
 		string(metaBytes), doc.Status, doc.VendorKey, doc.IdempotencyKey, string(finalBytes),
-		doc.RejectReason, now, now)
-	return err
+		doc.RejectReason, now, now); err != nil {
+		return err
+	}
+	if err := syncLookupIndexTx(ctx, tx, doc.ID, doc.PipelineName, doc.Status, now, doc.FinalData); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) UpdateDocumentState(ctx context.Context, docID, status, vendorKey, idempotencyKey string, finalData map[string]any, rejectReason string) error {
@@ -646,23 +770,35 @@ func (s *Store) UpdateDocumentState(ctx context.Context, docID, status, vendorKe
 	if len(finalBytes) == 0 || string(finalBytes) == "null" {
 		finalBytes = []byte("{}")
 	}
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE documents
-		SET status = ?, vendor_key = ?, idempotency_key = ?, final_json = ?, reject_reason = ?, updated_at = ?
-		WHERE id = ?
-	`, status, vendorKey, idempotencyKey, string(finalBytes), rejectReason, nowUTC(), docID)
+	now := nowUTC()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
+	defer func() { _ = tx.Rollback() }()
+
+	var pipelineName string
+	if err := tx.QueryRowContext(ctx, `SELECT pipeline_name FROM documents WHERE id = ?`, docID).Scan(&pipelineName); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		return err
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE documents
+		SET status = ?, vendor_key = ?, idempotency_key = ?, final_json = ?, reject_reason = ?, updated_at = ?
+		WHERE id = ?
+	`, status, vendorKey, idempotencyKey, string(finalBytes), rejectReason, now, docID); err != nil {
+		return err
+	}
+	if err := syncLookupIndexTx(ctx, tx, docID, pipelineName, status, now, finalData); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetDocument(ctx context.Context, docID string) (*DocumentRecord, error) {
-	row := s.db.QueryRowContext(ctx, `
+	row := s.roDB.QueryRowContext(ctx, `
 		SELECT id, pipeline_name, sha256, filename, content_type, blob_path, source_meta,
 		       status, vendor_key, idempotency_key, final_json, reject_reason, created_at, updated_at
 		FROM documents WHERE id = ?
@@ -970,6 +1106,32 @@ func (s *Store) ListVendorHints(ctx context.Context, pipelineName, vendorKey str
 	return hints, rows.Err()
 }
 
+func (s *Store) ListDistinctVendorKeys(ctx context.Context, pipelineName string, limit int) ([]string, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := s.roDB.QueryContext(ctx, `
+		SELECT DISTINCT vendor_key
+		FROM corrections
+		WHERE pipeline_name = ? AND vendor_key != ''
+		ORDER BY created_at DESC
+		LIMIT ?
+	`, pipelineName, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var vk string
+		if err := rows.Scan(&vk); err != nil {
+			return nil, err
+		}
+		out = append(out, vk)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ListCorrections(ctx context.Context, pipelineName string, limit int) ([]CorrectionRecord, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -1004,7 +1166,7 @@ func (s *Store) ListCorrectionsFiltered(ctx context.Context, pipelineName, vendo
 		args = append(args, limit)
 	}
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.roDB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1062,7 +1224,39 @@ func (s *Store) ListDeliveries(ctx context.Context, pipelineName string, limit i
 	query += " ORDER BY d.updated_at DESC LIMIT ?"
 	args = append(args, limit)
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.roDB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]DeliveryRecord, 0)
+	for rows.Next() {
+		var r DeliveryRecord
+		if err := rows.Scan(&r.ID, &r.DocumentID, &r.IdempotencyKey, &r.SinkType, &r.Status,
+			&r.Attempts, &r.StatusCode, &r.Detail, &r.LastError, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListRetryableDeliveries(ctx context.Context, maxAttempts int, limit int) ([]DeliveryRecord, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 5
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 25
+	}
+	rows, err := s.roDB.QueryContext(ctx, `
+		SELECT d.id, d.document_id, d.idempotency_key, d.sink_type, d.status,
+		       d.attempts, d.status_code, d.detail, d.last_error, d.created_at, d.updated_at
+		FROM deliveries d
+		JOIN documents doc ON doc.id = d.document_id
+		WHERE d.status = ? AND doc.status = ? AND d.attempts < ?
+		ORDER BY d.updated_at ASC
+		LIMIT ?
+	`, StatusDeliveryFailed, StatusDeliveryFailed, maxAttempts, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1106,7 +1300,7 @@ func (s *Store) GetMetrics(ctx context.Context, pipelineName string) (Metrics, e
 		filter = " WHERE pipeline_name = ?"
 		args = append(args, pipelineName)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(1) FROM documents`+filter+` GROUP BY status`, args...)
+	rows, err := s.roDB.QueryContext(ctx, `SELECT status, COUNT(1) FROM documents`+filter+` GROUP BY status`, args...)
 	if err != nil {
 		return m, err
 	}

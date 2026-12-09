@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/big"
 	"net/http"
 	"regexp"
 	"strings"
@@ -359,29 +360,32 @@ func conditionMatches(cond *pipeline.ConditionSpec, data map[string]any) bool {
 }
 
 func evalRatioIn(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
-	num, ok1 := toFloat(data[rule.Field])
-	den, ok2 := toFloat(data[rule.DenominatorField])
+	num, ok1 := toRat(data[rule.Field])
+	den, ok2 := toRat(data[rule.DenominatorField])
 	if !ok1 || !ok2 {
 		return nil
 	}
-	if den == 0 {
-		if math.Abs(num) <= 1e-9 {
+	if den.Sign() == 0 {
+		if new(big.Rat).Abs(num).Cmp(big.NewRat(1, 1000000000)) <= 0 {
 			return nil
 		}
 		return []plugin.ValidationError{{
 			Rule:    rule.Name,
 			Field:   rule.Field,
-			Message: fmt.Sprintf("%s (non-zero %s %.2f with zero %s)", fallbackMsg(rule.Message, "Ratio out of allowed tax/rate set"), rule.Field, num, rule.DenominatorField),
+			Message: fmt.Sprintf("%s (non-zero %s %.2f with zero %s)", fallbackMsg(rule.Message, "Ratio out of allowed tax/rate set"), rule.Field, ratToFloat(num), rule.DenominatorField),
 		}}
 	}
-	ratio := num / den
-	tol := rule.Tolerance
-	if tol <= 0 {
-		tol = 0.003
+	ratio := new(big.Rat).Quo(num, den)
+	tolFloat := rule.Tolerance
+	if tolFloat <= 0 {
+		tolFloat = 0.003
 	}
+	tol, _ := toRat(tolFloat)
 	for _, allowed := range rule.AllowedRatios {
-		if math.Abs(ratio-allowed) <= tol {
-			return nil
+		if allowedRat, ok := toRat(allowed); ok {
+			if ratAbsDiff(ratio, allowedRat).Cmp(tol) <= 0 {
+				return nil
+			}
 		}
 	}
 	allowedStrs := make([]string, len(rule.AllowedRatios))
@@ -392,7 +396,7 @@ func evalRatioIn(rule pipeline.ValidatorRule, data map[string]any) []plugin.Vali
 		Rule:  rule.Name,
 		Field: rule.Field,
 		Message: fmt.Sprintf("%s (computed %.2f%%, allowed: %s)",
-			fallbackMsg(rule.Message, "Ratio out of allowed tax/rate set"), ratio*100, strings.Join(allowedStrs, ", ")),
+			fallbackMsg(rule.Message, "Ratio out of allowed tax/rate set"), ratToFloat(ratio)*100, strings.Join(allowedStrs, ", ")),
 	}}
 }
 
@@ -423,14 +427,13 @@ func evalSumMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 	if !ok || len(items) == 0 {
 		return nil
 	}
-	sum := 0.0
+	sum := new(big.Rat)
 	for _, item := range items {
-		v, ok := toFloat(item[rule.ItemField])
-		if ok {
-			sum += v
+		if v, ok := toRat(item[rule.ItemField]); ok {
+			sum.Add(sum, v)
 		}
 	}
-	target, ok := toFloat(data[rule.TargetField])
+	target, ok := toRat(data[rule.TargetField])
 	if !ok {
 		return []plugin.ValidationError{{
 			Rule:    rule.Name,
@@ -438,14 +441,15 @@ func evalSumMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 			Message: fallbackMsg(rule.Message, fmt.Sprintf("Field %q must be a valid number", rule.TargetField)),
 		}}
 	}
-	tol := rule.Tolerance
-	if tol <= 0 {
-		tol = 0.01
+	tolFloat := rule.Tolerance
+	if tolFloat <= 0 {
+		tolFloat = 0.01
 	}
-	diff := math.Abs(sum - target)
-	if diff > tol {
+	tol, _ := toRat(tolFloat)
+	diff := ratAbsDiff(sum, target)
+	if diff.Cmp(tol) > 0 {
 		msg := fmt.Sprintf("%s (computed %.2f vs %s %.2f, diff %.2f)",
-			fallbackMsg(rule.Message, "Line item sum mismatch"), sum, rule.TargetField, target, diff)
+			fallbackMsg(rule.Message, "Line item sum mismatch"), ratToFloat(sum), rule.TargetField, ratToFloat(target), ratToFloat(diff))
 		return []plugin.ValidationError{{
 			Rule:    rule.Name,
 			Field:   rule.TargetField,
@@ -456,20 +460,18 @@ func evalSumMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 }
 
 func evalAddMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.ValidationError {
-	sum := 0.0
+	sum := new(big.Rat)
 	for _, f := range rule.LeftFields {
-		v, ok := toFloat(data[f])
-		if ok {
-			sum += v
+		if v, ok := toRat(data[f]); ok {
+			sum.Add(sum, v)
 		}
 	}
 	for _, f := range rule.SubtractFields {
-		v, ok := toFloat(data[f])
-		if ok {
-			sum -= v
+		if v, ok := toRat(data[f]); ok {
+			sum.Sub(sum, v)
 		}
 	}
-	target, ok := toFloat(data[rule.TargetField])
+	target, ok := toRat(data[rule.TargetField])
 	if !ok {
 		return []plugin.ValidationError{{
 			Rule:    rule.Name,
@@ -477,19 +479,20 @@ func evalAddMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 			Message: fallbackMsg(rule.Message, fmt.Sprintf("Field %q must be a valid number", rule.TargetField)),
 		}}
 	}
-	tol := rule.Tolerance
-	if tol <= 0 {
-		tol = 0.01
+	tolFloat := rule.Tolerance
+	if tolFloat <= 0 {
+		tolFloat = 0.01
 	}
-	diff := math.Abs(sum - target)
-	if diff > tol {
+	tol, _ := toRat(tolFloat)
+	diff := ratAbsDiff(sum, target)
+	if diff.Cmp(tol) > 0 {
 		formula := strings.Join(rule.LeftFields, " + ")
 		if len(rule.SubtractFields) > 0 {
 			formula += " - " + strings.Join(rule.SubtractFields, " - ")
 		}
 		msg := fmt.Sprintf("%s (%s = %.2f vs %s = %.2f, diff %.2f)",
 			fallbackMsg(rule.Message, "Addition check failed"),
-			formula, sum, rule.TargetField, target, diff)
+			formula, ratToFloat(sum), rule.TargetField, ratToFloat(target), ratToFloat(diff))
 		return []plugin.ValidationError{{
 			Rule:    rule.Name,
 			Field:   rule.TargetField,
