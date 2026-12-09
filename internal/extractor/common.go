@@ -386,7 +386,11 @@ func parseStructuredJSON(raw string) (map[string]any, map[string]float64, map[st
 // in markdown fences or surrounded by preamble/trailing prose.
 func extractJSONPayload(s string) string {
 	s = strings.TrimSpace(s)
-	// 1. Check for any fenced ```json ... ``` or ``` ... ``` block anywhere in the text.
+	// 1. If already a valid JSON object, return directly (never slice markdown fences inside JSON string values).
+	if strings.HasPrefix(s, "{") && json.Valid([]byte(s)) {
+		return s
+	}
+	// 2. Check for any fenced ```json ... ``` or ``` ... ``` block wrapping the JSON object.
 	if start := strings.Index(s, "```"); start >= 0 {
 		rest := s[start+3:]
 		// Strip optional language tag on the same line (e.g. ```json\n or ```json {)
@@ -399,14 +403,10 @@ func extractJSONPayload(s string) string {
 		}
 		if end := strings.Index(rest, "```"); end >= 0 {
 			candidate := strings.TrimSpace(rest[:end])
-			if strings.HasPrefix(candidate, "{") {
+			if strings.HasPrefix(candidate, "{") && json.Valid([]byte(candidate)) {
 				return candidate
 			}
 		}
-	}
-	// 2. If already pure JSON object, return directly.
-	if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") {
-		return s
 	}
 	// 3. Extract the first balanced outermost JSON object `{...}` respecting strings & escapes.
 	first := strings.IndexByte(s, '{')

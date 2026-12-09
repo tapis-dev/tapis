@@ -175,6 +175,44 @@ paths:
           description: Invalid YAML, schema, or CEL expression
         "403":
           description: Admin role required
+  /api/v1/pipelines/draft:
+    post:
+      tags: [Pipelines]
+      summary: Generate a compiler-verified YAML pipeline draft from a sample document and/or description (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                description: { type: string }
+                filename: { type: string }
+                content_type: { type: string }
+                file_base64: { type: string }
+                provider: { type: string }
+                model: { type: string }
+                reasoning_effort: { type: string }
+                local_only: { type: boolean }
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                description: { type: string }
+                provider: { type: string }
+                model: { type: string }
+                reasoning_effort: { type: string }
+                local_only: { type: boolean }
+      responses:
+        "200":
+          description: Compiler-verified YAML draft returned for human review
+        "400":
+          description: Missing input or failed YAML compilation
+        "403":
+          description: Admin role required
+        "429":
+          description: Monthly AI spend cap reached
   /api/v1/pipelines/dry-run:
     post:
       tags: [Pipelines]

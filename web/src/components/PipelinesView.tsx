@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { CheckCircle2, FileCode2, FlaskConical, Globe2, Plus, Search, Sparkles, Trash2, Upload } from "lucide-react";
 import type { UIStrings } from "../i18n";
 import { apiFetch } from "../lib/api";
-import type { DryRunResult, PipelineConfig, TemplateSummary } from "../types";
+import type { DraftPipelineResult, DryRunResult, PipelineConfig, TemplateSummary } from "../types";
 import { ModalDialog } from "./ModalDialog";
 
 const STARTER_YAML = `# yaml-language-server: $schema=./schemas/pipeline.schema.json
@@ -15,7 +15,6 @@ source:
 
 extractor:
   provider: auto
-  model: gemini-3.8-flash
   use_vendor_memory: true
 
 schema:
@@ -85,8 +84,15 @@ export function PipelinesView({
   const [loadedTemplateTitle, setLoadedTemplateTitle] = useState<string>("");
   const [pendingAction, setPendingAction] = useState<PendingEditorAction | null>(null);
   const [confirmDeleteName, setConfirmDeleteName] = useState<string | null>(null);
+  const [draftModalOpen, setDraftModalOpen] = useState<boolean>(false);
+  const [draftDesc, setDraftDesc] = useState<string>("");
+  const [draftFile, setDraftFile] = useState<File | null>(null);
+  const [drafting, setDrafting] = useState<boolean>(false);
+  const [draftErr, setDraftErr] = useState<string>("");
   const editorId = useId();
+  const draftPromptId = useId();
   const testFileInputRef = useRef<HTMLInputElement | null>(null);
+  const draftFileInputRef = useRef<HTMLInputElement | null>(null);
   const hydratedRef = useRef<boolean>(false);
 
   const isDirty = yamlText !== baselineYaml;
@@ -332,6 +338,48 @@ export function PipelinesView({
     requestEditorAction({ type: "template", tmpl });
   };
 
+  const handleGenerateDraft = async () => {
+    if (!draftFile && !draftDesc.trim()) {
+      setDraftErr(t.draftNeedInputErr);
+      return;
+    }
+    setDraftErr("");
+    setDrafting(true);
+    try {
+      const fd = new FormData();
+      if (draftDesc.trim()) fd.append("description", draftDesc.trim());
+      if (draftFile) fd.append("file", draftFile);
+      const res = await apiFetch<DraftPipelineResult>("/api/v1/pipelines/draft", {
+        method: "POST",
+        body: fd,
+      });
+      if (res.ok && res.data?.yaml) {
+        hydratedRef.current = true;
+        setSelectedName("__new__");
+        setYamlText(res.data.yaml);
+        setBaselineYaml("");
+        setYamlErr("");
+        setPreviewResult(null);
+        const warnNote =
+          res.data.warnings && res.data.warnings.length > 0
+            ? ` (${res.data.warnings.join(" | ")})`
+            : "";
+        setLoadedTemplateTitle(`${res.data.pipeline} [${res.data.model}]: ${res.data.summary}${warnNote}`);
+        setDraftModalOpen(false);
+        setDraftDesc("");
+        setDraftFile(null);
+        if (draftFileInputRef.current) draftFileInputRef.current.value = "";
+        onNotify(`${t.draftDonePrefix}: ${res.data.pipeline} (${res.data.model}, ${res.data.latency_ms}ms)`);
+      } else {
+        const msg = res.errorMessage;
+        setDraftErr(msg);
+        onNotify(`${t.draftFailedPrefix} ${msg}`, "error");
+      }
+    } finally {
+      setDrafting(false);
+    }
+  };
+
   return (
     <main id="main-workspace" tabIndex={-1} className="split-workspace view-enter">
       <section className="queue-column" aria-label={t.listTitle}>
@@ -518,6 +566,20 @@ export function PipelinesView({
                   if (f) void handlePreviewTest(f);
                 }}
               />
+              {canManage && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ink"
+                  disabled={testing || saving || deleting || drafting}
+                  onClick={() => {
+                    setDraftErr("");
+                    setDraftModalOpen(true);
+                  }}
+                >
+                  <Sparkles size={13} aria-hidden="true" />
+                  {t.draftBtn}
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -678,6 +740,99 @@ export function PipelinesView({
             }}
           >
             {t.discardBtn}
+          </button>
+        </div>
+      </ModalDialog>
+
+      <ModalDialog
+        open={draftModalOpen}
+        title={t.draftModalTitle}
+        busy={drafting}
+        onClose={() => {
+          if (!drafting) setDraftModalOpen(false);
+        }}
+      >
+        <p style={{ marginBottom: "0.75rem" }}>{t.draftModalDesc}</p>
+        {draftErr && (
+          <div role="alert" className="validation-banner" style={{ marginBottom: "0.75rem" }}>
+            {draftErr}
+          </div>
+        )}
+        <div className="field-card" style={{ marginBottom: "0.75rem" }}>
+          <label>{t.draftFileLabel}</label>
+          <input
+            ref={draftFileInputRef}
+            type="file"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.svg,.tif,.tiff,.bmp,.heic,.heif,.xlsx,.docx,.pptx,.eml,.html,.htm,.csv,.tsv,.xml,.json,.md,.txt"
+            hidden
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null;
+              setDraftFile(f);
+              setDraftErr("");
+            }}
+          />
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.35rem" }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={drafting}
+              onClick={() => draftFileInputRef.current?.click()}
+            >
+              <Upload size={13} aria-hidden="true" />
+              {t.draftFileChoose}
+            </button>
+            {draftFile && (
+              <>
+                <span className="badge badge-neutral mono">{draftFile.name}</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  disabled={drafting}
+                  onClick={() => {
+                    setDraftFile(null);
+                    if (draftFileInputRef.current) draftFileInputRef.current.value = "";
+                  }}
+                >
+                  {t.draftFileClear}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="field-card" style={{ marginBottom: "0.85rem" }}>
+          <label htmlFor={draftPromptId}>{t.draftPromptLabel}</label>
+          <textarea
+            id={draftPromptId}
+            rows={4}
+            placeholder={t.draftPromptPlaceholder}
+            value={draftDesc}
+            disabled={drafting}
+            onChange={(e) => {
+              setDraftDesc(e.target.value);
+              setDraftErr("");
+            }}
+            style={{ width: "100%", resize: "vertical", marginTop: "0.35rem" }}
+          />
+        </div>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={drafting}
+            onClick={() => setDraftModalOpen(false)}
+          >
+            {t.cancelBtn}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-neon"
+            disabled={drafting}
+            onClick={() => void handleGenerateDraft()}
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            {drafting ? t.draftGenerating : t.draftGenerateBtn}
           </button>
         </div>
       </ModalDialog>

@@ -243,6 +243,19 @@ export interface UIStrings {
     filterAriaLabel: string;
     templateLoadErr: string;
     unsavedBadge: string;
+    draftBtn: string;
+    draftModalTitle: string;
+    draftModalDesc: string;
+    draftFileLabel: string;
+    draftFileChoose: string;
+    draftFileClear: string;
+    draftPromptLabel: string;
+    draftPromptPlaceholder: string;
+    draftGenerateBtn: string;
+    draftGenerating: string;
+    draftNeedInputErr: string;
+    draftDonePrefix: string;
+    draftFailedPrefix: string;
   };
   evals: {
     title: string;
@@ -642,6 +655,19 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       filterAriaLabel: "Filter templates by region or industry",
       templateLoadErr: "Could not load template gallery:",
       unsavedBadge: "UNSAVED",
+      draftBtn: "Draft with AI",
+      draftModalTitle: "Generate Workflow Draft with AI",
+      draftModalDesc: "Upload a sample document and/or describe the fields and checks you need. The draft is verified by the built-in YAML validator before loading into the editor and is not saved until you click Save & Activate.",
+      draftFileLabel: "Sample Document (optional)",
+      draftFileChoose: "Choose Sample File",
+      draftFileClear: "Remove",
+      draftPromptLabel: "Workflow Requirements (optional if sample uploaded)",
+      draftPromptPlaceholder: "e.g. Extract supplier, invoice date, line items, 8% tax check, and require manager review above $5,000...",
+      draftGenerateBtn: "Generate Verified Draft",
+      draftGenerating: "Generating & checking...",
+      draftNeedInputErr: "Upload a sample file or describe the workflow requirements first.",
+      draftDonePrefix: "Draft ready",
+      draftFailedPrefix: "Draft generation failed:",
     },
     evals: {
       title: "Accuracy Benchmark",
@@ -1045,6 +1071,19 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       filterAriaLabel: "按地区或行业筛选工作流模板",
       templateLoadErr: "模板画廊加载失败：",
       unsavedBadge: "未保存",
+      draftBtn: "AI 生成草稿",
+      draftModalTitle: "用 AI 生成工作流 YAML 草稿",
+      draftModalDesc: "上传 1 份样本单据，或用自然语言描述需要提取的字段与校验规则。草稿会先通过内置规则编译器校验后再填入编辑器，需人工审核并点击“保存并立即生效”才会启用。",
+      draftFileLabel: "样本单据（选填，支持 PDF/图片/Office/邮件等）",
+      draftFileChoose: "选择样本文件",
+      draftFileClear: "移除",
+      draftPromptLabel: "业务要求说明（上传样本时可选填）",
+      draftPromptPlaceholder: "例如：提取供应商、单号、明细行、校验 8% 税率，金额超过 10,000 时要求经理复核...",
+      draftGenerateBtn: "生成并校验草稿",
+      draftGenerating: "正在生成并校验...",
+      draftNeedInputErr: "请先上传样本文件，或输入一段业务要求说明。",
+      draftDonePrefix: "草稿已生成",
+      draftFailedPrefix: "草稿生成失败：",
     },
     evals: {
       title: "模型准确率评测",
@@ -1448,6 +1487,19 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       filterAriaLabel: "Tapis templat mengikut wilayah atau industri",
       templateLoadErr: "Gagal memuatkan galeri templat:",
       unsavedBadge: "BELUM DISIMPAN",
+      draftBtn: "Draf Dengan AI",
+      draftModalTitle: "Jana Draf Aliran Kerja Dengan AI",
+      draftModalDesc: "Muat naik dokumen sampel dan/atau terangkan medan serta semakan yang diperlukan. Draf disahkan oleh penyemak YAML sebelum dimuatkan ke editor dan tidak disimpan sehingga anda klik Simpan & Aktifkan.",
+      draftFileLabel: "Dokumen Sampel (pilihan)",
+      draftFileChoose: "Pilih Fail Sampel",
+      draftFileClear: "Buang",
+      draftPromptLabel: "Keperluan Aliran Kerja (pilihan jika sampel dimuat naik)",
+      draftPromptPlaceholder: "cth. Ekstrak pembekal, tarikh, item baris, semak cukai 8%, dan perlu semakan pengurus melebihi RM10,000...",
+      draftGenerateBtn: "Jana & Sahkan Draf",
+      draftGenerating: "Menjana & menyemak...",
+      draftNeedInputErr: "Sila muat naik fail sampel atau masukkan keperluan aliran kerja dahulu.",
+      draftDonePrefix: "Draf siap",
+      draftFailedPrefix: "Gagal menjana draf:",
     },
     evals: {
       title: "Penanda Aras Ketepatan",

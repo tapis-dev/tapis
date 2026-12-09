@@ -1,6 +1,6 @@
 # Declarative Pipeline YAML Reference
 
-Every Tapis workflow is a single Git-friendly YAML file validated strictly (`KnownFields(true)`, single YAML document, `version: 1`) at load time against both structural invariants and [`schemas/pipeline.schema.json`](../schemas/pipeline.schema.json). Unknown or misspelled keys are rejected immediately so typos never silently disable compliance checks.
+Every Tapis workflow is a single Git-friendly YAML file validated strictly (`KnownFields(true)`, single YAML document, `version: 1`) at load time against both structural invariants and [`schemas/pipeline.schema.json`](../schemas/pipeline.schema.json). Unknown or misspelled keys are rejected immediately so typos never silently disable compliance checks. You can also generate a compiler-verified starter YAML from any sample document or plain-language description via **Draft with AI** in Workflow Studio (`POST /api/v1/pipelines/draft`).
 
 ## IDE Autocomplete
 

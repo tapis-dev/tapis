@@ -171,6 +171,17 @@ export interface DryRunResult {
   latency_ms: number;
 }
 
+export interface DraftPipelineResult {
+  pipeline: string;
+  yaml: string;
+  summary: string;
+  model: string;
+  attempts: number;
+  token_cost_usd: number;
+  latency_ms: number;
+  warnings?: string[];
+}
+
 export interface EvalRunRecord {
   id: string;
   pipeline_name: string;

@@ -137,6 +137,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/providers", s.handleListProviders)
 	s.mux.HandleFunc("POST /api/v1/pipelines", s.handleUpsertPipeline)
 	s.mux.HandleFunc("POST /api/v1/pipelines/dry-run", s.handleDryRunPipeline)
+	s.mux.HandleFunc("POST /api/v1/pipelines/draft", s.handleDraftPipeline)
 	s.mux.HandleFunc("DELETE /api/v1/pipelines/{name}", s.handleDeletePipeline)
 	s.mux.HandleFunc("GET /api/v1/metrics", s.handleMetrics)
 	s.mux.HandleFunc("POST /api/v1/route/ingest", s.handleRouteIngest)
@@ -1273,6 +1274,85 @@ func (s *Server) handleDryRunPipeline(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDraftPipeline(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	var req engine.DraftPipelineRequest
+
+	if isMultipartRequest(r) {
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid multipart draft request: "+err.Error())
+			return
+		}
+		defer func() {
+			if r.MultipartForm != nil {
+				_ = r.MultipartForm.RemoveAll()
+			}
+		}()
+		req.Description = r.FormValue("description")
+		req.Provider = r.FormValue("provider")
+		req.Model = r.FormValue("model")
+		req.ReasoningEffort = r.FormValue("reasoning_effort")
+		req.LocalOnly = strings.EqualFold(r.FormValue("local_only"), "true")
+		if file, hdr, err := r.FormFile("file"); err == nil {
+			defer file.Close()
+			req.Filename = hdr.Filename
+			req.ContentType = hdr.Header.Get("Content-Type")
+			req.RawBytes, _ = io.ReadAll(file)
+		}
+	} else {
+		var body struct {
+			Description     string `json:"description"`
+			Filename        string `json:"filename"`
+			ContentType     string `json:"content_type"`
+			FileBase64      string `json:"file_base64"`
+			Provider        string `json:"provider"`
+			Model           string `json:"model"`
+			ReasoningEffort string `json:"reasoning_effort"`
+			LocalOnly       bool   `json:"local_only"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid draft json: "+err.Error())
+			return
+		}
+		req.Description = body.Description
+		req.Filename = body.Filename
+		req.ContentType = body.ContentType
+		req.Provider = body.Provider
+		req.Model = body.Model
+		req.ReasoningEffort = body.ReasoningEffort
+		req.LocalOnly = body.LocalOnly
+		if strings.TrimSpace(body.FileBase64) != "" {
+			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(body.FileBase64))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid file_base64: "+err.Error())
+				return
+			}
+			req.RawBytes = decoded
+		}
+	}
+	if req.ContentType == "" && len(req.RawBytes) > 0 {
+		req.ContentType = detectContentType(req.Filename, req.RawBytes)
+	}
+	res, err := s.engine.DraftPipeline(r.Context(), req)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(strings.ToLower(err.Error()), "spend cap") {
+			status = http.StatusTooManyRequests
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	s.recordAPIAudit(r, res.Pipeline, "", "pipeline_draft_generated", "", "human", map[string]any{
+		"model":    res.Model,
+		"attempts": res.Attempts,
+		"filename": req.Filename,
+	})
 	writeJSON(w, http.StatusOK, res)
 }
 
