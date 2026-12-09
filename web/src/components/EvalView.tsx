@@ -3,6 +3,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, FlaskConical, Play, XCircle } 
 import type { UIStrings } from "../i18n";
 import { apiFetch } from "../lib/api";
 import type { EvalRunRecord, ProviderCatalogItem } from "../types";
+import { ProviderLogo } from "./ProviderLogos";
 
 interface EvalViewProps {
   activePipeline: string;
@@ -100,7 +101,10 @@ export function EvalView({ activePipeline, t, categoryLabels, onNotify }: EvalVi
 
         <form onSubmit={(e) => void handleRun(e)} style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "flex-end", marginBottom: "1rem" }}>
           <div className="field-card" style={{ minWidth: "180px" }}>
-            <label htmlFor={provId}>{t.providerLabel}</label>
+            <label htmlFor={provId} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+              <ProviderLogo provider={provider || "auto"} size={14} />
+              {t.providerLabel}
+            </label>
             <select
               id={provId}
               className="pipeline-select"

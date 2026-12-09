@@ -353,7 +353,10 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
           <form className="inspector-form" onSubmit={(e) => void handleSave(e)}>
             <div className="field-grid settings-grid">
               <div className="field-card">
-                <label htmlFor={ids.prov}>{t.defaultModelLabel}</label>
+                <label htmlFor={ids.prov} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                  <ProviderLogo provider={activeProviderSpec?.id ?? defaultProvider} size={15} />
+                  {t.defaultModelLabel}
+                </label>
                 <select
                   id={ids.prov}
                   className="pipeline-select"
@@ -519,6 +522,10 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
 
             {activeProviderSpec && activeProviderSpec.models.length > 0 && (
               <div className="field-card" style={{ marginBottom: "0.85rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", marginBottom: "0.35rem", fontWeight: 700, fontSize: "0.82rem" }}>
+                  <ProviderLogo provider={activeProviderSpec.id} size={16} />
+                  <span>{activeProviderSpec.name}</span>
+                </div>
                 <div className="muted" style={{ fontSize: "0.78rem", marginBottom: "0.45rem" }}>
                   {activeProviderSpec.description}
                 </div>
@@ -612,7 +619,14 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
               <div className="field-card">
                 <div className="field-head">
                   <label htmlFor={ids.key} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-                    <ProviderLogo provider="openai" size={14} />
+                    <ProviderLogo
+                      provider={
+                        activeProviderSpec && activeProviderSpec.protocol === "openai_compat"
+                          ? activeProviderSpec.id
+                          : "openai"
+                      }
+                      size={14}
+                    />
                     {t.openaiKeyLabel}
                   </label>
                   {settings?.has_api_key && <span className="badge badge-neon"><CheckCircle2 size={10} aria-hidden="true" /> {t.keySetBadge}</span>}

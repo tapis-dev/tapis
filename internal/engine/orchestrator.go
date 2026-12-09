@@ -362,7 +362,7 @@ func isForeignModelForProvider(providerID, model string) bool {
 		return true
 	}
 	switch providerID {
-	case "openai_compat", "openrouter", "litellm", "siliconflow", "together", "fireworks", "nvidia":
+	case "openai_compat", "openrouter", "huggingface", "litellm", "siliconflow", "together", "fireworks", "nvidia":
 		// Multi-vendor routers and custom OpenAI-compat gateways accept arbitrary model IDs.
 		return false
 	case "gemini":

@@ -10,8 +10,8 @@ import (
 
 func TestCatalogCompletenessAndPricingLookup(t *testing.T) {
 	cat := Catalog()
-	if len(cat) < 24 {
-		t.Fatalf("expected comprehensive OSS provider catalog (>=24), got %d", len(cat))
+	if len(cat) < 28 {
+		t.Fatalf("expected comprehensive OSS provider catalog (>=28), got %d", len(cat))
 	}
 
 	seen := map[string]bool{}
@@ -46,6 +46,9 @@ func TestCatalogCompletenessAndPricingLookup(t *testing.T) {
 		"lm-studio":    "lmstudio",
 		"llama-server": "llamacpp",
 		"grok":         "xai",
+		"muse":         "meta",
+		"meta-ai":      "meta",
+		"hf":           "huggingface",
 	} {
 		spec, ok := LookupProvider(alias)
 		if !ok || spec.ID != want {
@@ -59,6 +62,9 @@ func TestCatalogCompletenessAndPricingLookup(t *testing.T) {
 	}
 	if in, out, ok := LookupModelPricing("gemini-3.5-flash-lite"); !ok || in != 0.30 || out != 2.50 {
 		t.Fatalf("unexpected gemini-3.5-flash-lite pricing: in=%v out=%v ok=%v", in, out, ok)
+	}
+	if in, out, ok := LookupModelPricing("muse-ember-1.1"); !ok || in != 0.07 || out != 0.35 {
+		t.Fatalf("unexpected muse-ember-1.1 pricing: in=%v out=%v ok=%v", in, out, ok)
 	}
 }
 
