@@ -48,8 +48,8 @@
                    v                            v
         +--------------------------------------------------+
         |  4. Idempotent Sinks + SHA-256 Audit Hash Chain  |
-        |     PostgreSQL ACID / Retrying HMAC Webhook /    |
-        |     CSV / JSONL + `tapis audit verify` & MCP     |
+        |     PostgreSQL / MySQL / SQL Server ACID /       |
+        |     Retrying HMAC Webhook / CSV / JSONL + MCP    |
         +--------------------------------------------------+
 ```
 
@@ -115,7 +115,7 @@ Each solves a different layer and pairs cleanly with Tapis:
 <details>
 <summary><strong>Why SQLite? Can this run in real enterprise environments?</strong></summary>
 
-SQLite WAL (zero-CGO single binary, version-tracked `schema_migrations`, indexed) stores only Tapis's operational queue, vendor rules, and SHA-256 audit ledger so teams can self-host in 30 seconds with zero infra overhead, while **production outputs sync directly to PostgreSQL (Parent/Child ACID), retrying HMAC Webhooks, or accounting CSV/JSONL**. Under the hood, `store.Repository` and `store.BlobStore` are decoupled Go interfaces and every pipeline and vendor rule exports cleanly as plain text via `tapis context export`.
+SQLite WAL (zero-CGO single binary, version-tracked `schema_migrations`, indexed) stores only Tapis's operational queue, vendor rules, and SHA-256 audit ledger so teams can self-host in 30 seconds with zero infra overhead, while **production outputs sync directly to PostgreSQL, MySQL / MariaDB, or Microsoft SQL Server (Parent/Child ACID), retrying HMAC Webhooks, or accounting CSV/JSONL**. Under the hood, `store.Repository` and `store.BlobStore` are decoupled Go interfaces and every pipeline and vendor rule exports cleanly as plain text via `tapis context export`.
 
 </details>
 
@@ -364,7 +364,7 @@ internal/store/       Pure-Go SQLite persistence (WAL mode, embedded SQL migrati
 internal/validator/   Deterministic math, ratio_in, in_set, regex, date_range, lookup, and policy triggers
 internal/extractor/   Built-in demo, Gemini, Anthropic, OpenAI-compat + hardened PDF rasterizer/text bridge
 internal/source/      Folder watcher, TLS IMAP poller, and pure-Go AWS SigV4 S3 poller
-internal/sink/        Process-locked CSV/Flat CSV/JSONL, PostgreSQL Parent/Child ACID, Signed Webhook
+internal/sink/        Process-locked CSV/Flat CSV/JSONL, PostgreSQL / MySQL / SQL Server Parent/Child ACID, Retrying HMAC Webhook
 internal/eval/        Golden dataset regression runner (accuracy, validator pass, cost, latency)
 internal/engine/      Document state machine + Vendor Learning Rules Flywheel + Compliance controls
 internal/api/         REST API server, RBAC/Auth, SSE live stream, OpenAPI 3.1 schema, health & metrics

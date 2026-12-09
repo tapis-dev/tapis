@@ -170,7 +170,51 @@ sink:
 
 See [`examples/integrations/postgres-stack/`](../examples/integrations/postgres-stack/) for a full runnable Compose stack.
 
-### 5. HMAC-Signed Webhook (`type: webhook`)
+### 5. MySQL / MariaDB / TiDB ACID Sink (`type: mysql`)
+
+Pure-Go zero-CGO idempotent upsert (`INSERT ... ON DUPLICATE KEY UPDATE`) with `utf8mb4` InnoDB tables, automatic missing-column evolution via `information_schema`, optional Parent + Child relational ACID transactions, and `netguard.SafeDialContext` (`compliance.local_only` safe). Accepts either `mysql://user:pass@host:3306/db` URIs or standard Go MySQL DSNs:
+
+```yaml
+sink:
+  type: mysql
+  dsn_env: TAPIS_MYSQL_DSN       # e.g. mysql://tapis:secret@127.0.0.1:3306/finance_db
+  table: invoices
+  idempotency_key: "{{vendor_name}}:{{invoice_no}}"
+  column_map:
+    vendor_name: vendor_name
+    invoice_no: invoice_no
+    total: total
+  child_table: invoice_line_items
+  child_array_field: line_items
+  child_foreign_key: invoice_key
+  child_columns:
+    description: description
+    amount: amount
+```
+
+### 6. Microsoft SQL Server / Azure SQL ACID Sink (`type: mssql`)
+
+Pure-Go zero-CGO idempotent T-SQL `MERGE ... WITH (HOLDLOCK)` sink with automatic `OBJECT_ID` / `COL_LENGTH` table and column evolution, optional Parent + Child relational ACID transactions, and `netguard.SafeDialContext` (`compliance.local_only` safe):
+
+```yaml
+sink:
+  type: mssql
+  dsn_env: TAPIS_MSSQL_DSN       # e.g. sqlserver://sa:StrongPass!@127.0.0.1:1433?database=erp_db
+  table: invoices
+  idempotency_key: "{{vendor_name}}:{{invoice_no}}"
+  column_map:
+    vendor_name: vendor_name
+    invoice_no: invoice_no
+    total: total
+  child_table: invoice_line_items
+  child_array_field: line_items
+  child_foreign_key: invoice_key
+  child_columns:
+    description: description
+    amount: amount
+```
+
+### 7. HMAC-Signed Webhook (`type: webhook`)
 
 Posts validated JSON payloads with optional `HMAC-SHA256` signature (`X-Tapis-Signature: sha256=<hex>`), `X-Tapis-Idempotency-Key`, and SSRF protection (`netguard.SafeHTTPClient`; blocked when `compliance.local_only: true`):
 

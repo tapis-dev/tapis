@@ -60,6 +60,8 @@ var allowedSecretPrefixes = []string{
 	"TAPIS_SOURCE_",
 	"TAPIS_PG_",
 	"TAPIS_POSTGRES_",
+	"TAPIS_MYSQL_",
+	"TAPIS_MSSQL_",
 	"TAPIS_IMAP_",
 	"TAPIS_S3_",
 	"TAPIS_WEBHOOK_",

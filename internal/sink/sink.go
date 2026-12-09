@@ -43,6 +43,10 @@ func NewFromConfig(pipelineName string, cfg pipeline.SinkConfig) (plugin.SinkPlu
 		return NewWebhook(cfg.URL, cfg.Headers, secret), nil
 	case "postgres":
 		return NewPostgresFromConfig(pipelineName, cfg)
+	case "mysql":
+		return NewMySQLFromConfig(pipelineName, cfg)
+	case "mssql":
+		return NewMSSQLFromConfig(pipelineName, cfg)
 	default:
 		return nil, fmt.Errorf("unsupported sink type %q", cfg.Type)
 	}

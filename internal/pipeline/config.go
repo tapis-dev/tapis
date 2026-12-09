@@ -458,18 +458,18 @@ func (c *Config) Validate() error {
 		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 			return fmt.Errorf("webhook sink requires http:// or https:// url")
 		}
-	case "postgres":
+	case "postgres", "mysql", "mssql":
 		if strings.TrimSpace(c.Sink.DSN) == "" && strings.TrimSpace(c.Sink.DSNEnv) == "" {
-			return fmt.Errorf("postgres sink requires dsn or dsn_env")
+			return fmt.Errorf("%s sink requires dsn or dsn_env", c.Sink.Type)
 		}
 		if !validSQLIdentRe.MatchString(c.Sink.Table) {
-			return fmt.Errorf("postgres sink table %q must match %s", c.Sink.Table, validSQLIdentRe.String())
+			return fmt.Errorf("%s sink table %q must match %s", c.Sink.Type, c.Sink.Table, validSQLIdentRe.String())
 		}
 		if c.Sink.ChildTable != "" && !validSQLIdentRe.MatchString(c.Sink.ChildTable) {
-			return fmt.Errorf("postgres sink child_table %q must match %s", c.Sink.ChildTable, validSQLIdentRe.String())
+			return fmt.Errorf("%s sink child_table %q must match %s", c.Sink.Type, c.Sink.ChildTable, validSQLIdentRe.String())
 		}
 		if c.Sink.ChildForeignKey != "" && !validSQLIdentRe.MatchString(c.Sink.ChildForeignKey) {
-			return fmt.Errorf("postgres sink child_foreign_key %q must match %s", c.Sink.ChildForeignKey, validSQLIdentRe.String())
+			return fmt.Errorf("%s sink child_foreign_key %q must match %s", c.Sink.Type, c.Sink.ChildForeignKey, validSQLIdentRe.String())
 		}
 		parentReserved := map[string]bool{
 			"idempotency_key": true,
@@ -479,10 +479,10 @@ func (c *Config) Validate() error {
 		}
 		for col := range c.Sink.ColumnMap {
 			if !validSQLIdentRe.MatchString(col) {
-				return fmt.Errorf("postgres column_map key %q is not a valid SQL identifier", col)
+				return fmt.Errorf("%s column_map key %q is not a valid SQL identifier", c.Sink.Type, col)
 			}
 			if parentReserved[strings.ToLower(col)] {
-				return fmt.Errorf("postgres column_map key %q collides with built-in column", col)
+				return fmt.Errorf("%s column_map key %q collides with built-in column", c.Sink.Type, col)
 			}
 		}
 		fkCol := strings.ToLower(strings.TrimSpace(c.Sink.ChildForeignKey))
@@ -497,10 +497,10 @@ func (c *Config) Validate() error {
 		}
 		for col := range c.Sink.ChildColumns {
 			if !validSQLIdentRe.MatchString(col) {
-				return fmt.Errorf("postgres child_columns key %q is not a valid SQL identifier", col)
+				return fmt.Errorf("%s child_columns key %q is not a valid SQL identifier", c.Sink.Type, col)
 			}
 			if childReserved[strings.ToLower(col)] {
-				return fmt.Errorf("postgres child_columns key %q collides with built-in column", col)
+				return fmt.Errorf("%s child_columns key %q collides with built-in column", c.Sink.Type, col)
 			}
 		}
 	default:

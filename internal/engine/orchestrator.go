@@ -1023,8 +1023,13 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 	if err != nil {
 		return failDelivery(sinkCfg.Type, 0, err)
 	}
-	if pg, ok := sinkPlugin.(*sink.PostgresSink); ok {
-		pg.LocalOnly = cfg.Compliance.LocalOnly
+	switch dbSink := sinkPlugin.(type) {
+	case *sink.PostgresSink:
+		dbSink.LocalOnly = cfg.Compliance.LocalOnly
+	case *sink.MySQLSink:
+		dbSink.LocalOnly = cfg.Compliance.LocalOnly
+	case *sink.MSSQLSink:
+		dbSink.LocalOnly = cfg.Compliance.LocalOnly
 	}
 	res, delErr := sinkPlugin.Deliver(ctx, idemKey, data)
 	if delErr != nil {

@@ -194,7 +194,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["jsonl", "csv", "csv_flat", "webhook", "postgres"],
+          "enum": ["jsonl", "csv", "csv_flat", "webhook", "postgres", "mysql", "mssql"],
           "default": "jsonl"
         },
         "path": { "type": "string" },
