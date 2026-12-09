@@ -165,21 +165,21 @@ var providerCatalog = []ProviderSpec{
 		Category:       "gateway",
 		DefaultBaseURL: "https://openrouter.ai/api/v1",
 		DefaultModel:   "google/gemini-3.8-flash",
-		FallbackModel:  "anthropic/claude-sonnet-5-5",
+		FallbackModel:  "anthropic/claude-sonnet-5.5",
 		EnvKey:         "OPENROUTER_API_KEY",
 		RequiresAPIKey: true,
 		LocalOnlySafe:  false,
 		NativePDF:      false,
 		DocsURL:        "https://openrouter.ai/models",
-		Description:    "Unified multi-provider gateway routing 200+ vision and document models under a single API key.",
+		Description:    "Unified multi-provider gateway routing 400+ vision and document models under a single API key.",
 		Models: []ModelSpec{
 			{ID: "google/gemini-3.8-flash", Label: "Gemini 3.8 Flash (via OpenRouter)", Tier: "recommended", InputPer1M: 0.75, OutputPer1M: 3.75, ContextWindow: 1048576, Vision: true},
 			{ID: "google/gemini-3.5-flash-lite", Label: "Gemini 3.5 Flash-Lite (via OpenRouter)", Tier: "fast", InputPer1M: 0.30, OutputPer1M: 2.50, ContextWindow: 1048576, Vision: true},
-			{ID: "anthropic/claude-sonnet-5-5", Label: "Claude Sonnet 5.5 (via OpenRouter)", Tier: "flagship", InputPer1M: 3.00, OutputPer1M: 15.00, ContextWindow: 200000, Vision: true},
+			{ID: "anthropic/claude-sonnet-5.5", Label: "Claude Sonnet 5.5 (via OpenRouter)", Tier: "flagship", InputPer1M: 3.00, OutputPer1M: 15.00, ContextWindow: 200000, Vision: true},
 			{ID: "openai/gpt-6-luna", Label: "GPT-6 Luna (via OpenRouter)", Tier: "fast", InputPer1M: 0.15, OutputPer1M: 0.60, ContextWindow: 400000, Vision: true},
 			{ID: "openai/gpt-6.2-sol", Label: "GPT-6.2 Sol (via OpenRouter)", Tier: "recommended", InputPer1M: 2.00, OutputPer1M: 8.00, ContextWindow: 400000, Vision: true},
 			{ID: "qwen/qwen3.7-plus", Label: "Qwen 3.7 Plus (via OpenRouter)", Tier: "recommended", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 1000000, Vision: true},
-			{ID: "mistralai/mistral-large-latest", Label: "Mistral Large (via OpenRouter)", Tier: "flagship", InputPer1M: 2.00, OutputPer1M: 6.00, ContextWindow: 1000000, Vision: true},
+			{ID: "mistralai/mistral-large-4-0", Label: "Mistral Large 4.0 (via OpenRouter)", Tier: "flagship", InputPer1M: 2.00, OutputPer1M: 6.00, ContextWindow: 1000000, Vision: true},
 		},
 	},
 	{
@@ -400,18 +400,19 @@ var providerCatalog = []ProviderSpec{
 		Protocol:       "openai_compat",
 		Category:       "cloud",
 		DefaultBaseURL: "https://integrate.api.nvidia.com/v1",
-		DefaultModel:   "qwen/qwen3-vl-32b-instruct",
-		FallbackModel:  "meta/llama-4-maverick-17b-128e-instruct",
+		DefaultModel:   "nvidia/nemotron-3.5-super-vl-120b-a12b",
+		FallbackModel:  "mistralai/mistral-large-4-1t-a52b",
 		EnvKey:         "NVIDIA_API_KEY",
 		RequiresAPIKey: true,
 		LocalOnlySafe:  false,
 		NativePDF:      false,
 		DocsURL:        "https://build.nvidia.com/models",
-		Description:    "GPU-optimized NVIDIA NIM cloud and self-hosted enterprise microservices including dedicated Nemotron Parse OCR.",
+		Description:    "GPU-optimized NVIDIA NIM cloud and self-hosted enterprise microservices with Nemotron 3.5 VL and Mistral Large 4.",
 		Models: []ModelSpec{
-			{ID: "qwen/qwen3-vl-32b-instruct", Label: "Qwen3-VL 32B (NIM)", Tier: "recommended", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 131072, Vision: true},
-			{ID: "nvidia/nemotron-parse", Label: "NVIDIA Nemotron Parse (OCR)", Tier: "ocr", InputPer1M: 0.20, OutputPer1M: 0.60, ContextWindow: 32768, Vision: true, Notes: "Dedicated document layout and dense table parser."},
-			{ID: "meta/llama-4-maverick-17b-128e-instruct", Label: "Llama 4 Maverick (NIM)", Tier: "fast", InputPer1M: 0.25, OutputPer1M: 0.75, ContextWindow: 131072, Vision: true},
+			{ID: "nvidia/nemotron-3.5-super-vl-120b-a12b", Label: "Nemotron 3.5 Super VL 120B (NIM)", Tier: "recommended", InputPer1M: 0.40, OutputPer1M: 1.20, ContextWindow: 131072, Vision: true, Notes: "Live NVIDIA NIM multimodal vision-language MoE for invoices, tables, and dense scans."},
+			{ID: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", Label: "Nemotron 3 Nano Omni 30B (NIM)", Tier: "fast", InputPer1M: 0.15, OutputPer1M: 0.45, ContextWindow: 131072, Vision: true},
+			{ID: "mistralai/mistral-large-4-1t-a52b", Label: "Mistral Large 4 1T (NIM)", Tier: "flagship", InputPer1M: 2.00, OutputPer1M: 6.00, ContextWindow: 262144, Vision: true},
+			{ID: "google/gemma-3-12b-it", Label: "Gemma 3 12B (NIM)", Tier: "fast", InputPer1M: 0.10, OutputPer1M: 0.30, ContextWindow: 131072, Vision: true},
 		},
 	},
 	{
@@ -714,9 +715,13 @@ func FetchLiveModels(ctx context.Context, providerID, baseURL, apiKey string, cl
 				DisplayName string `json:"display_name"`
 				Name        string `json:"name"`
 			} `json:"data"`
+			Message string `json:"message"`
 		}
 		if err := json.Unmarshal(raw, &parsed); err != nil {
 			return nil, fmt.Errorf("decode %s models: %w", spec.ID, err)
+		}
+		if len(parsed.Data) == 0 && strings.TrimSpace(parsed.Message) != "" {
+			return nil, sanitizeSecretError(fmt.Errorf("%s /models error: %s", spec.ID, strings.TrimSpace(parsed.Message)), key)
 		}
 		for _, m := range parsed.Data {
 			id := strings.TrimSpace(m.ID)
