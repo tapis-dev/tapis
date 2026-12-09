@@ -109,9 +109,10 @@ var providerCatalog = []ProviderSpec{
 		DocsURL:        "https://docs.anthropic.com/en/docs/about-claude/models/overview",
 		Description:    "Native PDF document blocks and high-precision visual layout extraction via Messages API.",
 		Models: []ModelSpec{
-			{ID: "claude-haiku-5-5", Label: "Claude Haiku 5.5 (Best Value)", Tier: "recommended", InputPer1M: 0.80, OutputPer1M: 4.00, ContextWindow: 200000, NativePDF: true, Vision: true, Notes: "High-speed, best-value tier for receipts, slips, and invoices with Sonnet fallback escalation."},
-			{ID: "claude-sonnet-5-5", Label: "Claude Sonnet 5.5", Tier: "fast", InputPer1M: 3.00, OutputPer1M: 15.00, ContextWindow: 200000, NativePDF: true, Vision: true, Notes: "Balanced daily document extraction workhorse with strong table & contract accuracy."},
-			{ID: "claude-opus-5-5", Label: "Claude Opus 5.5", Tier: "flagship", InputPer1M: 15.00, OutputPer1M: 75.00, ContextWindow: 200000, NativePDF: true, Vision: true, Notes: "Flagship legal, compliance, and complex multi-table reasoning tier."},
+			{ID: "claude-haiku-5-5", Label: "Claude Haiku 5.5 (Best Value)", Tier: "recommended", InputPer1M: 0.10, OutputPer1M: 0.50, ContextWindow: 1000000, NativePDF: true, Vision: true, Notes: "High-volume, low-latency 1M-context tier for receipts, slips, and invoices with adaptive thinking."},
+			{ID: "claude-sonnet-5-5", Label: "Claude Sonnet 5.5", Tier: "fast", InputPer1M: 2.00, OutputPer1M: 10.00, ContextWindow: 1000000, NativePDF: true, Vision: true, Notes: "Balanced 1M-context daily document extraction workhorse with strong table & contract accuracy."},
+			{ID: "claude-opus-5-5", Label: "Claude Opus 5.5", Tier: "flagship", InputPer1M: 4.00, OutputPer1M: 20.00, ContextWindow: 1000000, NativePDF: true, Vision: true, Notes: "Flagship 1M-context always-on adaptive thinking tier for dense legal & compliance packets."},
+			{ID: "claude-fable-5-2", Label: "Claude Fable 5.2", Tier: "flagship", InputPer1M: 8.00, OutputPer1M: 40.00, ContextWindow: 1000000, NativePDF: true, Vision: true, Notes: "Maximum reasoning depth 1M-context model for complex multi-document auditing."},
 		},
 	},
 	{

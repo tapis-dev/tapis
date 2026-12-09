@@ -65,9 +65,11 @@ Tapis never locks you into a model allowlist: **you own the API bill, so any mod
 - Any other live Google AI Studio model (such as `gemma-4-*` or fine-tuned models) can also be typed directly.
 
 ### Anthropic Claude (`provider: anthropic`)
-- `claude-haiku-5-5` (fast, cost-efficient high-volume tier)
-- `claude-sonnet-5-5` (recommended balanced daily document & table workhorse)
-- `claude-opus-5-5` (flagship legal & complex compliance reasoning tier)
+- `claude-haiku-5-5` (fast, ultra-low-cost 1M-context high-volume tier: `$0.10 / $0.50` per 1M tokens)
+- `claude-sonnet-5-5` (recommended balanced 1M-context daily document & table workhorse: `$2.00 / $10.00` per 1M tokens)
+- `claude-opus-5-5` (flagship 1M-context always-on adaptive thinking tier for dense legal & compliance packets: `$4.00 / $20.00` per 1M tokens)
+- `claude-fable-5-2` (maximum reasoning depth 1M-context model: `$8.00 / $40.00` per 1M tokens)
+- Note: On Claude 5.x / 4.7+ adaptive thinking models, Tapis automatically omits `temperature=0` and translates `reasoning_effort` into `output_config.effort` + `thinking: {type: "adaptive"}` (while preserving legacy `budget_tokens` for Claude 4.5 / 3.7).
 
 ### OpenAI (`provider: openai`)
 - `gpt-6-luna` (recommended best-value default for high-volume invoices, receipts, and vision extraction; live-verified 100% golden accuracy at ~$0.0003-$0.0004/doc)

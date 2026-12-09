@@ -46,6 +46,34 @@ func (a *AnthropicExtractor) WithReasoningEffort(effort string) *AnthropicExtrac
 	return a
 }
 
+func anthropicUsesAdaptiveThinking(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(m, "/"); idx >= 0 {
+		m = m[idx+1:]
+	}
+	for _, marker := range []string{"-5-", "-5.", "sonnet-5", "opus-5", "haiku-5", "fable", "mythos", "4-7", "4.7", "4-8", "4.8"} {
+		if strings.Contains(m, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func anthropicAdaptiveEffort(effort string) string {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal", "low":
+		return "low"
+	case "medium":
+		return "medium"
+	case "high":
+		return "high"
+	case "xhigh":
+		return "xhigh"
+	default:
+		return ""
+	}
+}
+
 func anthropicThinkingBudget(effort string) int {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
 	case "minimal":
@@ -112,7 +140,15 @@ func (a *AnthropicExtractor) Extract(ctx context.Context, doc plugin.RawDocument
 			{"role": "user", "content": content},
 		},
 	}
-	if budget := anthropicThinkingBudget(a.ReasoningEffort); budget > 0 {
+	if anthropicUsesAdaptiveThinking(a.Model) {
+		// Claude 5.x / 4.7+ models use adaptive thinking and reject both temperature=0 and
+		// legacy thinking.type=enabled/budget_tokens; control depth via output_config.effort.
+		payload["max_tokens"] = 8192
+		if eff := anthropicAdaptiveEffort(a.ReasoningEffort); eff != "" {
+			payload["thinking"] = map[string]any{"type": "adaptive"}
+			payload["output_config"] = map[string]any{"effort": eff}
+		}
+	} else if budget := anthropicThinkingBudget(a.ReasoningEffort); budget > 0 {
 		payload["thinking"] = map[string]any{
 			"type":          "enabled",
 			"budget_tokens": budget,
@@ -141,10 +177,20 @@ func (a *AnthropicExtractor) Extract(ctx context.Context, doc plugin.RawDocument
 		})
 	}
 	respBytes, err := postAnthropic(payload)
-	if err != nil && payload["thinking"] != nil && isUnsupportedReasoningErr(err) {
-		delete(payload, "thinking")
-		payload["max_tokens"] = 4096
-		payload["temperature"] = 0
+	for retry := 0; err != nil && retry < 2; retry++ {
+		changed := false
+		if payload["temperature"] != nil && isUnsupportedTemperatureErr(err) {
+			delete(payload, "temperature")
+			changed = true
+		}
+		if (payload["thinking"] != nil || payload["output_config"] != nil) && isUnsupportedReasoningErr(err) {
+			delete(payload, "thinking")
+			delete(payload, "output_config")
+			changed = true
+		}
+		if !changed {
+			break
+		}
 		respBytes, err = postAnthropic(payload)
 	}
 	if err != nil {

@@ -68,6 +68,8 @@ func isUnsupportedReasoningErr(err error) bool {
 		strings.Contains(msg, "thinkingbudget") ||
 		strings.Contains(msg, "thinking_budget") ||
 		strings.Contains(msg, "budget_tokens") ||
+		strings.Contains(msg, "output_config") ||
+		strings.Contains(msg, "effort") ||
 		strings.Contains(msg, "thinking")
 	if !hasField {
 		return false
@@ -323,12 +325,14 @@ func estimateTokenCost(provider, baseURL, model string, inputTokens, outputToken
 		}
 	case "anthropic":
 		switch {
-		case strings.Contains(m, "opus") || strings.Contains(m, "fable"):
-			inPerM, outPerM = 15.0, 75.0
+		case strings.Contains(m, "fable") || strings.Contains(m, "mythos"):
+			inPerM, outPerM = 8.0, 40.0
+		case strings.Contains(m, "opus"):
+			inPerM, outPerM = 4.0, 20.0
 		case strings.Contains(m, "haiku"):
-			inPerM, outPerM = 0.80, 4.0
+			inPerM, outPerM = 0.10, 0.50
 		default: // sonnet
-			inPerM, outPerM = 3.0, 15.0
+			inPerM, outPerM = 2.0, 10.0
 		}
 	default: // openai_compat
 		switch {

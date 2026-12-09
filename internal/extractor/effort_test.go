@@ -130,34 +130,66 @@ func TestGeminiThinkingConfigAndAutoRecovery(t *testing.T) {
 	}
 }
 
-func TestAnthropicThinkingBudgetAndOmittedTemperature(t *testing.T) {
-	var seenBudget float64
-	var hasTemp bool
+func TestAnthropicAdaptiveEffortForClaude5AndLegacyBudgetForClaude4(t *testing.T) {
+	// 1. Claude 5.5 must use output_config.effort + thinking.type=adaptive (never budget_tokens or temperature=0).
+	var seenEffort, seenThinkingType string
+	var hasBudget, hasTemp bool
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv5 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		_, hasTemp = body["temperature"]
 		if th, ok := body["thinking"].(map[string]any); ok {
-			seenBudget, _ = th["budget_tokens"].(float64)
+			seenThinkingType, _ = th["type"].(string)
+			_, hasBudget = th["budget_tokens"]
+		}
+		if oc, ok := body["output_config"].(map[string]any); ok {
+			seenEffort, _ = oc["effort"].(string)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"{\"data\":{\"total\":99},\"confidences\":{\"total\":0.98}}"}],"usage":{"input_tokens":10,"output_tokens":10}}`))
 	}))
-	defer srv.Close()
+	defer srv5.Close()
 
-	ext := NewAnthropic(srv.URL, "ant-key", "claude-sonnet-5-5").WithReasoningEffort("high")
-	ext.Client = srv.Client()
-
-	_, err := ext.Extract(context.Background(), plugin.RawDocument{
+	ext5 := NewAnthropic(srv5.URL, "ant-key", "claude-sonnet-5-5").WithReasoningEffort("high")
+	ext5.Client = srv5.Client()
+	if _, err := ext5.Extract(context.Background(), plugin.RawDocument{
 		Filename:    "doc.txt",
 		ContentType: "text/plain",
 		Bytes:       []byte("Total: 99"),
-	}, map[string]any{"total": map[string]any{"type": "number"}}, nil)
-	if err != nil {
-		t.Fatalf("Anthropic Extract failed: %v", err)
+	}, map[string]any{"total": map[string]any{"type": "number"}}, nil); err != nil {
+		t.Fatalf("Anthropic Claude 5.5 Extract failed: %v", err)
 	}
-	if seenBudget != 8192 || hasTemp {
-		t.Fatalf("expected budget_tokens=8192 and omitted temperature, got budget=%v hasTemp=%v", seenBudget, hasTemp)
+	if seenThinkingType != "adaptive" || seenEffort != "high" || hasBudget || hasTemp {
+		t.Fatalf("Claude 5.5 expected adaptive + effort=high without budget/temperature, got type=%q effort=%q hasBudget=%v hasTemp=%v",
+			seenThinkingType, seenEffort, hasBudget, hasTemp)
+	}
+
+	// 2. Legacy Claude 4.5 still uses thinking.type=enabled + budget_tokens.
+	var legacyBudget float64
+	var legacyHasTemp bool
+	srv4 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, legacyHasTemp = body["temperature"]
+		if th, ok := body["thinking"].(map[string]any); ok {
+			legacyBudget, _ = th["budget_tokens"].(float64)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"{\"data\":{\"total\":50},\"confidences\":{\"total\":0.98}}"}],"usage":{"input_tokens":10,"output_tokens":10}}`))
+	}))
+	defer srv4.Close()
+
+	ext4 := NewAnthropic(srv4.URL, "ant-key", "claude-sonnet-4-5").WithReasoningEffort("high")
+	ext4.Client = srv4.Client()
+	if _, err := ext4.Extract(context.Background(), plugin.RawDocument{
+		Filename:    "doc.txt",
+		ContentType: "text/plain",
+		Bytes:       []byte("Total: 50"),
+	}, map[string]any{"total": map[string]any{"type": "number"}}, nil); err != nil {
+		t.Fatalf("Anthropic Claude 4.5 Extract failed: %v", err)
+	}
+	if legacyBudget != 8192 || legacyHasTemp {
+		t.Fatalf("Claude 4.5 expected budget_tokens=8192 and omitted temperature, got budget=%v hasTemp=%v", legacyBudget, legacyHasTemp)
 	}
 }
