@@ -32,11 +32,16 @@ func NewOpenAICompat(baseURL, apiKey, model string) *OpenAICompatExtractor {
 	if strings.TrimSpace(model) == "" {
 		model = "gpt-6-luna"
 	}
+	timeout := 60 * time.Second
+	if netguard.IsLoopbackURL(base) {
+		// Local Ollama/LM Studio/vLLM/llama.cpp vision & thinking models need extra headroom on laptop GPUs/CPUs.
+		timeout = 180 * time.Second
+	}
 	return &OpenAICompatExtractor{
 		BaseURL: base,
 		APIKey:  strings.TrimSpace(apiKey),
 		Model:   strings.TrimSpace(model),
-		Client:  netguard.SafeHTTPClient(60 * time.Second),
+		Client:  netguard.SafeHTTPClient(timeout),
 	}
 }
 
@@ -198,14 +203,15 @@ func (e *OpenAICompatExtractor) postChatCompletion(ctx context.Context, payload 
 	})
 }
 
-// supportsZeroTemperature returns false for reasoning/unified model families (OpenAI GPT-5+,
-// GPT-6+, o1/o3/o4, DeepSeek Reasoner) that reject explicit temperature=0.
+// supportsZeroTemperature returns false for reasoning/thinking model families (OpenAI GPT-5+,
+// GPT-6+, o1/o3/o4, DeepSeek Reasoner/R1, Qwen3/QwQ) that either reject temperature=0 or loop
+// greedily when forced to temperature=0 during thinking.
 func supportsZeroTemperature(model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if idx := strings.LastIndex(m, "/"); idx >= 0 {
 		m = m[idx+1:]
 	}
-	for _, prefix := range []string{"gpt-5", "gpt-6", "gpt-7", "o1", "o3", "o4", "deepseek-reasoner"} {
+	for _, prefix := range []string{"gpt-5", "gpt-6", "gpt-7", "o1", "o3", "o4", "deepseek-reasoner", "deepseek-r1", "qwen3", "qwq"} {
 		if strings.HasPrefix(m, prefix) {
 			return false
 		}

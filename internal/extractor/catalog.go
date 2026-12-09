@@ -421,7 +421,7 @@ var providerCatalog = []ProviderSpec{
 		Protocol:       "openai_compat",
 		Category:       "local",
 		DefaultBaseURL: "http://127.0.0.1:11434/v1",
-		DefaultModel:   "qwen3-vl:8b",
+		DefaultModel:   "qwen3-vl:8b-instruct",
 		FallbackModel:  "gemma4:12b",
 		RequiresAPIKey: false,
 		LocalOnlySafe:  true,
@@ -429,7 +429,8 @@ var providerCatalog = []ProviderSpec{
 		DocsURL:        "https://ollama.com/search?c=vision",
 		Description:    "100% private air-gapped local vision models ($0.00/doc, compatible with compliance.local_only: true).",
 		Models: []ModelSpec{
-			{ID: "qwen3-vl:8b", Label: "Qwen3-VL 8B", Tier: "recommended", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Best local multilingual document & invoice VLM for 8-16GB VRAM / Apple Silicon."},
+			{ID: "qwen3-vl:8b-instruct", Label: "Qwen3-VL 8B Instruct", Tier: "recommended", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Fast non-thinking multilingual document & invoice VLM for 16GB+ VRAM / Apple Silicon."},
+			{ID: "qwen3-vl:4b-instruct", Label: "Qwen3-VL 4B Instruct (Compact)", Tier: "fast", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Compact 3.3GB fast non-thinking vision model verified live on Apple M4 16GB."},
 			{ID: "gemma4:12b", Label: "Google Gemma 4 12B", Tier: "local", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Native multimodal open-weight architecture with strong VRAM efficiency."},
 			{ID: "glm-ocr", Label: "GLM-OCR", Tier: "ocr", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Lightweight dedicated document OCR & layout specialist."},
 			{ID: "qwen3.8:27b", Label: "Qwen 3.8 27B", Tier: "flagship", InputPer1M: 0, OutputPer1M: 0, Vision: true, Notes: "Workstation-grade local vision accuracy (24GB+ VRAM / unified memory)."},

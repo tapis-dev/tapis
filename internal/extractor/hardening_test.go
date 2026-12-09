@@ -113,12 +113,12 @@ func TestLocalOllamaReportsZeroCost(t *testing.T) {
 }
 
 func TestOpenAICompatTemperatureHandlingForGPT6AndFutureReasoningModels(t *testing.T) {
-	// 1. Known GPT-5+/6+/o3 models omit temperature=0 proactively.
-	if supportsZeroTemperature("gpt-6-luna") || supportsZeroTemperature("openai/gpt-6.2-sol") || supportsZeroTemperature("gpt-5-mini") || supportsZeroTemperature("o3") {
-		t.Fatal("expected GPT-5/GPT-6/o3 models to omit explicit temperature=0")
+	// 1. Known GPT-5+/6+/o3 and Qwen3 thinking models omit temperature=0 proactively.
+	if supportsZeroTemperature("gpt-6-luna") || supportsZeroTemperature("openai/gpt-6.2-sol") || supportsZeroTemperature("gpt-5-mini") || supportsZeroTemperature("o3") || supportsZeroTemperature("qwen3-vl:8b") || supportsZeroTemperature("qwen3-vl:4b") {
+		t.Fatal("expected GPT-5/GPT-6/o3/Qwen3 thinking models to omit explicit temperature=0")
 	}
-	if !supportsZeroTemperature("gpt-4.1-mini") || !supportsZeroTemperature("qwen3-vl:8b") {
-		t.Fatal("expected standard vision models to keep temperature=0")
+	if !supportsZeroTemperature("gpt-4.1-mini") || !supportsZeroTemperature("qwen2.5vl:7b") {
+		t.Fatal("expected standard non-thinking vision models to keep temperature=0")
 	}
 
 	// 2. Unknown future model that rejects temperature=0 with HTTP 400 auto-retries without temperature.

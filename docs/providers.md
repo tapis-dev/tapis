@@ -40,7 +40,7 @@ curl http://127.0.0.1:8080/api/v1/providers
 | `fireworks` | Fireworks AI | `openai_compat` | `https://api.fireworks.ai/inference/v1` | `accounts/fireworks/models/qwen3-vl-32b-instruct` | `FIREWORKS_API_KEY` | Via `pdftoppm` / text | No |
 | `nvidia` (`nim`) | NVIDIA NIM | `openai_compat` | `https://integrate.api.nvidia.com/v1` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | `NVIDIA_API_KEY` | Via `pdftoppm` / text | No |
 | `litellm` | LiteLLM Proxy (Bedrock / Vertex) | `openai_compat` | `http://127.0.0.1:4000/v1` | `bedrock/anthropic.claude-haiku-5-5` | `LITELLM_API_KEY` | Via `pdftoppm` / text | **Yes (Loopback)** |
-| `ollama` | Ollama (Local) | `openai_compat` | `http://127.0.0.1:11434/v1` | `qwen3-vl:8b` | None | Via `pdftoppm` / text | **Yes (`$0`)** |
+| `ollama` | Ollama (Local) | `openai_compat` | `http://127.0.0.1:11434/v1` | `qwen3-vl:8b-instruct` | None | Via `pdftoppm` / text | **Yes (`$0`)** |
 | `lmstudio` | LM Studio (Local) | `openai_compat` | `http://127.0.0.1:1234/v1` | `qwen3-vl-8b` | None | Via `pdftoppm` / text | **Yes (`$0`)** |
 | `vllm` (`sglang`) | vLLM / SGLang | `openai_compat` | `http://127.0.0.1:8000/v1` | `Qwen/Qwen3-VL-8B-Instruct` | None | Via `pdftoppm` / text | **Yes (`$0`)** |
 | `llamacpp` (`llama-server`) | llama.cpp Server (Local) | `openai_compat` | `http://127.0.0.1:8080/v1` | `qwen3-vl-8b-q4_k_m` | None | Via `pdftoppm` / text | **Yes (`$0`)** |
@@ -82,7 +82,7 @@ Tapis never locks you into a model allowlist: **you own the API bill, so any mod
 - **AWS Bedrock & Google Vertex AI (`provider: litellm`)**: Connect via a self-hosted LiteLLM Proxy (`http://127.0.0.1:4000/v1`) for multi-cloud IAM governance.
 - **Mistral AI (`provider: mistral`)**: `mistral-small-latest` (Apache-2.0 hybrid MoE vision), `mistral-large-latest` (1M context), `ministral-8b-latest`
 - **APAC & CJK Vision Specialists**: **Alibaba Qwen / DashScope** (`dashscope` / `qwen`: `qwen3.6-plus`, `qwen3.7-plus`, `qwen4-max`), **Zhipu AI** (`zhipu` / `glm`: `glm-4.6v-flash`, `glm-4.6v`, `glm-5`), **Moonshot AI** (`moonshot` / `kimi`: `kimi-k2.5`, `kimi-k3`), **BytePlus / Volcengine Ark** (`volcengine` / `doubao`), **SiliconFlow** (`siliconflow`), and **NVIDIA NIM** (`nvidia` / `nim`: `nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `mistralai/mistral-large-4-1t-a52b`).
-- **Local Air-Gapped (`provider: ollama` / `lmstudio` / `vllm` / `llamacpp`)**: `qwen3-vl:8b`, `gemma4:12b`, `glm-ocr`, `minicpm-v:8b`, `qwen3.8:27b` (`$0.00/doc`, works with `compliance.local_only: true`).
+- **Local Air-Gapped (`provider: ollama` / `lmstudio` / `vllm` / `llamacpp`)**: `qwen3-vl:8b-instruct`, `qwen3-vl:4b-instruct` (live-verified on Apple M4 16GB), `gemma4:12b`, `glm-ocr`, `minicpm-v:8b`, `qwen3.8:27b` (`$0.00/doc`, automatic 180s loopback timeout, works with `compliance.local_only: true`).
 
 ---
 
