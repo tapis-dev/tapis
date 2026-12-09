@@ -2099,6 +2099,7 @@ export default function App() {
           <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.evals} t={t.loading} /></main>}>
             <EvalView
               activePipeline={activePipeline}
+              canManage={!authRequired || authRole === "admin"}
               t={t.evals}
               categoryLabels={{
                 cloud: t.settings.catCloud,
@@ -2106,6 +2107,7 @@ export default function App() {
                 local: t.settings.catLocal,
                 builtin: t.settings.catBuiltin,
               }}
+              onPipelineUpdated={() => void fetchOverview(activePipeline, statusFilter, selectedId)}
               onNotify={notify}
             />
           </Suspense>

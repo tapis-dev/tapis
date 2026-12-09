@@ -205,6 +205,31 @@ export interface EvalRunRecord {
   created_at: string;
 }
 
+export interface FieldErrorInsight {
+  field: string;
+  correction_count: number;
+  distinct_vendors: number;
+  recurring: boolean;
+  sample_notes?: string[];
+  suggested_action: string;
+}
+
+export interface OptimizeInstructionsResult {
+  pipeline: string;
+  already_optimal: boolean;
+  current_instructions: string;
+  proposed_instructions: string;
+  proposed_yaml?: string;
+  rationale: string;
+  targeted_fields: string[];
+  eval_run_id?: string;
+  eval_accuracy_before?: number;
+  insights?: FieldErrorInsight[];
+  model?: string;
+  token_cost_usd?: number;
+  latency_ms: number;
+}
+
 export interface DocumentDetail {
   document: DocumentRecord;
   extraction?: ExtractionRecord;

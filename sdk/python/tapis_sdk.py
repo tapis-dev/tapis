@@ -268,6 +268,25 @@ class TapisClient:
     def verify_audit_chain(self) -> dict[str, Any]:
         return self._json_request("GET", "/api/v1/audit/verify")
 
+    def get_pipeline_insights(self, pipeline: str) -> dict[str, Any]:
+        return self._json_request(
+            "GET", f"/api/v1/pipelines/{urllib.parse.quote(pipeline, safe='')}/insights"
+        )
+
+    def optimize_instructions(
+        self,
+        pipeline: str,
+        provider: str = "",
+        model: str = "",
+        reasoning_effort: str = "",
+    ) -> dict[str, Any]:
+        return self._json_request(
+            "POST",
+            f"/api/v1/pipelines/{urllib.parse.quote(pipeline, safe='')}/optimize-instructions",
+            {"provider": provider, "model": model, "reasoning_effort": reasoning_effort},
+            timeout=max(self.timeout, 120.0),
+        )
+
     def draft_pipeline(
         self,
         description: str = "",

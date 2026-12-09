@@ -213,6 +213,48 @@ paths:
           description: Admin role required
         "429":
           description: Monthly AI spend cap reached
+  /api/v1/pipelines/{name}/insights:
+    get:
+      tags: [Pipelines]
+      summary: Aggregate cross-vendor recurring field corrections for a pipeline (zero LLM cost)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Per-field cross-vendor correction counts and recurring mistake flags
+        "404":
+          description: Pipeline not found
+  /api/v1/pipelines/{name}/optimize-instructions:
+    post:
+      tags: [Pipelines]
+      summary: Propose Eval-guided and correction-guided extractor.instructions updates for human review (admin)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                provider: { type: string }
+                model: { type: string }
+                reasoning_effort: { type: string }
+      responses:
+        "200":
+          description: Proposed extractor.instructions diff and compiler-verified YAML preview (not auto-saved)
+        "403":
+          description: Admin role required
+        "404":
+          description: Pipeline not found
+        "429":
+          description: Monthly AI spend cap reached
   /api/v1/pipelines/dry-run:
     post:
       tags: [Pipelines]

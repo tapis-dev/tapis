@@ -155,6 +155,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/pipelines/{name}/inbound-whatsapp", s.handleWhatsAppVerify)
 	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/inbound-whatsapp", s.handleInboundWhatsApp)
 	s.mux.HandleFunc("GET /api/v1/pipelines/{name}/export", s.handleExportPipeline)
+	s.mux.HandleFunc("GET /api/v1/pipelines/{name}/insights", s.handlePipelineInsights)
+	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/optimize-instructions", s.handleOptimizeInstructions)
 	s.mux.HandleFunc("POST /api/v1/pipelines/{name}/sample", s.handleLoadSample)
 	s.mux.HandleFunc("POST /api/v1/compliance/purge-expired", s.handlePurgeExpired)
 	s.mux.HandleFunc("GET /api/v1/audit/verify", s.handleAuditVerify)
@@ -1455,6 +1457,58 @@ func (s *Server) handleDraftPipeline(w http.ResponseWriter, r *http.Request) {
 		"model":    res.Model,
 		"attempts": res.Attempts,
 		"filename": req.Filename,
+	})
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePipelineInsights(w http.ResponseWriter, r *http.Request) {
+	pipeName := r.PathValue("name")
+	if _, ok := s.engine.GetPipeline(pipeName); !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("pipeline %q not found", pipeName))
+		return
+	}
+	insights, err := s.engine.GetPipelineFieldInsights(r.Context(), pipeName)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	recurringCount := 0
+	for _, ins := range insights {
+		if ins.Recurring {
+			recurringCount++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"pipeline":        pipeName,
+		"insights":        insights,
+		"recurring_count": recurringCount,
+	})
+}
+
+func (s *Server) handleOptimizeInstructions(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	pipeName := r.PathValue("name")
+	if _, ok := s.engine.GetPipeline(pipeName); !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("pipeline %q not found", pipeName))
+		return
+	}
+	var req engine.OptimizeInstructionsRequest
+	_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req)
+	res, err := s.engine.OptimizeInstructions(r.Context(), pipeName, req)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(strings.ToLower(err.Error()), "spend cap") {
+			status = http.StatusTooManyRequests
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	s.recordAPIAudit(r, pipeName, "", "instructions_optimized", "", "human", map[string]any{
+		"already_optimal": res.AlreadyOptimal,
+		"targeted_fields": res.TargetedFields,
+		"model":           res.Model,
 	})
 	writeJSON(w, http.StatusOK, res)
 }

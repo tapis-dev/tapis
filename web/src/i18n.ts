@@ -287,6 +287,27 @@ export interface UIStrings {
     testCompletePrefix: string;
     loadErrPrefix: string;
     empty: string;
+    insightsTitle: string;
+    insightsBadge: string;
+    insightsRecurringTag: string;
+    insightsFixesUnit: string;
+    insightsVendorsUnit: string;
+    optimizeBtn: string;
+    optimizing: string;
+    optimizeAdminHint: string;
+    optimizeFailedPrefix: string;
+    optimizeOptimalToast: string;
+    proposalTitle: string;
+    proposalReviewBadge: string;
+    proposalTargetsLabel: string;
+    proposalBeforeLabel: string;
+    proposalAfterLabel: string;
+    proposalEmpty: string;
+    proposalApplyBtn: string;
+    proposalApplying: string;
+    proposalDismissBtn: string;
+    proposalAppliedToast: string;
+    proposalApplyFailedPrefix: string;
   };
   settings: {
     title: string;
@@ -699,6 +720,27 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       testCompletePrefix: "Accuracy test complete:",
       loadErrPrefix: "Failed to load benchmark runs:",
       empty: "No benchmark runs yet. Approve at least one document in Review Inbox, then click Run Accuracy Test.",
+      insightsTitle: "Recurring Field Mistakes",
+      insightsBadge: "CROSS-VENDOR PATTERNS",
+      insightsRecurringTag: "Systemic",
+      insightsFixesUnit: "fixes",
+      insightsVendorsUnit: "vendors",
+      optimizeBtn: "Suggest Guidance Fix",
+      optimizing: "Analyzing mistakes...",
+      optimizeAdminHint: "Admin permission required to generate and save workflow guidance.",
+      optimizeFailedPrefix: "Guidance suggestion failed:",
+      optimizeOptimalToast: "Extraction guidance already looks optimal for current results.",
+      proposalTitle: "Suggested Extraction Guidance",
+      proposalReviewBadge: "REVIEW BEFORE SAVING",
+      proposalTargetsLabel: "Targeted fields:",
+      proposalBeforeLabel: "Current guidance",
+      proposalAfterLabel: "Proposed guidance",
+      proposalEmpty: "(none set)",
+      proposalApplyBtn: "Apply & Save Guidance",
+      proposalApplying: "Saving...",
+      proposalDismissBtn: "Dismiss",
+      proposalAppliedToast: "Guidance saved. Click Run Accuracy Test to verify improvement.",
+      proposalApplyFailedPrefix: "Failed to save guidance:",
     },
     settings: {
       title: "AI Models, Alerts & Data Governance",
@@ -1115,6 +1157,27 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       testCompletePrefix: "准确率测试完成：",
       loadErrPrefix: "加载评测记录失败：",
       empty: "暂无评测记录。先在审核收件箱至少通过 1 张单据，再点击“运行准确率测试”。",
+      insightsTitle: "跨供应商高频出错字段",
+      insightsBadge: "跨供应商共性统计",
+      insightsRecurringTag: "共性问题",
+      insightsFixesUnit: "次修正",
+      insightsVendorsUnit: "家供应商",
+      optimizeBtn: "生成提取指引建议",
+      optimizing: "分析错题中...",
+      optimizeAdminHint: "需要管理员权限才能生成并保存工作流提取指引。",
+      optimizeFailedPrefix: "生成提取指引建议失败：",
+      optimizeOptimalToast: "基于当前评测与修正记录，现有提取指引已足够完善。",
+      proposalTitle: "建议更新的提取指引（人工审核后生效）",
+      proposalReviewBadge: "需人工确认，不自动修改",
+      proposalTargetsLabel: "针对字段：",
+      proposalBeforeLabel: "当前提取指引",
+      proposalAfterLabel: "建议新指引",
+      proposalEmpty: "（未填写）",
+      proposalApplyBtn: "采纳并保存指引",
+      proposalApplying: "保存中...",
+      proposalDismissBtn: "暂不采纳",
+      proposalAppliedToast: "已保存新提取指引。点击“运行准确率测试”即可验证提升效果。",
+      proposalApplyFailedPrefix: "保存提取指引失败：",
     },
     settings: {
       title: "AI 模型、告警通知与数据合规",
@@ -1531,6 +1594,27 @@ export const MESSAGES: Record<Locale, UIStrings> = {
       testCompletePrefix: "Ujian ketepatan selesai:",
       loadErrPrefix: "Gagal memuatkan rekod ujian:",
       empty: "Tiada rekod ujian lagi. Luluskan sekurang-kurangnya satu dokumen dahulu, kemudian klik Jalankan Ujian Ketepatan.",
+      insightsTitle: "Kesilapan Medan Berulang",
+      insightsBadge: "CORAK MERENTAS PEMBEKAL",
+      insightsRecurringTag: "Sistemik",
+      insightsFixesUnit: "pembetulan",
+      insightsVendorsUnit: "pembekal",
+      optimizeBtn: "Cadang Baiki Panduan",
+      optimizing: "Menganalisis kesilapan...",
+      optimizeAdminHint: "Kebenaran pentadbir diperlukan untuk menjana dan menyimpan panduan aliran kerja.",
+      optimizeFailedPrefix: "Cadangan panduan gagal:",
+      optimizeOptimalToast: "Panduan pengekstrakan sudah optimum untuk keputusan semasa.",
+      proposalTitle: "Cadangan Panduan Pengekstrakan",
+      proposalReviewBadge: "SEMAK SEBELUM SIMPAN",
+      proposalTargetsLabel: "Medan disasarkan:",
+      proposalBeforeLabel: "Panduan semasa",
+      proposalAfterLabel: "Panduan dicadangkan",
+      proposalEmpty: "(tiada ditetapkan)",
+      proposalApplyBtn: "Guna & Simpan Panduan",
+      proposalApplying: "Menyimpan...",
+      proposalDismissBtn: "Tutup",
+      proposalAppliedToast: "Panduan disimpan. Klik Jalankan Ujian Ketepatan untuk sahkan peningkatan.",
+      proposalApplyFailedPrefix: "Gagal menyimpan panduan:",
     },
     settings: {
       title: "Model AI, Amaran & Tadbir Urus Data",

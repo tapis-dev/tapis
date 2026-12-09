@@ -832,6 +832,11 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 					"feedback_errs": len(repairHints),
 				})
 				if fbDetail, fbErr := e.processExtraction(ctx, cfg, doc, raw, attempt+1, targetModel, repairHints...); fbErr == nil {
+					if fbDetail != nil && fbDetail.Document != nil &&
+						(fbDetail.Document.Status == store.StatusDelivered || fbDetail.Document.Status == store.StatusApprovedAuto) {
+						learnedVendorKey := firstNonEmpty(fbDetail.Document.VendorKey, vendorKey)
+						e.maybeRecordSelfCorrectionMemory(ctx, cfg, doc.ID, learnedVendorKey, res.Data, fbDetail.Document.FinalData, valErrs)
+					}
 					return fbDetail, nil
 				}
 			}

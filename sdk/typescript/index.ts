@@ -311,6 +311,50 @@ export class TapisClient {
     return res.text();
   }
 
+  async getPipelineInsights(pipeline: string): Promise<{
+    pipeline: string;
+    recurring_count: number;
+    insights: Array<{
+      field: string;
+      correction_count: number;
+      distinct_vendors: number;
+      recurring: boolean;
+      sample_notes?: string[];
+      suggested_action: string;
+    }>;
+  }> {
+    return this.requestJSON(`/api/v1/pipelines/${encodeURIComponent(pipeline)}/insights`);
+  }
+
+  async optimizeInstructions(
+    pipeline: string,
+    opts: { provider?: string; model?: string; reasoningEffort?: string } = {},
+  ): Promise<{
+    pipeline: string;
+    already_optimal: boolean;
+    current_instructions: string;
+    proposed_instructions: string;
+    proposed_yaml?: string;
+    rationale: string;
+    targeted_fields: string[];
+    model?: string;
+    latency_ms: number;
+  }> {
+    return this.requestJSON(
+      `/api/v1/pipelines/${encodeURIComponent(pipeline)}/optimize-instructions`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: opts.provider ?? "",
+          model: opts.model ?? "",
+          reasoning_effort: opts.reasoningEffort ?? "",
+        }),
+      },
+      120_000,
+    );
+  }
+
   // ---- Documents & Visual HITL Review ----
 
   async listDocuments(
