@@ -79,6 +79,46 @@ Standard SaaS ERPs only handle generic invoices inside their own cloud. Tapis is
 | **Model independence & offline air-gap** | Vendor-locked | API-locked | Manual wiring, no evals | **BYOK (Gemini/Claude/OpenAI/Ollama) + `tapis eval`** |
 | **Interoperable Agent Context (zero cloud login)** | Cloud login gate | No context layer | Proprietary JSON | **MCP (13 tools + `tapis://` resources) + `context` bundles + `SKILL.md`** |
 
+## FAQ: Why Not Just ...?
+
+<details>
+<summary><strong>Why not just write an Agent Skill (<code>SKILL.md</code>) + 50-line Python script?</strong></summary>
+
+A `SKILL.md` is a **probabilistic soft prompt** running inside the agent's context, not a non-bypassable enforcement boundary. Hidden prompt injections inside supplier HTML/PDFs, context drift, or uncensored local models can cause an agent to ignore prompt instructions and write dirty data directly into your database. Keep database write credentials **out of the agent**: orchestrate with your own Agent/Skill, and connect it to [`tapis mcp`](docs/mcp.md) (plus [`skills/tapis/SKILL.md`](skills/tapis/SKILL.md)) as the hard deterministic verification, visual HITL, and SHA-256 audit gate.
+
+</details>
+
+<details>
+<summary><strong>Why not just use LLM Structured Outputs (<code>json_schema</code>) or Pydantic?</strong></summary>
+
+`json_schema` and Pydantic guarantee **syntactic validity** (the fields are numbers and strings), not **business or mathematical truth**. A model with Structured Outputs still confidently emits `subtotal: 1000, tax: 80, total: 1090`, wrong country VAT/SST/GST rates, a 1-digit IBAN fraud swap, a spoofed QR URL, a duplicate bill, or a 15% PO overbill. Tapis enforces cross-field math, sandboxed Google CEL checksums, 3-way PO lookups, external VIES/ERP webhooks, prompt-injection quarantine, and human sign-off before any database write.
+
+</details>
+
+<details>
+<summary><strong>Won't next-generation frontier models make this obsolete?</strong></summary>
+
+No. Even a **100.00% accurate** model cannot solve three permanent non-model problems: (1) **source documents themselves contain real vendor math mistakes, duplicates, expired specs, or adversarial prompt injections**; (2) **compliance and separation of duties** require manager/QA sign-off and a tamper-evident SHA-256 audit chain for high-value or regulated records; and (3) **cross-system state** (whether a bill duplicates last week's payment or exceeds your ERP Purchase Order). Stronger models make Tapis faster and increase Straight-Through Processing (STP) without removing the need for a deterministic policy boundary.
+
+</details>
+
+<details>
+<summary><strong>Why not build this in <code>n8n</code> / Dify, or rely on Docling / Reducto / ERP OCR?</strong></summary>
+
+Each solves a different layer and pairs cleanly with Tapis:
+- **Parse engines (`Docling`, `Reducto`, `LlamaParse`)** stop at Step 1 (PDF -> Markdown/JSON); Tapis owns the verification, self-correction, visual HITL, vendor memory, idempotent DB sync, and audit chain after extraction.
+- **Workflow glue (`n8n`, `Dify`)** excels at upstream/downstream orchestration, not side-by-side PDF.js bounding-box review, Git-tested YAML rule fixtures (`tapis test`), or golden-dataset model regression (`tapis eval`). Trigger Tapis from `n8n` via REST/Webhook.
+- **SaaS ERP OCR (`Xero`, `Odoo`, `SAP`)** covers generic AP bills inside a vendor cloud; Tapis covers non-ERP industrial workflows (COA lab specs, BOQ progress claims, insurance claims, customs packing lists, leases, clinical labs) with `compliance.local_only: true` data sovereignty.
+
+</details>
+
+<details>
+<summary><strong>Why SQLite? Can this run in real enterprise environments?</strong></summary>
+
+SQLite WAL (zero-CGO single binary, version-tracked `schema_migrations`, indexed) stores only Tapis's operational queue, vendor rules, and SHA-256 audit ledger so teams can self-host in 30 seconds with zero infra overhead, while **production outputs sync directly to PostgreSQL (Parent/Child ACID), retrying HMAC Webhooks, or accounting CSV/JSONL**. Under the hood, `store.Repository` and `store.BlobStore` are decoupled Go interfaces and every pipeline and vendor rule exports cleanly as plain text via `tapis context export`.
+
+</details>
+
 ## Reproducible Guardrail Benchmark (`make bench`)
 
 Run `make bench` (zero API keys required) to reproduce all **24 hard-document scenarios** across global, APAC, EU, and logistics templates ([`benchmarks/README.md`](benchmarks/README.md)):
