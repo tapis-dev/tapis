@@ -5,5 +5,8 @@ data
 *.db-shm
 *.db-wal
 web/node_modules
+web/dist
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
 .env
 .DS_Store

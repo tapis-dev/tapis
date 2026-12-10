@@ -164,6 +164,16 @@ func (s *Server) handleInboundTelegram(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		if engine.ForceLocalOnly() {
+			writeError(w, http.StatusForbidden, "TAPIS_FORCE_LOCAL_ONLY blocks outbound Telegram media downloads")
+			return
+		}
+		if pipeName != "" {
+			if cfg, ok := s.engine.GetPipeline(pipeName); ok && cfg.Compliance.LocalOnly {
+				writeError(w, http.StatusForbidden, "compliance.local_only blocks outbound Telegram media downloads")
+				return
+			}
+		}
 		botToken := strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN"))
 		if botToken == "" {
 			writeError(w, http.StatusBadRequest, "TELEGRAM_BOT_TOKEN env is required to download Telegram media")
@@ -205,6 +215,10 @@ func (s *Server) handleInboundTelegram(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	isAdmin := s.isAdminCaller(r)
+	for _, d := range docs {
+		engine.SanitizeDocumentDetail(d, isAdmin, isAdmin)
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"ingested": len(docs), "documents": docs})
 }
@@ -379,6 +393,16 @@ func (s *Server) handleInboundWhatsApp(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 				} else {
+					if engine.ForceLocalOnly() {
+						msgErrors = append(msgErrors, "TAPIS_FORCE_LOCAL_ONLY blocks outbound WhatsApp media downloads")
+						continue
+					}
+					if pipeName != "" {
+						if cfg, ok := s.engine.GetPipeline(pipeName); ok && cfg.Compliance.LocalOnly {
+							msgErrors = append(msgErrors, "compliance.local_only blocks outbound WhatsApp media downloads")
+							continue
+						}
+					}
 					accessToken := strings.TrimSpace(os.Getenv("WHATSAPP_ACCESS_TOKEN"))
 					if accessToken == "" {
 						msgErrors = append(msgErrors, "WHATSAPP_ACCESS_TOKEN env is required to download WhatsApp media")
@@ -401,15 +425,24 @@ func (s *Server) handleInboundWhatsApp(w http.ResponseWriter, r *http.Request) {
 					"whatsapp_from":    msg.From,
 					"whatsapp_caption": caption,
 				}
+				isAdmin := s.isAdminCaller(r)
 				if pipeName == "" {
 					res, err := s.engine.RouteAndIngest(r.Context(), filename, contentType, raw, meta, false)
 					if err != nil {
 						msgErrors = append(msgErrors, err.Error())
 						continue
 					}
+					if res != nil {
+						for _, d := range res.Documents {
+							engine.SanitizeDocumentDetail(d, isAdmin, isAdmin)
+						}
+					}
 					ingested = append(ingested, res)
 				} else {
 					docs, err := s.engine.IngestWithSplit(r.Context(), pipeName, filename, contentType, raw, meta, false)
+					for _, d := range docs {
+						engine.SanitizeDocumentDetail(d, isAdmin, isAdmin)
+					}
 					if len(docs) > 0 {
 						ingested = append(ingested, docs)
 					}

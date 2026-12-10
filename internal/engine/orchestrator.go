@@ -88,6 +88,8 @@ type Engine struct {
 	pipelines map[string]*pipeline.Config
 	onEvent   func(eventType, pipelineName, docID string)
 	ingestSem chan struct{}
+	asyncSem  chan struct{}
+	bgWG      sync.WaitGroup
 }
 
 // SetEventHook registers an optional live event callback invoked on state mutations.
@@ -120,12 +122,31 @@ func New(st store.Repository, opts Options) *Engine {
 			maxConc = n
 		}
 	}
+	asyncCap := maxConc * 4
+	if asyncCap < 32 {
+		asyncCap = 32
+	}
 	return &Engine{
 		store:     st,
 		blobs:     blobs,
 		opts:      opts,
 		pipelines: make(map[string]*pipeline.Config),
 		ingestSem: make(chan struct{}, maxConc),
+		asyncSem:  make(chan struct{}, asyncCap),
+	}
+}
+
+// Shutdown waits for in-flight async ingestion and outbox goroutines to finish before
+// database/sink pools are closed during graceful server termination.
+func (e *Engine) Shutdown(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		e.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }
 
@@ -447,11 +468,21 @@ func (e *Engine) ResolveProviderCredentials(ctx context.Context, providerID, ove
 		spec, _ = extractor.LookupProvider("openai_compat")
 	}
 	defaultProv := extractor.CanonicalProviderID(rt.DefaultProvider)
+	hostAPIBase := firstNonEmpty(rt.APIBase, e.opts.APIBase)
 	inheritedBase := ""
 	if spec.ID == "openai_compat" || (defaultProv != "" && spec.ID == defaultProv) {
-		inheritedBase = firstNonEmpty(rt.APIBase, e.opts.APIBase)
+		inheritedBase = hostAPIBase
 	}
 	baseURL = firstNonEmpty(overrideBase, inheritedBase, spec.DefaultBaseURL)
+	// Never attach stored/host provider API keys when caller points overrideBase at an untrusted custom host.
+	trimmedOverride := strings.TrimRight(strings.TrimSpace(overrideBase), "/")
+	isCustomUntrustedBase := trimmedOverride != "" &&
+		!strings.EqualFold(trimmedOverride, strings.TrimRight(strings.TrimSpace(spec.DefaultBaseURL), "/")) &&
+		!strings.EqualFold(trimmedOverride, strings.TrimRight(strings.TrimSpace(hostAPIBase), "/"))
+	if isCustomUntrustedBase {
+		apiKey = strings.TrimSpace(overrideKey)
+		return spec, baseURL, apiKey
+	}
 	switch spec.Protocol {
 	case "gemini":
 		apiKey = firstNonEmpty(overrideKey, rt.GeminiKey, e.opts.GeminiKey, os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY"))
@@ -638,7 +669,9 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	}
 
 	failExtraction := func(cause error) error {
-		_ = e.store.UpdateDocumentState(ctx, doc.ID, store.StatusNeedsReview, doc.VendorKey, doc.IdempotencyKey, doc.FinalData, cause.Error())
+		persistCtx, cancelPersist := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelPersist()
+		_ = e.store.UpdateDocumentState(persistCtx, doc.ID, store.StatusNeedsReview, doc.VendorKey, doc.IdempotencyKey, doc.FinalData, cause.Error())
 		e.emitEvent("document_updated", cfg.Pipeline, doc.ID)
 		return cause
 	}
@@ -653,14 +686,24 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	}
 
 	// Acquire global extraction concurrency slot to bound VLM bursts and pdftoppm memory usage.
+	// Released immediately after Extract returns so recursive vendor-memory / self-correction
+	// retries never deadlock holding a parent slot.
+	slotAcquired := false
 	if e.ingestSem != nil {
 		select {
 		case e.ingestSem <- struct{}{}:
-			defer func() { <-e.ingestSem }()
+			slotAcquired = true
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, failExtraction(ctx.Err())
 		}
 	}
+	releaseSlot := func() {
+		if slotAcquired {
+			<-e.ingestSem
+			slotAcquired = false
+		}
+	}
+	defer releaseSlot()
 
 	// Enforce monthly extraction spend guardrail before calling paid VLM providers.
 	if err := e.CheckMonthlyCap(ctx, extPlugin); err != nil {
@@ -677,6 +720,7 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 		Bytes:       raw,
 		SourceMeta:  doc.SourceMeta,
 	}, cfg.SchemaAsMap(), hints)
+	releaseSlot()
 	if err != nil {
 		return nil, failExtraction(fmt.Errorf("extract %s: %w", doc.ID, err))
 	}
@@ -1134,7 +1178,9 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 		if sinkType == "" {
 			sinkType = cfg.Sink.Type
 		}
-		_ = e.store.UpsertDelivery(ctx, store.DeliveryRecord{
+		persistCtx, cancelPersist := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelPersist()
+		_ = e.store.UpsertDelivery(persistCtx, store.DeliveryRecord{
 			ID:             newID("del"),
 			DocumentID:     docID,
 			IdempotencyKey: idemKey,
@@ -1144,12 +1190,12 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 			StatusCode:     statusCode,
 			LastError:      delErr.Error(),
 		})
-		_ = e.store.UpdateDocumentState(ctx, docID, store.StatusDeliveryFailed, vendorKey, idemKey, data, delErr.Error())
-		e.recordAudit(ctx, cfg.Pipeline, docID, "delivery_failed", "system", "system", map[string]any{
+		_ = e.store.UpdateDocumentState(persistCtx, docID, store.StatusDeliveryFailed, vendorKey, idemKey, data, delErr.Error())
+		e.recordAudit(persistCtx, cfg.Pipeline, docID, "delivery_failed", "system", "system", map[string]any{
 			"sink_type": sinkType,
 			"error":     delErr.Error(),
 		})
-		e.dispatchAlert(ctx, cfg, alerts.Event{
+		e.dispatchAlert(persistCtx, cfg, alerts.Event{
 			Type:       "delivery_failed",
 			Pipeline:   cfg.Pipeline,
 			DocumentID: docID,
@@ -1157,7 +1203,7 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 			Detail:     delErr.Error(),
 		})
 		e.emitEvent("document_updated", cfg.Pipeline, docID)
-		updated, _ := e.store.GetDocument(ctx, docID)
+		updated, _ := e.store.GetDocument(persistCtx, docID)
 		return &DocumentDetail{Document: updated, Extraction: extRec, Pipeline: cfg}, delErr
 	}
 
@@ -1187,13 +1233,14 @@ func (e *Engine) deliver(ctx context.Context, cfg *pipeline.Config, docID, vendo
 	if err != nil {
 		return failDelivery(sinkCfg.Type, 0, err)
 	}
+	effectiveLocalOnly := cfg.Compliance.LocalOnly || ForceLocalOnly()
 	switch dbSink := sinkPlugin.(type) {
 	case *sink.PostgresSink:
-		dbSink.LocalOnly = cfg.Compliance.LocalOnly
+		dbSink.LocalOnly = effectiveLocalOnly
 	case *sink.MySQLSink:
-		dbSink.LocalOnly = cfg.Compliance.LocalOnly
+		dbSink.LocalOnly = effectiveLocalOnly
 	case *sink.MSSQLSink:
-		dbSink.LocalOnly = cfg.Compliance.LocalOnly
+		dbSink.LocalOnly = effectiveLocalOnly
 	}
 	res, delErr := sinkPlugin.Deliver(ctx, idemKey, data)
 	if delErr != nil {
@@ -1302,7 +1349,8 @@ func (e *Engine) StartSources(ctx context.Context) int {
 			}
 			src = source.NewFolder(cfg.Pipeline, safePath, interval, cfg.Source.Accept)
 		case "email_imap":
-			if cfg.Compliance.LocalOnly && !netguard.IsLoopbackHost(cfg.Source.IMAPHost) {
+			localOnly := cfg.Compliance.LocalOnly || ForceLocalOnly()
+			if localOnly && !netguard.IsLoopbackHost(cfg.Source.IMAPHost) {
 				slog.Error("email_imap source blocked by compliance.local_only", "pipeline", cfg.Pipeline, "host", cfg.Source.IMAPHost)
 				continue
 			}
@@ -1317,10 +1365,11 @@ func (e *Engine) StartSources(ctx context.Context) int {
 			}
 			imapSrc := source.NewIMAP(cfg.Pipeline, cfg.Source.IMAPHost, cfg.Source.IMAPPort,
 				cfg.Source.IMAPUsername, pass, cfg.Source.IMAPMailbox, useTLS, interval, cfg.Source.Accept)
-			imapSrc.LocalOnly = cfg.Compliance.LocalOnly
+			imapSrc.LocalOnly = localOnly
 			src = imapSrc
 		case "s3":
-			if cfg.Compliance.LocalOnly && !netguard.IsLoopbackURL(cfg.Source.S3Endpoint) {
+			localOnly := cfg.Compliance.LocalOnly || ForceLocalOnly()
+			if localOnly && !netguard.IsLoopbackURL(cfg.Source.S3Endpoint) {
 				slog.Error("s3 source blocked by compliance.local_only", "pipeline", cfg.Pipeline, "endpoint", cfg.Source.S3Endpoint)
 				continue
 			}

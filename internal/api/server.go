@@ -218,12 +218,12 @@ func (s *Server) cachedAuditMetrics(r *http.Request) (valid int, events int) {
 	}
 	s.auditCacheMu.Unlock()
 
-	v := 1
+	v := 0
 	e := 0
 	if rep, repErr := s.store.VerifyAuditChain(r.Context()); repErr == nil {
 		e = rep.TotalEvents
-		if !rep.Valid {
-			v = 0
+		if rep.Valid {
+			v = 1
 		}
 	}
 	s.auditCacheMu.Lock()
@@ -627,13 +627,36 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 	principal := s.resolvePrincipal(r)
 	if s.authEnabled() {
 		// Check both previously recorded triggers and live edited payload through the unified PolicyGuard.
+		// Strip caller-supplied internal metadata (_security_flags, _qr_codes, _qr_first) and restore
+		// server-owned values BEFORE policy evaluation so callers cannot forge QR or security metadata.
 		var cfg *pipeline.Config
 		var effectiveData map[string]any
+		var latestExt *store.ExtractionRecord
 		if doc, err := s.store.GetDocument(r.Context(), docID); err == nil {
 			cfg, _ = s.engine.GetPipeline(doc.PipelineName)
-			effectiveData = req.Data
-			if effectiveData == nil {
-				effectiveData = doc.FinalData
+			latestExt, _ = s.store.GetLatestExtraction(r.Context(), docID)
+			src := req.Data
+			if src == nil {
+				src = doc.FinalData
+			}
+			effectiveData = make(map[string]any, len(src)+4)
+			for k, v := range src {
+				if strings.HasPrefix(k, "_") {
+					continue
+				}
+				effectiveData[k] = v
+			}
+			for k, v := range doc.FinalData {
+				if strings.HasPrefix(k, "_") {
+					effectiveData[k] = v
+				}
+			}
+			if latestExt != nil {
+				for k, v := range latestExt.Data {
+					if strings.HasPrefix(k, "_") {
+						effectiveData[k] = v
+					}
+				}
 			}
 		}
 		decision := engine.EvaluateApprovalPolicy(cfg, effectiveData, req.Force, engine.PolicyActor{
@@ -644,17 +667,15 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, decision.Reason)
 			return
 		}
-		if principal.Role == "clerk" {
-			if latest, err := s.store.GetLatestExtraction(r.Context(), docID); err == nil {
-				for _, ve := range latest.ValidationErrors {
-					if ve.Rule == "require_review_if" {
-						writeError(w, http.StatusForbidden, "manager or admin role required to approve policy-flagged documents")
-						return
-					}
-					if ve.Rule == "prompt_injection_guard" {
-						writeError(w, http.StatusForbidden, "manager or admin role required to approve prompt-injection quarantined documents")
-						return
-					}
+		if principal.Role == "clerk" && latestExt != nil {
+			for _, ve := range latestExt.ValidationErrors {
+				if ve.Rule == "require_review_if" {
+					writeError(w, http.StatusForbidden, "manager or admin role required to approve policy-flagged documents")
+					return
+				}
+				if ve.Rule == "prompt_injection_guard" {
+					writeError(w, http.StatusForbidden, "manager or admin role required to approve prompt-injection quarantined documents")
+					return
 				}
 			}
 		}
@@ -1039,6 +1060,10 @@ func (s *Server) handleInboundEmail(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	isAdmin := s.isAdminCaller(r)
+	for _, d := range ingested {
+		engine.SanitizeDocumentDetail(d, isAdmin, isAdmin)
+	}
 	resp := map[string]any{
 		"ingested_count": len(ingested),
 		"documents":      ingested,
@@ -1242,6 +1267,9 @@ func (s *Server) handleFetchLiveModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListEvalRuns(w http.ResponseWriter, r *http.Request) {
+	if !s.requireManagerOrAdmin(w, r) {
+		return
+	}
 	pipe := strings.TrimSpace(r.URL.Query().Get("pipeline"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	runs, err := s.store.ListEvalRuns(r.Context(), pipe, limit)

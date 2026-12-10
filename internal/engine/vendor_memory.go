@@ -13,8 +13,7 @@ var entityStopTokens = map[string]bool{
 	"llc": true, "llp": true, "inc": true, "incorporated": true, "corp": true, "corporation": true,
 	"co": true, "company": true, "gmbh": true, "ag": true, "sa": true, "sarl": true, "sas": true,
 	"bv": true, "nv": true, "srl": true, "spa": true, "plc": true, "pty": true, "kk": true,
-	"gk": true, "holdings": true, "holding": true, "group": true, "m": true, "s": true,
-	"my": true, "sg": true, "us": true, "uk": true, "the": true, "and": true, "of": true,
+	"gk": true, "holdings": true, "holding": true, "group": true, "the": true, "and": true, "of": true,
 }
 
 // EntityFingerprintTokens normalizes a vendor/entity name or key into canonical, deduplicated
@@ -101,7 +100,7 @@ func EntitySimilarity(a, b string) float64 {
 // (>= 0.70) normalized entity-fingerprint matching against existing vendor keys in the same pipeline.
 func (e *Engine) lookupVendorHintsFuzzy(ctx context.Context, pipelineName, vendorKey string, limit int) ([]plugin.CorrectionHint, string) {
 	vk := strings.TrimSpace(vendorKey)
-	if vk == "" {
+	if vk == "" || vk == "default_vendor" {
 		return nil, ""
 	}
 	if exact, err := e.store.ListVendorHints(ctx, pipelineName, vk, limit); err == nil && len(exact) > 0 {

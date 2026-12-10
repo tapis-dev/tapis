@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tapis-dev/tapis/internal/extractor"
 	"github.com/tapis-dev/tapis/internal/pipeline"
 	"github.com/tapis-dev/tapis/internal/plugin"
 	"github.com/tapis-dev/tapis/internal/store"
@@ -65,14 +66,28 @@ func (e *Engine) maybeRecordSelfCorrectionMemory(
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("TAPIS_DISABLE_AUTO_LEARNING")), "true") {
 		return
 	}
-	if cfg == nil || !cfg.Extractor.UseVendorMemory || strings.TrimSpace(vendorKey) == "" || len(resolvedErrs) == 0 {
+	vk := strings.TrimSpace(vendorKey)
+	if cfg == nil || !cfg.Extractor.UseVendorMemory || vk == "" || vk == "default_vendor" || len(resolvedErrs) == 0 {
 		return
 	}
 	// Never auto-learn from quarantined documents.
 	if flags, ok := attempt2Data["_security_flags"]; ok && flags != nil {
 		return
 	}
-	diffFields := computeDiffFields(attempt1Data, attempt2Data)
+	// Restrict auto-learned diffs strictly to scalar fields implicated by the resolved deterministic rules
+	// so unverified free-text or arbitrary array edits are never promoted automatically.
+	implicated := collectImplicatedFields(cfg, resolvedErrs)
+	rawDiffs := computeDiffFields(attempt1Data, attempt2Data)
+	diffFields := make([]string, 0, len(rawDiffs))
+	for _, f := range rawDiffs {
+		if strings.HasPrefix(f, "_") || !implicated[f] {
+			continue
+		}
+		if spec, ok := cfg.Schema[f]; ok && spec.Type == "array" {
+			continue
+		}
+		diffFields = append(diffFields, f)
+	}
 	if len(diffFields) == 0 {
 		return
 	}
@@ -80,7 +95,7 @@ func (e *Engine) maybeRecordSelfCorrectionMemory(
 	diffSig := strings.Join(diffFields, ",")
 
 	// Deduplicate against existing auto-learned rules for the same vendor and fields.
-	if existing, err := e.store.ListCorrectionsFiltered(ctx, cfg.Pipeline, vendorKey, 20); err == nil {
+	if existing, err := e.store.ListCorrectionsFiltered(ctx, cfg.Pipeline, vk, 20); err == nil {
 		for _, rec := range existing {
 			if rec.Reviewer != AutoSelfCorrectionReviewer {
 				continue
@@ -143,10 +158,15 @@ func (e *Engine) GetPipelineFieldInsights(ctx context.Context, pipelineName stri
 	byField := make(map[string]*agg)
 	for _, rec := range recs {
 		vk := strings.TrimSpace(rec.VendorKey)
-		if vk == "" {
+		if vk == "" || vk == "default_vendor" {
 			vk = "unknown"
+		} else if toks := EntityFingerprintTokens(vk); len(toks) > 0 {
+			vk = strings.Join(toks, "_")
 		}
-		note := strings.TrimSpace(rec.Note)
+		note := sanitizeInsightNote(rec.Note)
+		if rec.Reviewer == AutoSelfCorrectionReviewer {
+			note = ""
+		}
 		for _, f := range rec.DiffFields {
 			f = strings.TrimSpace(f)
 			if f == "" || strings.HasPrefix(f, "_") {
@@ -203,8 +223,14 @@ func (e *Engine) OptimizeInstructions(ctx context.Context, pipelineName string, 
 		return nil, fmt.Errorf("pipeline %q not registered", pipelineName)
 	}
 	start := time.Now()
-	insights, _ := e.GetPipelineFieldInsights(ctx, pipelineName)
-	evalRuns, _ := e.store.ListEvalRuns(ctx, pipelineName, 1)
+	insights, err := e.GetPipelineFieldInsights(ctx, pipelineName)
+	if err != nil {
+		return nil, fmt.Errorf("load field insights: %w", err)
+	}
+	evalRuns, err := e.store.ListEvalRuns(ctx, pipelineName, 1)
+	if err != nil {
+		return nil, fmt.Errorf("load latest eval run: %w", err)
+	}
 
 	type mismatchSample struct {
 		Field    string
@@ -330,7 +356,10 @@ func (e *Engine) OptimizeInstructions(ctx context.Context, pipelineName string, 
 
 	if extPlugin.Name() == "demo" {
 		proposed := buildDeterministicInstructionsPatch(currentInst, targeted, insights)
-		proposedYAML, _ := applyInstructionsToYAML(cfg, proposed)
+		proposedYAML, yamlErr := applyInstructionsToYAML(cfg, proposed)
+		if yamlErr != nil {
+			return nil, fmt.Errorf("compile optimized pipeline YAML: %w", yamlErr)
+		}
 		return &OptimizeInstructionsResult{
 			Pipeline:             pipelineName,
 			CurrentInstructions:  currentInst,
@@ -386,14 +415,20 @@ RULES:
 	}
 
 	proposed := strings.TrimSpace(fmt.Sprint(res.Data["proposed_instructions"]))
-	if proposed == "" || proposed == "<nil>" {
+	if proposed == "" || proposed == "<nil>" || len(extractor.ScanPromptInjection("instructions.txt", "text/plain", nil, proposed)) > 0 {
 		proposed = buildDeterministicInstructionsPatch(currentInst, targeted, insights)
+	}
+	if len(proposed) > 2000 {
+		proposed = strings.TrimSpace(proposed[:2000])
 	}
 	rationale := strings.TrimSpace(fmt.Sprint(res.Data["rationale"]))
 	if rationale == "" || rationale == "<nil>" {
 		rationale = fmt.Sprintf("Generated targeted extraction rules for: %s.", strings.Join(targeted, ", "))
 	}
-	proposedYAML, _ := applyInstructionsToYAML(cfg, proposed)
+	proposedYAML, yamlErr := applyInstructionsToYAML(cfg, proposed)
+	if yamlErr != nil {
+		return nil, fmt.Errorf("compile optimized pipeline YAML: %w", yamlErr)
+	}
 
 	return &OptimizeInstructionsResult{
 		Pipeline:             pipelineName,
@@ -423,6 +458,65 @@ func isPIIField(cfg *pipeline.Config, field string) bool {
 	return false
 }
 
+func collectImplicatedFields(cfg *pipeline.Config, errs []plugin.ValidationError) map[string]bool {
+	out := make(map[string]bool, len(errs)*2)
+	failedRules := make(map[string]bool, len(errs))
+	for _, ve := range errs {
+		if f := strings.TrimSpace(ve.Field); f != "" {
+			if idx := strings.IndexAny(f, "[."); idx > 0 {
+				f = f[:idx]
+			}
+			out[f] = true
+		}
+		if r := strings.TrimSpace(ve.Rule); r != "" {
+			failedRules[r] = true
+		}
+	}
+	if cfg != nil {
+		for _, r := range cfg.Validators {
+			if !failedRules[r.Name] {
+				continue
+			}
+			if r.Field != "" {
+				out[r.Field] = true
+			}
+			if r.TargetField != "" {
+				out[r.TargetField] = true
+			}
+			if r.DenominatorField != "" {
+				out[r.DenominatorField] = true
+			}
+			for _, lf := range r.LeftFields {
+				if lf != "" {
+					out[lf] = true
+				}
+			}
+			for _, sf := range r.SubtractFields {
+				if sf != "" {
+					out[sf] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func sanitizeInsightNote(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(s)
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 180 {
+		s = strings.TrimSpace(s[:180])
+	}
+	if len(extractor.ScanPromptInjection("note.txt", "text/plain", nil, s)) > 0 {
+		return ""
+	}
+	return s
+}
+
 func buildDeterministicInstructionsPatch(current string, targeted []string, insights []FieldErrorInsight) string {
 	var b strings.Builder
 	if current != "" {
@@ -435,12 +529,22 @@ func buildDeterministicInstructionsPatch(current string, targeted []string, insi
 	for _, ins := range insights {
 		insMap[ins.Field] = ins
 	}
+	lowerCur := strings.ToLower(current)
 	for _, f := range targeted {
+		var line string
 		if ins, ok := insMap[f]; ok && len(ins.SampleNotes) > 0 {
-			fmt.Fprintf(&b, "- For %q: %s\n", f, ins.SampleNotes[0])
-		} else {
-			fmt.Fprintf(&b, "- Double-check %q carefully against the printed document totals and labels before finalizing.\n", f)
+			if safe := sanitizeInsightNote(ins.SampleNotes[0]); safe != "" {
+				line = fmt.Sprintf("- For %q: %s", f, safe)
+			}
 		}
+		if line == "" {
+			line = fmt.Sprintf("- Double-check %q carefully against the printed document totals and labels before finalizing.", f)
+		}
+		if strings.Contains(lowerCur, strings.ToLower(line)) {
+			continue
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -462,28 +566,35 @@ func applyInstructionsToYAML(cfg *pipeline.Config, newInstructions string) (stri
 					break
 				}
 			}
-			if extNode != nil {
-				updated := false
-				for i := 0; i+1 < len(extNode.Content); i += 2 {
-					if extNode.Content[i].Value == "instructions" {
-						extNode.Content[i+1].Kind = yaml.ScalarNode
-						extNode.Content[i+1].Tag = "!!str"
-						extNode.Content[i+1].Style = yaml.LiteralStyle
-						extNode.Content[i+1].Value = newInstructions
-						updated = true
-						break
-					}
+			if extNode == nil {
+				extNode = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+				doc.Content = append(doc.Content,
+					&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "extractor"},
+					extNode,
+				)
+			}
+			// Convert flow-style extractor maps ({ provider: auto }) to block style so literal blocks serialize validly.
+			extNode.Style = 0
+			updated := false
+			for i := 0; i+1 < len(extNode.Content); i += 2 {
+				if extNode.Content[i].Value == "instructions" {
+					extNode.Content[i+1].Kind = yaml.ScalarNode
+					extNode.Content[i+1].Tag = "!!str"
+					extNode.Content[i+1].Style = yaml.LiteralStyle
+					extNode.Content[i+1].Value = newInstructions
+					updated = true
+					break
 				}
-				if !updated {
-					extNode.Content = append(extNode.Content,
-						&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "instructions"},
-						&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.LiteralStyle, Value: newInstructions},
-					)
-				}
-				if out, err := yaml.Marshal(&root); err == nil {
-					if _, parseErr := pipeline.Parse(out); parseErr == nil {
-						return string(out), nil
-					}
+			}
+			if !updated {
+				extNode.Content = append(extNode.Content,
+					&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "instructions"},
+					&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.LiteralStyle, Value: newInstructions},
+				)
+			}
+			if out, err := yaml.Marshal(&root); err == nil {
+				if _, parseErr := pipeline.Parse(out); parseErr == nil {
+					return string(out), nil
 				}
 			}
 		}
@@ -494,6 +605,9 @@ func applyInstructionsToYAML(cfg *pipeline.Config, newInstructions string) (stri
 	out, err := yaml.Marshal(&cp)
 	if err != nil {
 		return "", err
+	}
+	if _, parseErr := pipeline.Parse(out); parseErr != nil {
+		return "", parseErr
 	}
 	return string(out), nil
 }

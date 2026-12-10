@@ -30,6 +30,18 @@ export interface TapisDocument {
 
 export interface IngestResult {
   document: TapisDocument;
+  extraction?: {
+    id?: string;
+    attempt?: number;
+    model?: string;
+    data?: Record<string, unknown>;
+    min_confidence?: number;
+    token_cost_usd?: number;
+    latency_ms?: number;
+    validation_errors?: ValidationErrorItem[];
+  };
+  pipeline?: Record<string, unknown>;
+  learned_fields?: string[];
   documents?: IngestResult[];
   split_count?: number;
   deduplicated?: boolean;
@@ -224,11 +236,14 @@ export class TapisClient {
     pipeline: string,
     filename: string,
     data: Blob | Uint8Array,
-    opts: { split?: boolean } = {},
+    opts: { split?: boolean; async?: boolean } = {},
   ): Promise<IngestResult> {
     const form = new FormData();
     form.append("file", this.toBlob(data), filename);
-    const qs = opts.split ? "?split=true" : "";
+    const params = new URLSearchParams();
+    if (opts.split) params.set("split", "true");
+    if (opts.async) params.set("async", "true");
+    const qs = params.toString() ? `?${params.toString()}` : "";
     return this.requestJSON(
       `/api/v1/pipelines/${encodeURIComponent(pipeline)}/ingest${qs}`,
       { method: "POST", body: form },
@@ -380,11 +395,11 @@ export class TapisClient {
   }
 
   async getDocumentPreview(documentId: string): Promise<{
-    document_id: string;
-    filename: string;
+    kind: string;
     content_type: string;
-    format: string;
-    text: string;
+    format_label?: string;
+    preview_text?: string;
+    truncated?: boolean;
   }> {
     return this.requestJSON(`/api/v1/documents/${encodeURIComponent(documentId)}/preview`);
   }
@@ -487,11 +502,15 @@ export class TapisClient {
     });
   }
 
-  async testProvider(provider = "", model = ""): Promise<Record<string, unknown>> {
+  async testProvider(
+    provider = "",
+    model = "",
+    reasoningEffort = "",
+  ): Promise<Record<string, unknown>> {
     return this.requestJSON("/api/v1/settings/test", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider, model }),
+      body: JSON.stringify({ provider, model, reasoning_effort: reasoningEffort }),
     });
   }
 
@@ -503,7 +522,12 @@ export class TapisClient {
     provider = "",
     apiBase = "",
     apiKey = "",
-  ): Promise<{ provider: string; models: string[]; count: number }> {
+  ): Promise<{
+    ok: boolean;
+    provider: string;
+    base_url: string;
+    models: Array<{ id: string; display_name?: string }>;
+  }> {
     return this.requestJSON("/api/v1/settings/models", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -537,7 +561,21 @@ export class TapisClient {
     first_tampered_id?: string;
     failure_reason?: string;
   }> {
-    return this.requestJSON("/api/v1/audit/verify");
+    try {
+      return await this.requestJSON("/api/v1/audit/verify");
+    } catch (err) {
+      if (err instanceof TapisError && err.status === 409 && err.payload && typeof err.payload === "object") {
+        return err.payload as {
+          valid: boolean;
+          total_events: number;
+          head_hash: string;
+          first_tampered_seq?: number;
+          first_tampered_id?: string;
+          failure_reason?: string;
+        };
+      }
+      throw err;
+    }
   }
 
   async listAuditEvents(

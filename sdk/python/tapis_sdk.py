@@ -96,10 +96,23 @@ class TapisClient:
 
     # ---- Ingestion & Exports ----
 
-    def ingest_file(self, pipeline: str, file_path: str, *, split: bool = False) -> dict[str, Any]:
+    def ingest_file(
+        self,
+        pipeline: str,
+        file_path: str,
+        *,
+        split: bool = False,
+        async_mode: bool = False,
+    ) -> dict[str, Any]:
         with open(file_path, "rb") as f:
             raw = f.read()
-        return self.ingest_bytes(pipeline, os.path.basename(file_path), raw, split=split)
+        return self.ingest_bytes(
+            pipeline,
+            os.path.basename(file_path),
+            raw,
+            split=split,
+            async_mode=async_mode,
+        )
 
     def ingest_bytes(
         self,
@@ -108,8 +121,14 @@ class TapisClient:
         raw: bytes,
         *,
         split: bool = False,
+        async_mode: bool = False,
     ) -> dict[str, Any]:
-        qs = "?split=true" if split else ""
+        params: dict[str, str] = {}
+        if split:
+            params["split"] = "true"
+        if async_mode:
+            params["async"] = "true"
+        qs = f"?{urllib.parse.urlencode(params)}" if params else ""
         path = f"/api/v1/pipelines/{urllib.parse.quote(pipeline, safe='')}/ingest{qs}"
         return self._multipart_request(path, filename=filename, raw=raw, timeout=max(self.timeout, 90.0))
 
@@ -241,8 +260,17 @@ class TapisClient:
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._json_request("PUT", "/api/v1/settings", payload)
 
-    def test_provider(self, provider: str = "", model: str = "") -> dict[str, Any]:
-        return self._json_request("POST", "/api/v1/settings/test", {"provider": provider, "model": model})
+    def test_provider(
+        self,
+        provider: str = "",
+        model: str = "",
+        reasoning_effort: str = "",
+    ) -> dict[str, Any]:
+        return self._json_request(
+            "POST",
+            "/api/v1/settings/test",
+            {"provider": provider, "model": model, "reasoning_effort": reasoning_effort},
+        )
 
     def list_providers(self) -> dict[str, Any]:
         return self._json_request("GET", "/api/v1/providers")
@@ -266,7 +294,12 @@ class TapisClient:
         return self._json_request("GET", "/api/v1/readyz")
 
     def verify_audit_chain(self) -> dict[str, Any]:
-        return self._json_request("GET", "/api/v1/audit/verify")
+        try:
+            return self._json_request("GET", "/api/v1/audit/verify")
+        except TapisAPIError as exc:
+            if exc.status_code == 409 and isinstance(exc.payload, dict):
+                return exc.payload
+            raise
 
     def get_pipeline_insights(self, pipeline: str) -> dict[str, Any]:
         return self._json_request(

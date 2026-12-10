@@ -15,6 +15,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . ./
+RUN rm -rf ./internal/webui/dist/*
 COPY --from=web-builder /src/web/dist/ ./internal/webui/dist/
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X main.version=demo-sandbox" -o /out/tapis ./cmd/tapis
 
@@ -22,6 +23,7 @@ FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata \
  && adduser -D -u 10001 tapis \
  && mkdir -p /data /app/demo-pipelines \
+ && ln -s /data /app/data \
  && chown -R tapis:tapis /data /app
 WORKDIR /app
 COPY --from=go-builder /out/tapis /usr/local/bin/tapis

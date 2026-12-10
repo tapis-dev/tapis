@@ -55,6 +55,21 @@ func (e *Engine) DryRunWithOptions(ctx context.Context, rawYAML, filename, conte
 	}
 	if ForceLocalOnly() {
 		cfg.Compliance.LocalOnly = true
+	} else {
+		// Mirror workspace-wide local_only lock when every registered pipeline enforces local_only.
+		registered := e.ListPipelines()
+		if len(registered) > 0 {
+			allLocal := true
+			for _, p := range registered {
+				if !p.Compliance.LocalOnly {
+					allLocal = false
+					break
+				}
+			}
+			if allLocal {
+				cfg.Compliance.LocalOnly = true
+			}
+		}
 	}
 	if useSample || len(rawBytes) == 0 {
 		dateStr := time.Now().UTC().Format("2006-01-02")

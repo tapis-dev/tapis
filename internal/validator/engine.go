@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -215,7 +216,8 @@ func EvaluateWithOptions(ctx context.Context, cfg *pipeline.Config, data map[str
 			errs = append(errs, evalExpr(rule, data)...)
 		case "webhook":
 			if !opts.DisableWebhooks {
-				errs = append(errs, evalWebhook(ctx, cfg.Pipeline, rule, data, cfg.Compliance.LocalOnly, opts.HTTPClient)...)
+				localOnly := cfg.Compliance.LocalOnly || strings.EqualFold(strings.TrimSpace(os.Getenv("TAPIS_FORCE_LOCAL_ONLY")), "true")
+				errs = append(errs, evalWebhook(ctx, cfg.Pipeline, rule, data, localOnly, opts.HTTPClient)...)
 			}
 		}
 	}
@@ -377,10 +379,13 @@ func evalRatioIn(rule pipeline.ValidatorRule, data map[string]any) []plugin.Vali
 	}
 	ratio := new(big.Rat).Quo(num, den)
 	tolFloat := rule.Tolerance
-	if tolFloat <= 0 {
+	if tolFloat <= 0 || math.IsNaN(tolFloat) || math.IsInf(tolFloat, 0) {
 		tolFloat = 0.003
 	}
-	tol, _ := toRat(tolFloat)
+	tol, ok := toRat(tolFloat)
+	if !ok {
+		tol = big.NewRat(3, 1000)
+	}
 	for _, allowed := range rule.AllowedRatios {
 		if allowedRat, ok := toRat(allowed); ok {
 			if ratAbsDiff(ratio, allowedRat).Cmp(tol) <= 0 {
@@ -442,10 +447,13 @@ func evalSumMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 		}}
 	}
 	tolFloat := rule.Tolerance
-	if tolFloat <= 0 {
+	if tolFloat <= 0 || math.IsNaN(tolFloat) || math.IsInf(tolFloat, 0) {
 		tolFloat = 0.01
 	}
-	tol, _ := toRat(tolFloat)
+	tol, ok := toRat(tolFloat)
+	if !ok {
+		tol = big.NewRat(1, 100)
+	}
 	diff := ratAbsDiff(sum, target)
 	if diff.Cmp(tol) > 0 {
 		msg := fmt.Sprintf("%s (computed %.2f vs %s %.2f, diff %.2f)",
@@ -480,10 +488,13 @@ func evalAddMatch(rule pipeline.ValidatorRule, data map[string]any) []plugin.Val
 		}}
 	}
 	tolFloat := rule.Tolerance
-	if tolFloat <= 0 {
+	if tolFloat <= 0 || math.IsNaN(tolFloat) || math.IsInf(tolFloat, 0) {
 		tolFloat = 0.01
 	}
-	tol, _ := toRat(tolFloat)
+	tol, ok := toRat(tolFloat)
+	if !ok {
+		tol = big.NewRat(1, 100)
+	}
 	diff := ratAbsDiff(sum, target)
 	if diff.Cmp(tol) > 0 {
 		formula := strings.Join(rule.LeftFields, " + ")

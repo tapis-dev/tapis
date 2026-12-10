@@ -109,3 +109,58 @@ test("TapisClient sends multi-user RBAC headers, Uint8Array upload, and structur
     server.close();
   }
 });
+
+test("TapisClient handles preview, live models, tampered 409 audit verify, async ingest, insights and optimizer", async () => {
+  const { server, url } = await startMockServer((req, res) => {
+    if (req.url === "/api/v1/documents/doc_1/preview") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ kind: "text", content_type: "text/csv", format_label: "CSV", preview_text: "a,b\n1,2" }));
+      return;
+    }
+    if (req.url === "/api/v1/settings/models") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, provider: "openai", base_url: "https://api.openai.com/v1", models: [{ id: "gpt-6-luna", display_name: "GPT 6 Luna" }] }));
+      return;
+    }
+    if (req.url === "/api/v1/audit/verify") {
+      res.writeHead(409, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ valid: false, total_events: 5, head_hash: "abc", first_tampered_seq: 3, failure_reason: "hash mismatch" }));
+      return;
+    }
+    if (req.url === "/api/v1/pipelines/inv/ingest?async=true") {
+      res.writeHead(202, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ document: { id: "doc_async", pipeline_name: "inv", filename: "a.pdf", status: "EXTRACTING", vendor_key: "", idempotency_key: "", final_data: {} } }));
+      return;
+    }
+    if (req.url === "/api/v1/pipelines/inv/insights") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ pipeline: "inv", insights: [{ field: "tax", correction_count: 4, distinct_vendors: 3, recurring: true, suggested_action: "Add rule" }] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const client = new TapisClient({ baseUrl: url, token: "tok" });
+    const prev = await client.getDocumentPreview("doc_1");
+    assert.equal(prev.kind, "text");
+    assert.equal(prev.preview_text, "a,b\n1,2");
+
+    const live = await client.fetchLiveModels("openai");
+    assert.equal(live.ok, true);
+    assert.equal(live.models[0].id, "gpt-6-luna");
+
+    const audit = await client.verifyAuditChain();
+    assert.equal(audit.valid, false);
+    assert.equal(audit.first_tampered_seq, 3);
+
+    const asyncRes = await client.ingestBlob("inv", "a.pdf", new Uint8Array([1, 2, 3]), { async: true });
+    assert.equal(asyncRes.document.id, "doc_async");
+
+    const ins = await client.getPipelineInsights("inv");
+    assert.equal(ins.insights[0].recurring, true);
+  } finally {
+    server.close();
+  }
+});

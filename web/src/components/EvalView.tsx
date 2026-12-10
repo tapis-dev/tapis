@@ -8,6 +8,7 @@ import { ProviderLogo } from "./ProviderLogos";
 interface EvalViewProps {
   activePipeline: string;
   canManage?: boolean;
+  canRunEval?: boolean;
   t: UIStrings["evals"];
   categoryLabels?: {
     cloud: string;
@@ -19,7 +20,7 @@ interface EvalViewProps {
   onNotify: (msg: string, tone?: "success" | "error") => void;
 }
 
-export function EvalView({ activePipeline, canManage = true, t, categoryLabels, onPipelineUpdated, onNotify }: EvalViewProps) {
+export function EvalView({ activePipeline, canManage = true, canRunEval = true, t, categoryLabels, onPipelineUpdated, onNotify }: EvalViewProps) {
   const [runs, setRuns] = useState<EvalRunRecord[]>([]);
   const [insights, setInsights] = useState<FieldErrorInsight[]>([]);
   const [providers, setProviders] = useState<ProviderCatalogItem[]>([]);
@@ -239,7 +240,7 @@ export function EvalView({ activePipeline, canManage = true, t, categoryLabels, 
               ))}
             </datalist>
           </div>
-          <button type="submit" className="btn btn-neon" disabled={running || optimizing || applying}>
+          <button type="submit" className="btn btn-neon" disabled={!canRunEval || running || optimizing || applying}>
             <Play size={14} aria-hidden="true" />
             {running ? t.running : t.runBtn}
           </button>

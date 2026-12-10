@@ -151,10 +151,16 @@ func RunGolden(ctx context.Context, st store.Repository, cfg *pipeline.Config, e
 				docMatched++
 				matchedFields++
 			} else {
+				expOut := expected
+				gotOut := got
+				if isEvalPIIField(cfg, field) {
+					expOut = maskEvalPII(expected)
+					gotOut = maskEvalPII(got)
+				}
 				mismatches = append(mismatches, map[string]any{
 					"field":    field,
-					"expected": expected,
-					"got":      got,
+					"expected": expOut,
+					"got":      gotOut,
 				})
 			}
 		}
@@ -224,4 +230,25 @@ func valuesEqual(a, b any, fieldType string) bool {
 
 func parseNum(v any) (float64, bool) {
 	return textnorm.CleanNumber(v)
+}
+
+func isEvalPIIField(cfg *pipeline.Config, field string) bool {
+	if cfg == nil {
+		return false
+	}
+	for _, f := range cfg.Compliance.PIIFields {
+		if strings.EqualFold(strings.TrimSpace(f), field) {
+			return true
+		}
+	}
+	return false
+}
+
+func maskEvalPII(v any) string {
+	s := strings.TrimSpace(fmt.Sprint(v))
+	runes := []rune(s)
+	if len(runes) <= 4 {
+		return "****"
+	}
+	return strings.Repeat("*", len(runes)-4) + string(runes[len(runes)-4:])
 }

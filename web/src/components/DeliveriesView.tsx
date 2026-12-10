@@ -8,6 +8,7 @@ interface DeliveriesViewProps {
   deliveries: DeliveryRecord[];
   activePipeline?: string;
   canViewAudit?: boolean;
+  canOperate?: boolean;
   busy: boolean;
   t: UIStrings["deliveries"];
   statusLabels: UIStrings["statuses"];
@@ -21,6 +22,7 @@ export function DeliveriesView({
   deliveries,
   activePipeline = "",
   canViewAudit = true,
+  canOperate = true,
   busy,
   t,
   statusLabels,
@@ -126,7 +128,7 @@ export function DeliveriesView({
                     <button
                       type="button"
                       className="btn btn-sm"
-                      disabled={busy}
+                      disabled={!canOperate || busy}
                       onClick={() => onRetryDelivery(d.document_id)}
                     >
                       <RefreshCw size={12} aria-hidden="true" />

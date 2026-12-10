@@ -2,11 +2,14 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -169,12 +172,15 @@ type Store struct {
 // Open initializes a pure-Go SQLite store with WAL mode, read/write pool separation, and embedded migrations.
 func Open(path string) (*Store, error) {
 	isFileDB := path != ":memory:" && !strings.HasPrefix(path, "file:")
+	writerDSN := path
 	if isFileDB {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return nil, fmt.Errorf("create db directory: %w", err)
 		}
+		fileURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+		writerDSN = fileURI + "?_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)"
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", writerDSN)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
@@ -201,7 +207,8 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if isFileDB {
-		roDSN := fmt.Sprintf("file:%s?_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)", filepath.ToSlash(path))
+		fileURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+		roDSN := fileURI + "?_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)"
 		if ro, roErr := sql.Open("sqlite", roDSN); roErr == nil {
 			ro.SetMaxOpenConns(4)
 			ro.SetMaxIdleConns(4)
@@ -520,7 +527,9 @@ func (s *Store) RecordUsage(ctx context.Context, rec UsageRecord) error {
 		return nil
 	}
 	if strings.TrimSpace(rec.ID) == "" {
-		rec.ID = fmt.Sprintf("usg_%d", time.Now().UTC().UnixNano())
+		var rnd [8]byte
+		_, _ = rand.Read(rnd[:])
+		rec.ID = "usg_" + hex.EncodeToString(rnd[:])
 	}
 	created := strings.TrimSpace(rec.CreatedAt)
 	if created == "" {
@@ -1061,11 +1070,11 @@ func (s *Store) ListVendorHints(ctx context.Context, pipelineName, vendorKey str
 	if vendorKey == "" {
 		return []plugin.CorrectionHint{}, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.roDB.QueryContext(ctx, `
 		SELECT vendor_key, before_json, after_json, diff_fields, note
 		FROM corrections
 		WHERE pipeline_name = ? AND vendor_key = ?
-		ORDER BY created_at DESC LIMIT ?
+		ORDER BY CASE WHEN reviewer = 'auto-self-correction' THEN 1 ELSE 0 END ASC, created_at DESC LIMIT ?
 	`, pipelineName, vendorKey, limit)
 	if err != nil {
 		return nil, err
@@ -1111,10 +1120,11 @@ func (s *Store) ListDistinctVendorKeys(ctx context.Context, pipelineName string,
 		limit = 200
 	}
 	rows, err := s.roDB.QueryContext(ctx, `
-		SELECT DISTINCT vendor_key
+		SELECT vendor_key
 		FROM corrections
-		WHERE pipeline_name = ? AND vendor_key != ''
-		ORDER BY created_at DESC
+		WHERE pipeline_name = ? AND vendor_key != '' AND vendor_key != 'default_vendor'
+		GROUP BY vendor_key
+		ORDER BY MAX(created_at) DESC
 		LIMIT ?
 	`, pipelineName, limit)
 	if err != nil {

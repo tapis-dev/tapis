@@ -115,13 +115,14 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 		}, fmt.Errorf("postgres sink DSN is empty")
 	}
 
-	pool, poolKey, err := getPooledPostgres(ctx, p.DSN, p.LocalOnly)
+	pool, poolKey, releasePool, err := getPooledPostgres(ctx, p.DSN, p.LocalOnly)
 	if err != nil {
 		return plugin.DeliveryResult{
 			SinkType:       p.Name(),
 			IdempotencyKey: idempotencyKey,
 		}, err
 	}
+	defer releasePool()
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {

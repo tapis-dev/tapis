@@ -352,6 +352,7 @@ export function PipelinesView({
       const res = await apiFetch<DraftPipelineResult>("/api/v1/pipelines/draft", {
         method: "POST",
         body: fd,
+        timeoutMs: 120_000,
       });
       if (res.ok && res.data?.yaml) {
         hydratedRef.current = true;
@@ -583,7 +584,7 @@ export function PipelinesView({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={testing || saving || deleting}
+                disabled={!canManage || testing || saving || deleting}
                 onClick={() => void handlePreviewTest()}
               >
                 <FlaskConical size={13} aria-hidden="true" />
@@ -592,7 +593,7 @@ export function PipelinesView({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={testing || saving || deleting}
+                disabled={!canManage || testing || saving || deleting}
                 onClick={() => testFileInputRef.current?.click()}
               >
                 <Upload size={13} aria-hidden="true" />

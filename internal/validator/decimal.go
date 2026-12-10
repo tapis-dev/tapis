@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+
+	"github.com/tapis-dev/tapis/internal/textnorm"
 )
 
 // toRat parses a numeric value into an exact arbitrary-precision decimal *big.Rat,
@@ -52,11 +54,10 @@ func toRat(v any) (*big.Rat, bool) {
 }
 
 func parseDecimalRat(raw string) (*big.Rat, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
+	s, ok := textnorm.CleanDecimalString(raw, false)
+	if !ok || strings.TrimSpace(s) == "" {
 		return nil, false
 	}
-	s = strings.ReplaceAll(s, ",", "")
 	r, ok := new(big.Rat).SetString(s)
 	if !ok {
 		return nil, false

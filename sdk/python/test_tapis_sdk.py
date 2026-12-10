@@ -115,6 +115,43 @@ class TestTapisPythonSDK(unittest.TestCase):
         finally:
             srv.close()
 
+    def test_audit_409_async_ingest_and_insights(self) -> None:
+        def handle(req: dict[str, Any]) -> tuple[int, str, bytes]:
+            if req["path"] == "/api/v1/audit/verify":
+                return (
+                    409,
+                    "application/json",
+                    json.dumps(
+                        {
+                            "valid": False,
+                            "total_events": 4,
+                            "head_hash": "deadbeef",
+                            "first_tampered_seq": 2,
+                            "failure_reason": "hash mismatch",
+                        }
+                    ).encode("utf-8"),
+                )
+            if req["path"] == "/api/v1/pipelines/inv/ingest?async=true":
+                return 202, "application/json", json.dumps({"document": {"id": "doc_async", "status": "EXTRACTING"}}).encode("utf-8")
+            if req["path"] == "/api/v1/pipelines/inv/insights":
+                return 200, "application/json", json.dumps({"pipeline": "inv", "insights": [{"field": "tax", "recurring": True}]}).encode("utf-8")
+            return 404, "application/json", b'{"error":"not found"}'
+
+        srv = _MockServer(handle)
+        try:
+            client = TapisClient(srv.base_url, token="tok")
+            report = client.verify_audit_chain()
+            self.assertFalse(report["valid"])
+            self.assertEqual(report["first_tampered_seq"], 2)
+
+            async_res = client.ingest_bytes("inv", "a.pdf", b"%PDF", async_mode=True)
+            self.assertEqual(async_res["document"]["id"], "doc_async")
+
+            ins = client.get_pipeline_insights("inv")
+            self.assertTrue(ins["insights"][0]["recurring"])
+        finally:
+            srv.close()
+
 
 if __name__ == "__main__":
     unittest.main()

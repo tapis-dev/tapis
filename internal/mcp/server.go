@@ -532,7 +532,9 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 				useSample = *args.UseSample
 			}
 		}
-		res, err := s.engine.DryRunWithOptions(ctx, args.YAML, filename, contentType, fileBytes, useSample, s.opts.ReadOnly)
+		// Always disable external webhook validators and custom extractor base_url/api_key_env
+		// during MCP dry-runs so untrusted YAML cannot exfiltrate local files.
+		res, err := s.engine.DryRunWithOptions(ctx, args.YAML, filename, contentType, fileBytes, useSample, true)
 		if err != nil {
 			return errResult(err)
 		}
@@ -781,18 +783,49 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 				policyData[k] = v
 			}
 		}
+		var latestExt *store.ExtractionRecord
 		if latest, lErr := s.store.GetLatestExtraction(ctx, docID); lErr == nil && latest != nil {
+			latestExt = latest
 			for k, v := range latest.Data {
 				if strings.HasPrefix(k, "_") {
 					policyData[k] = v
 				}
 			}
 		}
-		decision := engine.EvaluateApprovalPolicy(cfg, policyData, false, engine.PolicyActor{
+		actor := engine.PolicyActor{
 			Channel:             "mcp",
 			Role:                "agent",
 			AllowPolicyApproval: s.opts.AllowPolicyApproval,
-		})
+		}
+		decision := engine.EvaluateApprovalPolicy(cfg, policyData, false, actor)
+		// Also enforce policy guardrails against the existing document payload and recorded
+		// extraction errors so an MCP agent cannot lower amounts below threshold to bypass review.
+		if decision.Allowed && len(doc.FinalData) > 0 {
+			priorDecision := engine.EvaluateApprovalPolicy(cfg, doc.FinalData, false, actor)
+			if !priorDecision.Allowed {
+				decision = priorDecision
+			}
+		}
+		if decision.Allowed && !s.opts.AllowPolicyApproval && latestExt != nil {
+			for _, ve := range latestExt.ValidationErrors {
+				if ve.Rule == "prompt_injection_guard" {
+					decision = engine.PolicyDecision{
+						Allowed: false,
+						Code:    "prompt_injection_quarantined",
+						Reason:  "document was quarantined by prompt_injection_guard; AI agents cannot approve it",
+					}
+					break
+				}
+				if ve.Rule == "require_review_if" {
+					decision = engine.PolicyDecision{
+						Allowed: false,
+						Code:    "policy_review_required",
+						Reason:  fmt.Sprintf("document triggered policy review (%s); human approval required", ve.Message),
+					}
+					break
+				}
+			}
+		}
 		if !decision.Allowed {
 			reqRole := "manager_or_admin"
 			action := "Escalate to a human reviewer in Tapis Studio to inspect and approve this document."
@@ -901,10 +934,31 @@ func (s *Server) readLocalRegularFile(path string) ([]byte, string, string, erro
 	if err != nil {
 		return nil, "", "", fmt.Errorf("file_path rejected by workspace sandbox: %w", err)
 	}
+	// Block Tapis internal storage (DataDir/blobs, SQLite DBs, sink exports) and secret/config files.
+	if s.engine != nil && strings.TrimSpace(s.engine.DataDir()) != "" {
+		if absData, dErr := filepath.Abs(s.engine.DataDir()); dErr == nil {
+			if realData, rErr := filepath.EvalSymlinks(absData); rErr == nil {
+				absData = realData
+			}
+			blobsDir := filepath.Join(absData, "blobs") + string(os.PathSeparator)
+			if strings.HasPrefix(safePath, blobsDir) {
+				return nil, "", "", fmt.Errorf("file_path inside internal blobs directory is blocked by privacy policy")
+			}
+			dataPrefix := absData + string(os.PathSeparator)
+			if strings.HasPrefix(safePath, dataPrefix) {
+				extLower := strings.ToLower(filepath.Ext(safePath))
+				if extLower == ".jsonl" || extLower == ".csv" {
+					return nil, "", "", fmt.Errorf("file_path %q inside internal data directory is blocked by privacy policy", filepath.Base(safePath))
+				}
+			}
+		}
+	}
 	baseLower := strings.ToLower(filepath.Base(safePath))
 	if baseLower == ".env" || strings.HasPrefix(baseLower, ".env.") ||
 		strings.HasSuffix(baseLower, ".db") || strings.HasSuffix(baseLower, ".db-wal") ||
-		strings.HasSuffix(baseLower, ".db-shm") || strings.HasSuffix(baseLower, ".sqlite") {
+		strings.HasSuffix(baseLower, ".db-shm") || strings.HasSuffix(baseLower, ".db-journal") ||
+		strings.HasSuffix(baseLower, ".sqlite") || strings.HasSuffix(baseLower, ".sqlite3") ||
+		strings.HasSuffix(baseLower, ".yaml") || strings.HasSuffix(baseLower, ".yml") {
 		return nil, "", "", fmt.Errorf("file_path %q is blocked by secret/database protection policy", filepath.Base(safePath))
 	}
 	info, err := os.Lstat(safePath)

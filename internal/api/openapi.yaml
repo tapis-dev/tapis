@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Tapis REST API
-  version: 0.2.0
+  version: 0.1.0
   summary: Open-source document-to-database sync engine with deterministic validation and visual HITL review.
   description: |
     REST API for Tapis (https://tapis.dev).
@@ -311,6 +311,10 @@ paths:
           in: query
           description: Set true to split multi-page PDF batches into standalone documents
           schema: { type: boolean }
+        - name: async
+          in: query
+          description: Set true to return 202 Accepted immediately and process extraction asynchronously (broadcast over SSE)
+          schema: { type: boolean }
       requestBody:
         required: true
         content:
@@ -323,8 +327,77 @@ paths:
       responses:
         "201":
           description: Document ingested (or split batch created)
+        "202":
+          description: Document accepted for asynchronous background extraction
         "207":
           description: Partial split batch success with per-page error details
+  /api/v1/pipelines/{name}/inbound-email:
+    post:
+      tags: [Ingestion]
+      summary: Inbound email webhook (Postmark / Resend / Mailgun / custom JSON; verifies INBOUND_EMAIL_SECRET)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Sanitized ingested email attachment or body document summary
+  /api/v1/pipelines/{name}/inbound-telegram:
+    post:
+      tags: [Ingestion]
+      summary: Inbound Telegram Bot webhook for a specific pipeline (verifies TELEGRAM_WEBHOOK_SECRET)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Sanitized ingested document summary
+  /api/v1/pipelines/{name}/inbound-whatsapp:
+    get:
+      tags: [Ingestion]
+      summary: WhatsApp Cloud API webhook verification challenge for a specific pipeline
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Hub challenge string
+    post:
+      tags: [Ingestion]
+      summary: Inbound WhatsApp Cloud API webhook for a specific pipeline (verifies HMAC-SHA256 WHATSAPP_APP_SECRET)
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Sanitized ingested document summary
+  /api/v1/route/inbound-telegram:
+    post:
+      tags: [Ingestion]
+      summary: Auto-routed inbound Telegram Bot webhook (verifies TELEGRAM_WEBHOOK_SECRET)
+      responses:
+        "201":
+          description: Sanitized routed document summary
+  /api/v1/route/inbound-whatsapp:
+    get:
+      tags: [Ingestion]
+      summary: Auto-routed WhatsApp Cloud API webhook verification challenge
+      responses:
+        "200":
+          description: Hub challenge string
+    post:
+      tags: [Ingestion]
+      summary: Auto-routed inbound WhatsApp Cloud API webhook (verifies HMAC-SHA256 WHATSAPP_APP_SECRET)
+      responses:
+        "201":
+          description: Sanitized routed document summary
   /api/v1/route/ingest:
     post:
       tags: [Ingestion]
@@ -543,7 +616,7 @@ paths:
   /api/v1/corrections/{id}:
     delete:
       tags: [Memory]
-      summary: Delete a Vendor Learning Rule (admin)
+      summary: Delete a Vendor Learning Rule (manager or admin)
       parameters:
         - name: id
           in: path
@@ -555,18 +628,21 @@ paths:
   /api/v1/eval/runs:
     get:
       tags: [Evals]
-      summary: List historical accuracy benchmark runs
+      summary: List historical accuracy benchmark runs (manager or admin)
       parameters:
         - name: pipeline
           in: query
           schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer }
       responses:
         "200":
           description: Eval run history
   /api/v1/eval/run:
     post:
       tags: [Evals]
-      summary: Benchmark a candidate AI provider/model against approved golden documents (admin)
+      summary: Benchmark a candidate AI provider/model against approved golden documents (manager or admin)
       requestBody:
         required: true
         content:

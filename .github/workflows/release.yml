@@ -42,6 +42,8 @@ jobs:
           node --test examples/integrations/xero-webhook/bridge.test.mjs
           python3 -m py_compile sdk/python/tapis_sdk.py
           python3 -m unittest discover -s sdk/python -p "test_*.py" -v
+          CGO_ENABLED=0 go build -o bin/tapis ./cmd/tapis
+          make test-fixtures
 
   build-binaries:
     name: Build Cross-Platform Binaries & Attest Provenance

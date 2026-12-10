@@ -312,7 +312,9 @@ func runUp(args []string) error {
 		cancelSources()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return httpSrv.Shutdown(shutCtx)
+		httpErr := httpSrv.Shutdown(shutCtx)
+		eng.Shutdown(shutCtx)
+		return httpErr
 	}
 }
 

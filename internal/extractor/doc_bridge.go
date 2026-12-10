@@ -603,6 +603,10 @@ func parseXLSXWorksheet(data []byte, sharedStrings []string) [][]string {
 			if colIdx < 0 {
 				colIdx = idx
 			}
+			// Guard against malicious/sparse XLSX cell refs (e.g., r="ZZZZZZ1") BEFORE allocating row slices.
+			if colIdx >= 40 {
+				continue
+			}
 			var val string
 			switch c.Type {
 			case "s":

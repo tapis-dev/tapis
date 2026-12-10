@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"strings"
@@ -370,8 +371,9 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("validator %q when condition on %q must specify at least one operator (equals, not_equals, in, gt, gte, lt, lte)", rule.Name, rule.When.Field)
 			}
 		}
-		if rule.Tolerance < 0 || rule.TolerancePct < 0 {
-			return fmt.Errorf("validator %q tolerance cannot be negative", rule.Name)
+		if math.IsNaN(rule.Tolerance) || math.IsInf(rule.Tolerance, 0) || rule.Tolerance < 0 ||
+			math.IsNaN(rule.TolerancePct) || math.IsInf(rule.TolerancePct, 0) || rule.TolerancePct < 0 {
+			return fmt.Errorf("validator %q tolerance must be a finite non-negative number", rule.Name)
 		}
 		if rule.MaxPastDays != nil && *rule.MaxPastDays < 0 {
 			return fmt.Errorf("validator %q max_past_days cannot be negative", rule.Name)

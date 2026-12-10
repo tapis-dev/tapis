@@ -90,7 +90,10 @@ func (e *Engine) DraftPipeline(ctx context.Context, req DraftPipelineRequest) (*
 	// Zero-key Demo mode returns a clean compiler-verified starter YAML derived from the request
 	// so first-time local users can try the flow immediately before adding an API key.
 	if extPlugin.Name() == "demo" {
-		yamlDoc, pipeName := buildDemoDraftYAML(req.Filename, desc)
+		yamlDoc, pipeName := buildDemoDraftYAML(req.Filename, desc, req.LocalOnly)
+		if _, verifyErr := verifyDraftYAML(yamlDoc, req.LocalOnly); verifyErr != nil {
+			return nil, fmt.Errorf("demo draft failed compiler verification: %w", verifyErr)
+		}
 		warnings = append(warnings, "Generated in built-in Demo mode. Configure an AI provider in Settings to inspect real sample PDFs and images.")
 		return &DraftPipelineResult{
 			Pipeline:  pipeName,
@@ -133,6 +136,19 @@ func (e *Engine) DraftPipeline(ctx context.Context, req DraftPipelineRequest) (*
 	var lastErr error
 	var totalCost float64
 	finalModel := resolvedModel
+	recordedSpend := false
+	defer func() {
+		if !recordedSpend && totalCost > 0 {
+			persistCtx, cancelPersist := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancelPersist()
+			_ = e.store.RecordUsage(persistCtx, store.UsageRecord{
+				Source:       "draft",
+				PipelineName: "draft_pipeline",
+				Model:        finalModel,
+				TokenCostUSD: totalCost,
+			})
+		}
+	}()
 
 	for attempt := 1; attempt <= 2; attempt++ {
 		res, err := extPlugin.Extract(ctx, rawDoc, draftSchema, hints)
@@ -153,6 +169,7 @@ func (e *Engine) DraftPipeline(ctx context.Context, req DraftPipelineRequest) (*
 		cfg, verifyErr := verifyDraftYAML(rawYAML, req.LocalOnly)
 		if verifyErr == nil {
 			if totalCost > 0 {
+				recordedSpend = true
 				_ = e.store.RecordUsage(ctx, store.UsageRecord{
 					Source:       "draft",
 					PipelineName: cfg.Pipeline,
@@ -287,6 +304,11 @@ func verifyDraftYAML(rawYAML string, requireLocalOnly bool) (*pipeline.Config, e
 	if requireLocalOnly && !cfg.Compliance.LocalOnly {
 		return nil, fmt.Errorf("draft must declare compliance.local_only: true when local-only mode is active")
 	}
+	if inst := strings.TrimSpace(cfg.Extractor.Instructions); inst != "" {
+		if flags := extractor.ScanPromptInjection("draft_instructions.txt", "text/plain", nil, inst); len(flags) > 0 {
+			return nil, fmt.Errorf("draft extractor.instructions rejected by prompt-injection guard (%s)", flags[0].Code)
+		}
+	}
 	switch cfg.Sink.Type {
 	case "jsonl", "csv", "csv_flat":
 		cleanPath := filepath.ToSlash(filepath.Clean(strings.TrimSpace(cfg.Sink.Path)))
@@ -304,7 +326,7 @@ func verifyDraftYAML(rawYAML string, requireLocalOnly bool) (*pipeline.Config, e
 	return cfg, nil
 }
 
-func buildDemoDraftYAML(filename, desc string) (string, string) {
+func buildDemoDraftYAML(filename, desc string, requireLocalOnly bool) (string, string) {
 	base := strings.TrimSuffix(filepath.Base(strings.TrimSpace(filename)), filepath.Ext(strings.TrimSpace(filename)))
 	seed := strings.ToLower(firstNonEmpty(base, desc, "custom_workflow"))
 	slug := strings.Trim(draftSlugRe.ReplaceAllString(seed, "_"), "_")
@@ -315,6 +337,10 @@ func buildDemoDraftYAML(filename, desc string) (string, string) {
 		slug = "custom_workflow"
 	}
 	title := strings.ReplaceAll(slug, "_", " ")
+	complianceBlock := ""
+	if requireLocalOnly {
+		complianceBlock = "\ncompliance:\n  local_only: true\n"
+	}
 	doc := fmt.Sprintf(`# yaml-language-server: $schema=./schemas/pipeline.schema.json
 pipeline: %s
 version: 1
@@ -326,7 +352,7 @@ meta:
   industry: "general"
   tags: ["draft", "custom"]
   languages: ["en"]
-
+%s
 source:
   type: upload
   accept: [".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".docx"]
@@ -365,6 +391,6 @@ sink:
   type: jsonl
   path: "./data/%s.jsonl"
   idempotency_key: "{{issuer_name}}::{{document_number}}"
-`, slug, title, title, slug)
+`, slug, title, title, complianceBlock, slug)
 	return doc, slug
 }

@@ -18,7 +18,7 @@ client = TapisClient(
 )
 
 print(client.readyz())
-res = client.ingest("supplier_invoices", "./invoice.pdf")
+res = client.ingest_file("supplier_invoices", "./invoice.pdf")
 print(res["document"]["status"])
 
 # Verify tamper-evident SHA-256 audit ledger (admin)

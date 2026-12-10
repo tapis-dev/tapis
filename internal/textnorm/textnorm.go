@@ -279,15 +279,18 @@ func parseLocaleNumber(raw string, preferEU bool) (float64, bool) {
 
 	// Strip space and Swiss/French apostrophe thousands separators.
 	upper = strings.NewReplacer(" ", "", "'", "", "\u2019", "", "\u2018", "", "\u02BC", "", "\u2032", "").Replace(upper)
-	if upper == "" {
+	if upper == "" || len(upper) > 64 {
 		return 0, false
 	}
-	// Reject Go strconv.ParseFloat non-decimal extensions (hex floats "0x1p4", digit underscores "2026_01").
-	if strings.ContainsAny(upper, "_XP") {
+	// Reject Go strconv.ParseFloat non-decimal extensions (hex floats "0x1p4", digit underscores "2026_01", fractions "1/2").
+	if strings.ContainsAny(upper, "_XP/") {
 		return 0, false
 	}
 
 	normalized := normalizeNumericSeparators(upper, preferEU)
+	if !isSafeDecimalLiteral(normalized) {
+		return 0, false
+	}
 	f, err := strconv.ParseFloat(normalized, 64)
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 		return 0, false
@@ -296,6 +299,137 @@ func parseLocaleNumber(raw string, preferEU bool) (float64, bool) {
 		f = -f
 	}
 	return f, true
+}
+
+// CleanDecimalString cleans a localized/currency-formatted numeric string into a canonical
+// signed ASCII decimal string (e.g. "-1234.56") without losing precision through float64,
+// rejecting non-decimal literals and extreme exponents (|exp| > 30) that could cause OOM in big.Rat.
+func CleanDecimalString(raw string, preferEU bool) (string, bool) {
+	s := strings.TrimSpace(FoldUnicodeText(raw))
+	if s == "" || len(s) > 128 {
+		return "", false
+	}
+	neg := false
+	stripSigns := func(cur string) string {
+		for {
+			before := cur
+			if strings.HasPrefix(cur, "(") && strings.HasSuffix(cur, ")") && len(cur) > 2 {
+				neg = true
+				cur = expandDashCents(strings.TrimSpace(cur[1 : len(cur)-1]))
+			}
+			if strings.HasPrefix(cur, "-") {
+				neg = true
+				cur = strings.TrimSpace(cur[1:])
+			} else if strings.HasPrefix(cur, "+") {
+				cur = strings.TrimSpace(cur[1:])
+			}
+			cur = expandDashCents(cur)
+			if len(cur) >= 2 && strings.HasSuffix(cur, "-") && cur[len(cur)-2] >= '0' && cur[len(cur)-2] <= '9' {
+				neg = true
+				cur = strings.TrimSpace(cur[:len(cur)-1])
+			}
+			if cur == before {
+				break
+			}
+		}
+		return cur
+	}
+
+	s = stripSigns(s)
+	upper := strings.ToUpper(s)
+	for pass := 0; pass < 3; pass++ {
+		changed := false
+		if strings.HasPrefix(upper, "R ") {
+			upper = strings.TrimSpace(upper[2:])
+			changed = true
+		}
+		if !changed {
+			for _, tok := range sortedCurrencyStripTokens {
+				if strings.HasPrefix(upper, tok) {
+					rest := upper[len(tok):]
+					if tokenPrefixBoundaryOK(tok, rest) {
+						upper = strings.TrimSpace(rest)
+						changed = true
+						break
+					}
+				}
+				if strings.HasSuffix(upper, tok) {
+					rest := upper[:len(upper)-len(tok)]
+					if tokenSuffixBoundaryOK(tok, rest) {
+						upper = strings.TrimSpace(rest)
+						changed = true
+						break
+					}
+				}
+			}
+		}
+		upper = stripSigns(upper)
+		if !changed {
+			break
+		}
+	}
+
+	upper = strings.NewReplacer(" ", "", "'", "", "\u2019", "", "\u2018", "", "\u02BC", "", "\u2032", "").Replace(upper)
+	if upper == "" || len(upper) > 64 {
+		return "", false
+	}
+	if strings.ContainsAny(upper, "_XP/") {
+		return "", false
+	}
+	normalized := normalizeNumericSeparators(upper, preferEU)
+	if !isSafeDecimalLiteral(normalized) {
+		return "", false
+	}
+	if neg {
+		return "-" + normalized, true
+	}
+	return normalized, true
+}
+
+func isSafeDecimalLiteral(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	i := 0
+	if s[i] == '+' || s[i] == '-' {
+		i++
+	}
+	digits := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		digits++
+		i++
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			digits++
+			i++
+		}
+	}
+	if digits == 0 {
+		return false
+	}
+	if i < len(s) {
+		if s[i] != 'e' && s[i] != 'E' {
+			return false
+		}
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		expStart := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i != len(s) || i == expStart || i-expStart > 3 {
+			return false
+		}
+		expVal, err := strconv.Atoi(s[expStart:i])
+		if err != nil || expVal > 30 {
+			return false
+		}
+	}
+	return true
 }
 
 func isASCIILetter(b byte) bool {

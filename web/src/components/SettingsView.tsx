@@ -651,7 +651,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                   id={ids.base}
                   type="url"
                   placeholder="http://127.0.0.1:11434/v1"
-                  aria-invalid={validationErr.includes("URL") && !isValidOptionalHTTPURL(apiBase) ? true : undefined}
+                  aria-invalid={validationErr === t.invalidUrlErr && !isValidOptionalHTTPURL(apiBase) ? true : undefined}
                   aria-describedby={validationErr ? `${ids.cap}-err` : undefined}
                   value={apiBase}
                   onChange={(e) => setApiBase(e.target.value)}
@@ -677,7 +677,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                   id={ids.alertUrl}
                   type="url"
                   placeholder="https://hooks.slack.com/services/..."
-                  aria-invalid={validationErr.includes("URL") && !isValidOptionalHTTPURL(alertWebhookURL) ? true : undefined}
+                  aria-invalid={validationErr === t.invalidUrlErr && !isValidOptionalHTTPURL(alertWebhookURL) ? true : undefined}
                   aria-describedby={validationErr ? `${ids.cap}-err` : undefined}
                   value={alertWebhookURL}
                   onChange={(e) => setAlertWebhookURL(e.target.value)}
@@ -690,7 +690,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                   id={ids.publicUrl}
                   type="url"
                   placeholder={origin}
-                  aria-invalid={validationErr.includes("URL") && !isValidOptionalHTTPURL(publicBaseURL) ? true : undefined}
+                  aria-invalid={validationErr === t.invalidUrlErr && !isValidOptionalHTTPURL(publicBaseURL) ? true : undefined}
                   aria-describedby={validationErr ? `${ids.cap}-err` : undefined}
                   value={publicBaseURL}
                   onChange={(e) => setPublicBaseURL(e.target.value)}

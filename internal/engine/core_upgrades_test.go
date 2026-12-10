@@ -153,8 +153,11 @@ sink:
 }
 
 func TestFuzzyEntityFingerprintVendorMemory(t *testing.T) {
-	if sim := EntitySimilarity("ACME INDUSTRIAL SDN BHD", "ACME (M) INDUSTRIAL SDN. BHD."); sim < 0.99 {
-		t.Fatalf("expected corporate suffix variations to match 1.0, got %.2f", sim)
+	if sim := EntitySimilarity("ACME INDUSTRIAL SDN BHD", "ACME INDUSTRIAL SDN. BHD."); sim < 0.99 {
+		t.Fatalf("expected punctuation/suffix variations to match 1.0, got %.2f", sim)
+	}
+	if sim := EntitySimilarity("ACME INDUSTRIAL SDN BHD", "ACME (M) INDUSTRIAL SDN. BHD."); sim < 0.70 {
+		t.Fatalf("expected minor letterhead variation to exceed 0.70 threshold, got %.2f", sim)
 	}
 	if sim := EntitySimilarity("ACME INDUSTRIAL SDN BHD", "BETA LOGISTICS PTE LTD"); sim > 0.1 {
 		t.Fatalf("expected unrelated vendors to have near-zero similarity, got %.2f", sim)

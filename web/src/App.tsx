@@ -206,6 +206,7 @@ export default function App() {
   const canvasStageRef = useRef<HTMLDivElement | null>(null);
   const panOriginRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null);
   const deepLinkHandledRef = useRef<boolean>(false);
+  const pendingSelectedIdRef = useRef<string | null>(null);
   const flashTimerRef = useRef<number | null>(null);
   const sseStateRef = useRef({ activePipeline, statusFilter, selectedId });
   const noteId = useId();
@@ -330,6 +331,8 @@ export default function App() {
       if (!res.ok || !res.data?.document) return;
       const targetDoc = res.data.document;
       setActiveTab("workbench");
+      pendingSelectedIdRef.current = targetDoc.id;
+      setSelectedId(targetDoc.id);
       setActivePipeline(targetDoc.pipeline_name);
       const nextFilter = targetDoc.status === "NEEDS_REVIEW" ? "NEEDS_REVIEW" : "";
       setStatusFilter(nextFilter);
@@ -363,7 +366,16 @@ export default function App() {
           if (docId === sseStateRef.current.selectedId) {
             void apiFetch<DocumentDetail>(`/api/v1/documents/${encodeURIComponent(docId)}`).then((r) => {
               if (r.ok && r.data && sseStateRef.current.selectedId === docId) {
-                setDetail(r.data);
+                setDetail((prev) => {
+                  const wasInFlight = prev?.document?.status === "EXTRACTING" || prev?.document?.status === "INGESTED";
+                  if (wasInFlight && r.data?.document?.status !== "EXTRACTING") {
+                    const nextData = r.data?.document?.final_data || r.data?.extraction?.data || {};
+                    setFormData(nextData);
+                    setInitialSnapshot(nextData);
+                    setValidationErrors(r.data?.extraction?.validation_errors || []);
+                  }
+                  return r.data ?? prev;
+                });
               }
             });
           }
@@ -383,7 +395,9 @@ export default function App() {
 
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
-    void fetchOverview(activePipeline, statusFilter);
+    const preferred = pendingSelectedIdRef.current ?? undefined;
+    pendingSelectedIdRef.current = null;
+    void fetchOverview(activePipeline, statusFilter, preferred);
   }, [authChecked, authRequired, authenticated, activePipeline, statusFilter, fetchOverview]);
 
   const handleAuthUnlock = async (e: React.FormEvent) => {
@@ -1552,7 +1566,7 @@ export default function App() {
                           <button
                             type="button"
                             className="btn btn-sm btn-ink"
-                            disabled={busy}
+                            disabled={busy || (authRequired && authRole === "clerk")}
                             onClick={() => void handleRetryDelivery(detail.document.id)}
                           >
                             {t.inspector.retrySync}
@@ -1561,7 +1575,7 @@ export default function App() {
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={busy}
+                          disabled={busy || (authRequired && authRole === "clerk")}
                           onClick={() => void handleReextract()}
                         >
                           <RefreshCw size={13} aria-hidden="true" />
@@ -2077,6 +2091,7 @@ export default function App() {
           <CorrectionsView
             corrections={corrections}
             deleting={deletingCorrection}
+            canOperate={!authRequired || authRole === "admin" || authRole === "manager"}
             t={t.memory}
             onRequestDelete={setDeleteCorrectionTarget}
           />
@@ -2100,6 +2115,7 @@ export default function App() {
             <EvalView
               activePipeline={activePipeline}
               canManage={!authRequired || authRole === "admin"}
+              canRunEval={!authRequired || authRole === "admin" || authRole === "manager"}
               t={t.evals}
               categoryLabels={{
                 cloud: t.settings.catCloud,
@@ -2120,12 +2136,14 @@ export default function App() {
             deliveries={deliveries}
             activePipeline={activePipeline}
             canViewAudit={!authRequired || authRole === "admin"}
+            canOperate={!authRequired || authRole === "admin" || authRole === "manager"}
             busy={busy}
             t={t.deliveries}
             statusLabels={t.statuses}
             renderStatusBadge={(status, labels) => <DocStatusBadge status={status} labels={labels} />}
             onExportDownload={(format) => void handleExportDownload(format)}
             onSelectDocument={(docID) => {
+              pendingSelectedIdRef.current = docID;
               setActiveTab("workbench");
               setStatusFilter("");
               setSelectedId(docID);

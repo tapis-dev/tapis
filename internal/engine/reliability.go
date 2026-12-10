@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -29,9 +28,7 @@ func (e *Engine) IngestAsync(ctx context.Context, pipelineName, filename, conten
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("empty document payload")
 	}
-	if filename == "" {
-		filename = "document.bin"
-	}
+	filename = sanitizeFilename(filename)
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
@@ -49,16 +46,32 @@ func (e *Engine) IngestAsync(ctx context.Context, pipelineName, filename, conten
 		}, nil
 	}
 
-	docID := newID("doc")
-	extName := strings.ToLower(filepath.Ext(filename))
-	if extName == "" {
-		extName = ".bin"
+	// Enforce bounded async queue capacity before allocating blob copy / goroutine.
+	if e.asyncSem != nil {
+		select {
+		case e.asyncSem <- struct{}{}:
+		default:
+			return nil, fmt.Errorf("async ingestion queue is full; retry shortly")
+		}
 	}
+	releaseAsync := func() {
+		if e.asyncSem != nil {
+			<-e.asyncSem
+		}
+	}
+
+	docID := newID("doc")
+	extName := safeBlobExt(filename)
 	blobPath, err := e.blobs.Put(ctx, pipelineName, docID+extName, raw)
 	if err != nil {
+		releaseAsync()
 		return nil, fmt.Errorf("store raw document blob: %w", err)
 	}
 
+	metaCopy := make(map[string]string, len(sourceMeta))
+	for k, v := range sourceMeta {
+		metaCopy[k] = v
+	}
 	doc := store.DocumentRecord{
 		ID:           docID,
 		PipelineName: pipelineName,
@@ -66,13 +79,23 @@ func (e *Engine) IngestAsync(ctx context.Context, pipelineName, filename, conten
 		Filename:     filename,
 		ContentType:  contentType,
 		BlobPath:     blobPath,
-		SourceMeta:   sourceMeta,
+		SourceMeta:   metaCopy,
 		Status:       store.StatusExtracting,
 	}
 	if err := e.store.CreateDocument(ctx, doc); err != nil {
+		releaseAsync()
 		return nil, fmt.Errorf("create document row: %w", err)
 	}
-	e.recordAudit(ctx, pipelineName, docID, "document_ingested_async", "system", "system", map[string]any{
+	actor := "system"
+	actorType := "system"
+	if metaCopy["actor"] != "" {
+		actor = metaCopy["actor"]
+		actorType = "human"
+	} else if metaCopy["origin"] == "mcp" {
+		actor = "mcp-agent"
+		actorType = "mcp_agent"
+	}
+	e.recordAudit(ctx, pipelineName, docID, "document_ingested_async", actor, actorType, map[string]any{
 		"filename":     filename,
 		"content_type": contentType,
 		"sha256":       hashHex,
@@ -81,7 +104,10 @@ func (e *Engine) IngestAsync(ctx context.Context, pipelineName, filename, conten
 
 	rawCopy := append([]byte(nil), raw...)
 	docCopy := doc
+	e.bgWG.Add(1)
 	go func() {
+		defer e.bgWG.Done()
+		defer releaseAsync()
 		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		if _, err := e.processExtraction(bgCtx, cfg, &docCopy, rawCopy, 1, ""); err != nil {
@@ -127,12 +153,15 @@ func (e *Engine) RecoverInterrupted(ctx context.Context) (recoveredExtracting in
 		if upErr := e.store.UpdateDocumentState(ctx, doc.ID, store.StatusDeliveryFailed, doc.VendorKey, doc.IdempotencyKey, doc.FinalData, reason); upErr == nil {
 			recoveredDelivering++
 			sinkType := "unknown"
+			idem := strings.TrimSpace(doc.IdempotencyKey)
 			if cfg, ok := e.GetPipeline(doc.PipelineName); ok {
 				sinkType = cfg.Sink.Type
+				if idem == "" {
+					idem = cfg.RenderIdempotencyKey(doc.FinalData, doc.ID)
+				}
 			}
-			idem := strings.TrimSpace(doc.IdempotencyKey)
 			if idem == "" {
-				idem = doc.ID
+				idem = doc.PipelineName + ":" + doc.ID
 			}
 			_ = e.store.UpsertDelivery(ctx, store.DeliveryRecord{
 				ID:             newID("del"),
@@ -155,7 +184,9 @@ func (e *Engine) RecoverInterrupted(ctx context.Context) (recoveredExtracting in
 // StartDeliveryOutbox starts a background exponential-backoff retry worker for transient
 // DELIVERY_FAILED documents (up to 5 attempts per document). Stops cleanly when ctx is canceled.
 func (e *Engine) StartDeliveryOutbox(ctx context.Context) {
+	e.bgWG.Add(1)
 	go func() {
+		defer e.bgWG.Done()
 		ticker := time.NewTicker(defaultOutboxInterval)
 		defer ticker.Stop()
 		for {

@@ -7,10 +7,11 @@ Zero-dependency TypeScript / JavaScript client for the Tapis REST API using stan
 Copy or import directly from `sdk/typescript/index.ts` (or build with `tsc -p sdk/typescript/tsconfig.json`):
 
 ```ts
-import { TapisClient } from "./index.js";
+import { TapisClient } from "./dist/index.js";
 import { readFile } from "node:fs/promises";
 
-const client = new TapisClient("http://127.0.0.1:8080", {
+const client = new TapisClient({
+  baseUrl: "http://127.0.0.1:8080",
   token: process.env.TAPIS_AUTH_TOKEN,
   // Or multi-user RBAC:
   // username: "finance_mgr",
@@ -19,7 +20,7 @@ const client = new TapisClient("http://127.0.0.1:8080", {
 
 const health = await client.readyz();
 const pdf = await readFile("./invoice.pdf");
-const res = await client.ingest("supplier_invoices", "invoice.pdf", pdf);
+const res = await client.ingestBlob("supplier_invoices", "invoice.pdf", pdf);
 console.log(res.document.status, res.extraction?.model);
 
 // Export validated records for accounting import

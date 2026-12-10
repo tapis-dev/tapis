@@ -1,16 +1,31 @@
 package extractor
 
 import (
+	"sort"
 	"strings"
 )
 
 // CompileGeminiResponseSchema compiles a Tapis declarative YAML schema map into a native
 // Google Gemini generationConfig.responseSchema object for strict constrained decoding.
-// Returns nil when the schema has no concrete fields.
+// Preserves optional bounding_boxes and marks non-required fields nullable to avoid
+// forced hallucination on missing document fields. Returns nil when schema has no concrete fields.
 func CompileGeminiResponseSchema(schema map[string]any) map[string]any {
 	dataProps := make(map[string]any)
 	dataRequired := make([]string, 0)
 	confProps := make(map[string]any)
+	bboxProps := make(map[string]any)
+
+	bboxItemSchema := map[string]any{
+		"type":     "OBJECT",
+		"nullable": true,
+		"properties": map[string]any{
+			"page":   map[string]any{"type": "INTEGER"},
+			"x":      map[string]any{"type": "NUMBER"},
+			"y":      map[string]any{"type": "NUMBER"},
+			"width":  map[string]any{"type": "NUMBER"},
+			"height": map[string]any{"type": "NUMBER"},
+		},
+	}
 
 	for field, rawSpec := range schema {
 		if strings.HasPrefix(field, "_") {
@@ -20,19 +35,22 @@ func CompileGeminiResponseSchema(schema map[string]any) map[string]any {
 		if !ok {
 			continue
 		}
-		fieldSchema := compileGeminiField(specMap)
+		req, _ := specMap["required"].(bool)
+		fieldSchema := compileGeminiField(specMap, req)
 		if fieldSchema == nil {
 			continue
 		}
 		dataProps[field] = fieldSchema
 		confProps[field] = map[string]any{"type": "NUMBER"}
-		if req, _ := specMap["required"].(bool); req {
+		bboxProps[field] = bboxItemSchema
+		if req {
 			dataRequired = append(dataRequired, field)
 		}
 	}
 	if len(dataProps) == 0 {
 		return nil
 	}
+	sort.Strings(dataRequired)
 
 	dataObj := map[string]any{
 		"type":       "OBJECT",
@@ -50,12 +68,17 @@ func CompileGeminiResponseSchema(schema map[string]any) map[string]any {
 				"type":       "OBJECT",
 				"properties": confProps,
 			},
+			"bounding_boxes": map[string]any{
+				"type":       "OBJECT",
+				"nullable":   true,
+				"properties": bboxProps,
+			},
 		},
 		"required": []string{"data", "confidences"},
 	}
 }
 
-func compileGeminiField(spec map[string]any) map[string]any {
+func compileGeminiField(spec map[string]any, required bool) map[string]any {
 	typ := strings.ToLower(strings.TrimSpace(toStringVal(spec["type"])))
 	out := map[string]any{}
 	switch typ {
@@ -69,7 +92,8 @@ func compileGeminiField(spec map[string]any) map[string]any {
 		if rawItems, ok := spec["items"].(map[string]any); ok {
 			for col, rawCol := range rawItems {
 				if colMap, ok := rawCol.(map[string]any); ok {
-					if compiled := compileGeminiField(colMap); compiled != nil {
+					colReq, _ := colMap["required"].(bool)
+					if compiled := compileGeminiField(colMap, colReq); compiled != nil {
 						itemProps[col] = compiled
 					}
 				}
@@ -86,18 +110,8 @@ func compileGeminiField(spec map[string]any) map[string]any {
 	default: // string, date
 		out["type"] = "STRING"
 	}
-	if rawEnum, ok := spec["enum"].([]string); ok && len(rawEnum) > 0 && out["type"] == "STRING" {
-		out["enum"] = rawEnum
-	} else if rawEnumAny, ok := spec["enum"].([]any); ok && len(rawEnumAny) > 0 && out["type"] == "STRING" {
-		vals := make([]string, 0, len(rawEnumAny))
-		for _, item := range rawEnumAny {
-			if s := strings.TrimSpace(toStringVal(item)); s != "" {
-				vals = append(vals, s)
-			}
-		}
-		if len(vals) > 0 {
-			out["enum"] = vals
-		}
+	if !required {
+		out["nullable"] = true
 	}
 	return out
 }

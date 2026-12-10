@@ -6,11 +6,12 @@ import { formatDiffValue, humanizeField } from "../lib/workbenchUtils";
 interface CorrectionsViewProps {
   corrections: CorrectionRecord[];
   deleting: boolean;
+  canOperate?: boolean;
   t: UIStrings["memory"];
   onRequestDelete: (c: CorrectionRecord) => void;
 }
 
-export function CorrectionsView({ corrections, deleting, t, onRequestDelete }: CorrectionsViewProps) {
+export function CorrectionsView({ corrections, deleting, canOperate = true, t, onRequestDelete }: CorrectionsViewProps) {
   const fmt = (v: unknown) =>
     v === undefined || v === null || v === "" ? t.emptyVal : formatDiffValue(v);
 
@@ -35,7 +36,7 @@ export function CorrectionsView({ corrections, deleting, t, onRequestDelete }: C
                   <button
                     type="button"
                     className="btn btn-sm btn-danger-outline"
-                    disabled={deleting}
+                    disabled={!canOperate || deleting}
                     onClick={() => onRequestDelete(c)}
                   >
                     <Trash2 size={13} aria-hidden="true" />

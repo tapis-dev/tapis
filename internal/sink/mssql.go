@@ -115,10 +115,11 @@ func (m *MSSQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 	if !safeTableIdent.MatchString(m.Table) {
 		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("invalid mssql table identifier %q", m.Table)
 	}
-	db, poolKey, err := getPooledMSSQL(m.DSN, m.LocalOnly)
+	db, poolKey, releasePool, err := getPooledMSSQL(m.DSN, m.LocalOnly)
 	if err != nil {
 		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, err
 	}
+	defer releasePool()
 
 	qParent := "[dbo]." + mssqlIdent(m.Table)
 	extraCols := sortedKeys(m.ColumnMap)
@@ -244,6 +245,7 @@ func (m *MSSQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		qChild := "[dbo]." + mssqlIdent(m.ChildTable)
 		qFK := mssqlIdent(m.ChildForeignKey)
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = @p1", qChild, qFK), safeIdemKey); err != nil {
+			invalidateSchemaReady(ddlKey)
 			return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("reset child rows: %w", err)
 		}
 		items := extractRowMaps(data[m.ChildArrayField])
@@ -259,6 +261,7 @@ func (m *MSSQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 			}
 			insChild := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qChild, strings.Join(cCols, ", "), strings.Join(cPlace, ", "))
 			if _, err := tx.ExecContext(ctx, insChild, cArgs...); err != nil {
+				invalidateSchemaReady(ddlKey)
 				return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, fmt.Errorf("insert child row %d: %w", idx, err)
 			}
 			childCount++

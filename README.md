@@ -182,7 +182,7 @@ make build
 ./bin/tapis up --pipeline ./my_coa.yaml
 ```
 
-Built-in templates (also installable with 1 click in **YAML Pipeline Studio -> Workflow Template Gallery**):
+Built-in templates (also installable with 1 click in **Workflow Templates & Rules -> Workflow Template Gallery**):
 
 | Template ID | Domain / Region | Highlights |
 | :--- | :--- | :--- |
