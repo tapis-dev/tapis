@@ -3,7 +3,6 @@ package sink
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -278,11 +277,10 @@ func (m *MySQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		markSchemaReady(ddlKey)
 	}
 
-	payloadJSON, err := json.Marshal(data)
+	safePayloadJSON, err := marshalJSONStripNUL(data)
 	if err != nil {
 		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, err
 	}
-	safePayloadJSON := strings.ReplaceAll(string(payloadJSON), `\u0000`, "")
 	safeIdemKey := strings.ReplaceAll(idempotencyKey, "\x00", "")
 
 	// 2. Execute parent upsert + child delete/insert inside one atomic ACID transaction.
@@ -324,10 +322,10 @@ func (m *MySQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		}
 		items := extractRowMaps(data[m.ChildArrayField])
 		for idx, itemMap := range items {
-			itemJSON, _ := json.Marshal(itemMap)
+			itemJSON, _ := marshalJSONStripNUL(itemMap)
 			cCols := []string{qFK, "`line_index`", "`payload`"}
 			cPlace := []string{"?", "?", "?"}
-			cArgs := []any{safeIdemKey, idx, strings.ReplaceAll(string(itemJSON), `\u0000`, "")}
+			cArgs := []any{safeIdemKey, idx, itemJSON}
 			for _, col := range childCols {
 				cCols = append(cCols, mysqlIdent(col))
 				cPlace = append(cPlace, "?")

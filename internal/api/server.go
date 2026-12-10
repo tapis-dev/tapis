@@ -1023,6 +1023,11 @@ func (s *Server) handleInboundEmail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	const maxInboundEmailAttachments = 25
+	if len(all) > maxInboundEmailAttachments {
+		all = all[:maxInboundEmailAttachments]
+	}
+
 	ingested := make([]*engine.DocumentDetail, 0, len(all))
 	var attErrors []string
 	for _, a := range all {

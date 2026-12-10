@@ -2,7 +2,6 @@ package sink
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"strings"
@@ -189,11 +188,10 @@ func (m *MSSQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		markSchemaReady(ddlKey)
 	}
 
-	payloadJSON, err := json.Marshal(data)
+	safePayloadJSON, err := marshalJSONStripNUL(data)
 	if err != nil {
 		return plugin.DeliveryResult{SinkType: m.Name(), IdempotencyKey: idempotencyKey}, err
 	}
-	safePayloadJSON := strings.ReplaceAll(string(payloadJSON), `\u0000`, "")
 	safeIdemKey := strings.ReplaceAll(idempotencyKey, "\x00", "")
 
 	// 2. Execute idempotent MERGE (with HOLDLOCK) + child table sync in a single ACID transaction.
@@ -250,10 +248,10 @@ func (m *MSSQLSink) Deliver(ctx context.Context, idempotencyKey string, data map
 		}
 		items := extractRowMaps(data[m.ChildArrayField])
 		for idx, itemMap := range items {
-			itemJSON, _ := json.Marshal(itemMap)
+			itemJSON, _ := marshalJSONStripNUL(itemMap)
 			cCols := []string{qFK, "[line_index]", "[payload]"}
 			cPlace := []string{"@p1", "@p2", "@p3"}
-			cArgs := []any{safeIdemKey, idx, strings.ReplaceAll(string(itemJSON), `\u0000`, "")}
+			cArgs := []any{safeIdemKey, idx, itemJSON}
 			for _, col := range childCols {
 				cCols = append(cCols, mssqlIdent(col))
 				cArgs = append(cArgs, formatSQLScalar(itemMap[m.ChildColumns[col]]))

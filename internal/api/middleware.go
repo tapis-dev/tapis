@@ -150,11 +150,9 @@ func (l *loginRateLimiter) allowIP(ip string, now time.Time) bool {
 		l.ipHits[ip] = kept
 		return false
 	}
-	if len(l.ipHits) > 4096 {
-		for k, v := range l.ipHits {
-			if len(v) == 0 || !v[len(v)-1].After(cutoff) {
-				delete(l.ipHits, k)
-			}
+	if len(l.ipHits) >= 4096 {
+		if _, exists := l.ipHits[ip]; !exists {
+			pruneRateMapLocked(l.ipHits, cutoff, 4096)
 		}
 	}
 	l.ipHits[ip] = append(kept, now)
@@ -192,14 +190,41 @@ func (l *loginRateLimiter) recordFailure(key string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := now.Add(-l.lockWindow)
-	if len(l.userFails) > 4096 {
-		for uk, v := range l.userFails {
-			if len(v) == 0 || !v[len(v)-1].After(cutoff) {
-				delete(l.userFails, uk)
-			}
+	if len(l.userFails) >= 4096 {
+		if _, exists := l.userFails[k]; !exists {
+			pruneRateMapLocked(l.userFails, cutoff, 4096)
 		}
 	}
 	l.userFails[k] = append(l.userFails[k], now)
+}
+
+func pruneRateMapLocked(m map[string][]time.Time, cutoff time.Time, maxSize int) {
+	for k, v := range m {
+		if len(v) == 0 || !v[len(v)-1].After(cutoff) {
+			delete(m, k)
+		}
+	}
+	// Hard-cap map cardinality under active-key flood by evicting the oldest entries.
+	for len(m) >= maxSize {
+		var oldestKey string
+		var oldestTime time.Time
+		first := true
+		for k, v := range m {
+			var last time.Time
+			if len(v) > 0 {
+				last = v[len(v)-1]
+			}
+			if first || last.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = last
+				first = false
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(m, oldestKey)
+	}
 }
 
 func (l *loginRateLimiter) clearFailures(key string) {

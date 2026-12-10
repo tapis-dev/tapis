@@ -42,16 +42,22 @@ func (h *eventHub) publish(ev LiveEvent) {
 	}
 }
 
-func (h *eventHub) subscribe() (chan LiveEvent, func()) {
-	ch := make(chan LiveEvent, 16)
+const maxSSEClients = 64
+
+func (h *eventHub) subscribe() (chan LiveEvent, func(), bool) {
 	h.mu.Lock()
+	if len(h.clients) >= maxSSEClients {
+		h.mu.Unlock()
+		return nil, nil, false
+	}
+	ch := make(chan LiveEvent, 16)
 	h.clients[ch] = struct{}{}
 	h.mu.Unlock()
 	return ch, func() {
 		h.mu.Lock()
 		delete(h.clients, ch)
 		h.mu.Unlock()
-	}
+	}, true
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -60,16 +66,22 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
+	ch, unsub, admitted := s.events.subscribe()
+	if !admitted {
+		writeError(w, http.StatusTooManyRequests, "too many concurrent event streams")
+		return
+	}
+	defer unsub()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	ch, unsub := s.events.subscribe()
-	defer unsub()
-
 	// Send immediate connected heartbeat so browser EventSource transitions to OPEN.
-	_, _ = fmt.Fprintf(w, "event: connected\ndata: {\"status\":\"ok\"}\n\n")
+	if _, err := fmt.Fprintf(w, "event: connected\ndata: {\"status\":\"ok\"}\n\n"); err != nil {
+		return
+	}
 	flusher.Flush()
 
 	heartbeat := time.NewTicker(20 * time.Second)
@@ -80,11 +92,15 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
-			_, _ = fmt.Fprint(w, ": ping\n\n")
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
 			flusher.Flush()
 		case ev := <-ch:
 			payload, _ := json.Marshal(ev)
-			_, _ = fmt.Fprintf(w, "event: update\ndata: %s\n\n", string(payload))
+			if _, err := fmt.Fprintf(w, "event: update\ndata: %s\n\n", string(payload)); err != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}

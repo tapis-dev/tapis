@@ -90,6 +90,14 @@ type Engine struct {
 	ingestSem chan struct{}
 	asyncSem  chan struct{}
 	bgWG      sync.WaitGroup
+	docLocks  sync.Map // map[string]*sync.Mutex serializing per-document deliver/reextract/retry
+}
+
+func (e *Engine) lockDoc(docID string) func() {
+	v, _ := e.docLocks.LoadOrStore(docID, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return func() { mu.Unlock() }
 }
 
 // SetEventHook registers an optional live event callback invoked on state mutations.
@@ -636,6 +644,17 @@ func (e *Engine) Ingest(ctx context.Context, pipelineName, filename, contentType
 		Status:       store.StatusIngested,
 	}
 	if err := e.store.CreateDocument(ctx, doc); err != nil {
+		// Clean up the newly written blob and gracefully deduplicate on concurrent identical-SHA256 race.
+		_ = e.blobs.Delete(ctx, blobPath)
+		if existing, findErr := e.store.FindDocumentBySHA256(ctx, pipelineName, hashHex); findErr == nil && existing != nil {
+			ext, _ := e.store.GetLatestExtraction(ctx, existing.ID)
+			return &DocumentDetail{
+				Document:     existing,
+				Extraction:   ext,
+				Pipeline:     cfg,
+				Deduplicated: true,
+			}, nil
+		}
 		return nil, err
 	}
 	actorType := "system"
@@ -840,9 +859,9 @@ func (e *Engine) processExtraction(ctx context.Context, cfg *pipeline.Config, do
 	// Deterministic Error-Feedback Self-Correction & Escalation Loop:
 	// Feed exact failed deterministic rules (math, ratio, schema, CEL) back to the VLM for a single
 	// targeted repair pass (escalating to fallback_model when configured, or repairing on the same
-	// model when no fallback is set). Setting fallback_model to "none"/"off" disables automatic
-	// second-pass calls altogether so users retain full control over API spend.
-	if !autoApprove && attempt == 1 && len(secFlags) == 0 && !isDup && len(feedbackHints) == 0 && extPlugin.Name() != "demo" {
+	// model when no fallback is set). Also runs when attempt==2 was a vendor-memory retry that still
+	// failed validation so vendors with saved memory never lose self-correction or fallback escalation.
+	if !autoApprove && (attempt == 1 || (attempt == 2 && hadVendorHints)) && len(secFlags) == 0 && !isDup && len(feedbackHints) == 0 && extPlugin.Name() != "demo" {
 		rt, _ := e.store.GetSettings(ctx)
 		userFallback := firstNonEmpty(rt.FallbackModel, e.opts.FallbackModel)
 		effectiveFallback := firstNonEmpty(cfg.Extractor.FallbackModel, userFallback)
@@ -950,11 +969,14 @@ func (e *Engine) ApproveHuman(ctx context.Context, docID string, editedData map[
 // ApproveHumanWithOptions applies human edits with explicit control over exception force-approval
 // and vendor learning persistence.
 func (e *Engine) ApproveHumanWithOptions(ctx context.Context, docID string, opts ApproveOptions) (*DocumentDetail, error) {
+	unlock := e.lockDoc(docID)
+	defer unlock()
+
 	doc, err := e.store.GetDocument(ctx, docID)
 	if err != nil {
 		return nil, err
 	}
-	if doc.Status == store.StatusDelivered {
+	if doc.Status == store.StatusDelivered || doc.Status == store.StatusDelivering {
 		return nil, ErrAlreadyDelivered
 	}
 	cfg, ok := e.GetPipeline(doc.PipelineName)
@@ -1101,9 +1123,15 @@ func (e *Engine) RejectDocumentWithActor(ctx context.Context, docID, reason, act
 
 // Reextract re-runs extraction on an existing document (optionally using a stronger fallback model).
 func (e *Engine) Reextract(ctx context.Context, docID, overrideModel string) (*DocumentDetail, error) {
+	unlock := e.lockDoc(docID)
+	defer unlock()
+
 	doc, err := e.store.GetDocument(ctx, docID)
 	if err != nil {
 		return nil, err
+	}
+	if doc.Status == store.StatusExtracting || doc.Status == store.StatusDelivering {
+		return nil, fmt.Errorf("document %s is currently %s; wait for completion before re-scanning", doc.ID, doc.Status)
 	}
 	cfg, ok := e.GetPipeline(doc.PipelineName)
 	if !ok {
@@ -1312,6 +1340,9 @@ func buildSelfCorrectionHints(valErrs []plugin.ValidationError, data map[string]
 
 // RetryDelivery replays delivery for an approved or failed document.
 func (e *Engine) RetryDelivery(ctx context.Context, docID string) (*DocumentDetail, error) {
+	unlock := e.lockDoc(docID)
+	defer unlock()
+
 	doc, err := e.store.GetDocument(ctx, docID)
 	if err != nil {
 		return nil, err

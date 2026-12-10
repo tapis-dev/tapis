@@ -83,7 +83,17 @@ func (e *Engine) IngestAsync(ctx context.Context, pipelineName, filename, conten
 		Status:       store.StatusExtracting,
 	}
 	if err := e.store.CreateDocument(ctx, doc); err != nil {
+		_ = e.blobs.Delete(ctx, blobPath)
 		releaseAsync()
+		if existing, findErr := e.store.FindDocumentBySHA256(ctx, pipelineName, hashHex); findErr == nil && existing != nil {
+			ext, _ := e.store.GetLatestExtraction(ctx, existing.ID)
+			return &DocumentDetail{
+				Document:     existing,
+				Extraction:   ext,
+				Pipeline:     cfg,
+				Deduplicated: true,
+			}, nil
+		}
 		return nil, fmt.Errorf("create document row: %w", err)
 	}
 	actor := "system"
@@ -205,12 +215,15 @@ func (e *Engine) StartDeliveryOutbox(ctx context.Context) {
 // ProcessDeliveryOutboxOnce inspects failed deliveries eligible for exponential-backoff retry
 // and replays them idempotently. Pass ignoreBackoff=true only in tests.
 func (e *Engine) ProcessDeliveryOutboxOnce(ctx context.Context, now time.Time, ignoreBackoff bool) (retried int, succeeded int) {
-	pending, err := e.store.ListRetryableDeliveries(ctx, defaultOutboxMaxAttempts, 25)
+	// Fetch up to 100 candidates ordered by (attempts ASC, updated_at ASC) so high-backoff
+	// rows never cause head-of-line starvation for newly eligible attempt-1 retries.
+	pending, err := e.store.ListRetryableDeliveries(ctx, defaultOutboxMaxAttempts, 100)
 	if err != nil || len(pending) == 0 {
 		return 0, 0
 	}
+	const maxPerTick = 25
 	for _, rec := range pending {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || retried >= maxPerTick {
 			return retried, succeeded
 		}
 		if !ignoreBackoff && !isOutboxBackoffElapsed(rec.UpdatedAt, rec.Attempts, now) {

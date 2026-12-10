@@ -464,17 +464,29 @@ func (s *Store) GetSettings(ctx context.Context) (RuntimeSettings, error) {
 
 func (s *Store) SaveSettings(ctx context.Context, cfg RuntimeSettings) error {
 	now := nowUTC()
-	tx, err := s.db.BeginTx(ctx, nil)
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			rbCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, _ = conn.ExecContext(rbCtx, "ROLLBACK")
+		}
+	}()
 
 	sealOrPreserve := func(key, plain string) (string, error) {
 		if strings.TrimSpace(plain) == "" {
 			// Guard against silently wiping encrypted secrets if TAPIS_MASTER_KEY is temporarily missing/rotated.
 			var existing string
-			if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&existing); err == nil {
+			if err := conn.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&existing); err == nil {
 				if strings.HasPrefix(existing, secretBoxPrefix) {
 					if _, decErr := OpenSecret(existing); decErr != nil {
 						return existing, nil
@@ -512,14 +524,18 @@ func (s *Store) SaveSettings(ctx context.Context, cfg RuntimeSettings) error {
 		"public_base_url":           strings.TrimSpace(cfg.PublicBaseURL),
 	}
 	for k, v := range pairs {
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := conn.ExecContext(ctx, `
 			INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
 		`, k, v, now); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 func (s *Store) RecordUsage(ctx context.Context, rec UsageRecord) error {
@@ -709,8 +725,16 @@ func isApprovedLookupStatus(status string) bool {
 	return status == StatusDelivered || status == StatusApprovedAuto || status == StatusApprovedHuman
 }
 
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 func syncLookupIndexTx(ctx context.Context, tx *sql.Tx, docID, pipelineName, status, updatedAt string, finalData map[string]any) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM document_lookup_index WHERE document_id = ?`, docID); err != nil {
+	return syncLookupIndexExec(ctx, tx, docID, pipelineName, status, updatedAt, finalData)
+}
+
+func syncLookupIndexExec(ctx context.Context, exec sqlExecer, docID, pipelineName, status, updatedAt string, finalData map[string]any) error {
+	if _, err := exec.ExecContext(ctx, `DELETE FROM document_lookup_index WHERE document_id = ?`, docID); err != nil {
 		return err
 	}
 	if !isApprovedLookupStatus(status) || len(finalData) == 0 {
@@ -722,14 +746,14 @@ func syncLookupIndexTx(ctx context.Context, tx *sql.Tx, docID, pipelineName, sta
 		}
 		// Index scalar fields only (skip arrays/objects).
 		switch v.(type) {
-		case map[string]any, []any:
+		case map[string]any, []any, []map[string]any, []string:
 			continue
 		}
 		norm := strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
 		if norm == "" || len(norm) > 256 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `
+		if _, err := exec.ExecContext(ctx, `
 			INSERT INTO document_lookup_index (document_id, pipeline_name, field_name, norm_value, updated_at)
 			VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT(document_id, field_name) DO UPDATE SET
@@ -780,30 +804,46 @@ func (s *Store) UpdateDocumentState(ctx context.Context, docID, status, vendorKe
 		finalBytes = []byte("{}")
 	}
 	now := nowUTC()
-	tx, err := s.db.BeginTx(ctx, nil)
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			rbCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, _ = conn.ExecContext(rbCtx, "ROLLBACK")
+		}
+	}()
 
 	var pipelineName string
-	if err := tx.QueryRowContext(ctx, `SELECT pipeline_name FROM documents WHERE id = ?`, docID).Scan(&pipelineName); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT pipeline_name FROM documents WHERE id = ?`, docID).Scan(&pipelineName); err != nil {
 		if err == sql.ErrNoRows {
 			return ErrNotFound
 		}
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
+	if _, err := conn.ExecContext(ctx, `
 		UPDATE documents
 		SET status = ?, vendor_key = ?, idempotency_key = ?, final_json = ?, reject_reason = ?, updated_at = ?
 		WHERE id = ?
 	`, status, vendorKey, idempotencyKey, string(finalBytes), rejectReason, now, docID); err != nil {
 		return err
 	}
-	if err := syncLookupIndexTx(ctx, tx, docID, pipelineName, status, now, finalData); err != nil {
+	if err := syncLookupIndexExec(ctx, conn, docID, pipelineName, status, now, finalData); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 func (s *Store) GetDocument(ctx context.Context, docID string) (*DocumentRecord, error) {
@@ -1264,7 +1304,8 @@ func (s *Store) ListRetryableDeliveries(ctx context.Context, maxAttempts int, li
 		FROM deliveries d
 		JOIN documents doc ON doc.id = d.document_id
 		WHERE d.status = ? AND doc.status = ? AND d.attempts < ?
-		ORDER BY d.updated_at ASC
+		  AND d.status_code NOT IN (400, 401, 403, 404, 422)
+		ORDER BY d.attempts ASC, d.updated_at ASC
 		LIMIT ?
 	`, StatusDeliveryFailed, StatusDeliveryFailed, maxAttempts, limit)
 	if err != nil {
@@ -1291,8 +1332,9 @@ func (s *Store) UpsertDelivery(ctx context.Context, rec DeliveryRecord) error {
 			status_code, detail, last_error, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(idempotency_key, sink_type) DO UPDATE SET
+			document_id = excluded.document_id,
 			status = excluded.status,
-			attempts = deliveries.attempts + 1,
+			attempts = CASE WHEN deliveries.document_id != excluded.document_id THEN 1 ELSE deliveries.attempts + 1 END,
 			status_code = excluded.status_code,
 			detail = excluded.detail,
 			last_error = excluded.last_error,
@@ -1337,12 +1379,10 @@ func (s *Store) GetMetrics(ctx context.Context, pipelineName string) (Metrics, e
 			m.DeliveryFailed += cnt
 		}
 	}
-	// Accurately count delivered docs that were straight-through auto-approved:
-	// prefer explicit document_auto_approved audit records; for legacy pre-audit rows,
-	// fall back to documents without human approval audit events or corrections.
+	// Accurately count delivered docs that were straight-through auto-approved using the same roDB pool.
 	var autoDelivered int
 	if pipelineName != "" {
-		_ = s.db.QueryRowContext(ctx, `
+		_ = s.roDB.QueryRowContext(ctx, `
 			SELECT COUNT(1) FROM documents d
 			WHERE d.pipeline_name = ? AND d.status = ?
 			  AND (
@@ -1353,16 +1393,16 @@ func (s *Store) GetMetrics(ctx context.Context, pipelineName string) (Metrics, e
 			    )
 			  )
 		`, pipelineName, StatusDelivered).Scan(&autoDelivered)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE pipeline_name = ? AND action = 'prompt_injection_quarantined'`, pipelineName).Scan(&m.Quarantined)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE pipeline_name = ? AND action = 'self_correction_attempted'`, pipelineName).Scan(&m.SelfCorrected)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM corrections WHERE pipeline_name = ?`, pipelineName).Scan(&m.TotalCorrections)
-		_ = s.db.QueryRowContext(ctx, `
+		_ = s.roDB.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE pipeline_name = ? AND action = 'prompt_injection_quarantined'`, pipelineName).Scan(&m.Quarantined)
+		_ = s.roDB.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE pipeline_name = ? AND action = 'self_correction_attempted'`, pipelineName).Scan(&m.SelfCorrected)
+		_ = s.roDB.QueryRowContext(ctx, `SELECT COUNT(1) FROM corrections WHERE pipeline_name = ?`, pipelineName).Scan(&m.TotalCorrections)
+		_ = s.roDB.QueryRowContext(ctx, `
 			SELECT COALESCE(SUM(e.token_cost_usd), 0)
 			FROM extractions e JOIN documents d ON d.id = e.document_id
 			WHERE d.pipeline_name = ?
 		`, pipelineName).Scan(&m.TotalCostUSD)
 	} else {
-		_ = s.db.QueryRowContext(ctx, `
+		_ = s.roDB.QueryRowContext(ctx, `
 			SELECT COUNT(1) FROM documents d
 			WHERE d.status = ?
 			  AND (
@@ -1373,15 +1413,25 @@ func (s *Store) GetMetrics(ctx context.Context, pipelineName string) (Metrics, e
 			    )
 			  )
 		`, StatusDelivered).Scan(&autoDelivered)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE action = 'prompt_injection_quarantined'`).Scan(&m.Quarantined)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE action = 'self_correction_attempted'`).Scan(&m.SelfCorrected)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM corrections`).Scan(&m.TotalCorrections)
-		_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(token_cost_usd), 0) FROM extractions`).Scan(&m.TotalCostUSD)
+		_ = s.roDB.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE action = 'prompt_injection_quarantined'`).Scan(&m.Quarantined)
+		_ = s.roDB.QueryRowContext(ctx, `SELECT COUNT(DISTINCT document_id) FROM audit_events WHERE action = 'self_correction_attempted'`).Scan(&m.SelfCorrected)
+		_ = s.roDB.QueryRowContext(ctx, `SELECT COUNT(1) FROM corrections`).Scan(&m.TotalCorrections)
+		_ = s.roDB.QueryRowContext(ctx, `SELECT COALESCE(SUM(token_cost_usd), 0) FROM extractions`).Scan(&m.TotalCostUSD)
+	}
+	if autoDelivered > m.Delivered {
+		autoDelivered = m.Delivered
 	}
 	m.AutoApproved += autoDelivered
-	m.HumanApproved += (m.Delivered - autoDelivered)
+	humanDelivered := m.Delivered - autoDelivered
+	if humanDelivered < 0 {
+		humanDelivered = 0
+	}
+	m.HumanApproved += humanDelivered
 	if m.TotalDocuments > 0 {
 		m.STPRate = float64(m.AutoApproved) / float64(m.TotalDocuments)
+		if m.STPRate > 1.0 {
+			m.STPRate = 1.0
+		}
 	}
 	return m, nil
 }

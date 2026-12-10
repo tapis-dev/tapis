@@ -971,9 +971,17 @@ func (s *Server) readLocalRegularFile(path string) ([]byte, string, string, erro
 	if info.Size() > maxMCPFileBytes {
 		return nil, "", "", fmt.Errorf("file exceeds %d MiB limit", maxMCPFileBytes>>20)
 	}
-	raw, err := os.ReadFile(safePath)
+	fh, err := os.Open(safePath)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("open file: %w", err)
+	}
+	defer fh.Close()
+	raw, err := io.ReadAll(io.LimitReader(fh, maxMCPFileBytes+1))
 	if err != nil {
 		return nil, "", "", fmt.Errorf("read file: %w", err)
+	}
+	if int64(len(raw)) > maxMCPFileBytes {
+		return nil, "", "", fmt.Errorf("file exceeds %d MiB limit", maxMCPFileBytes>>20)
 	}
 	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(safePath)))
 	if ct == "" {

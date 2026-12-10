@@ -133,6 +133,11 @@ func (im *IMAPSource) PollOnce(ctx context.Context, emit func(plugin.RawDocument
 		conn = tlsConn
 	}
 	defer conn.Close()
+	// Abort blocking socket reads/writes promptly if context is canceled during shutdown.
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+	})
+	defer stopCancel()
 
 	c := &imapConn{conn: conn, r: bufio.NewReaderSize(conn, 32<<10)}
 	if _, err := c.readLine(); err != nil { // server greeting
@@ -141,7 +146,11 @@ func (im *IMAPSource) PollOnce(ctx context.Context, emit func(plugin.RawDocument
 	if _, err := c.cmd("LOGIN %s %s", uQ, pQ); err != nil {
 		return fmt.Errorf("imap login: %w", err)
 	}
-	defer func() { _, _ = c.cmd("LOGOUT") }()
+	defer func() {
+		if ctx.Err() == nil {
+			_, _ = c.cmd("LOGOUT")
+		}
+	}()
 
 	if _, err := c.cmd("SELECT %s", mQ); err != nil {
 		return fmt.Errorf("imap select: %w", err)
@@ -219,6 +228,7 @@ func (c *imapConn) cmd(format string, args ...any) ([]string, error) {
 	if _, err := io.WriteString(c.conn, line); err != nil {
 		return nil, err
 	}
+	const maxIMAPCmdLines = 2000
 	var lines []string
 	for {
 		resp, err := c.readLine()
@@ -231,6 +241,9 @@ func (c *imapConn) cmd(format string, args ...any) ([]string, error) {
 			}
 			return lines, nil
 		}
+		if len(lines) >= maxIMAPCmdLines {
+			return lines, fmt.Errorf("imap command exceeded %d response lines", maxIMAPCmdLines)
+		}
 		lines = append(lines, resp)
 	}
 }
@@ -242,8 +255,9 @@ func (c *imapConn) uidFetchBodyPeek(uid string) ([]byte, error) {
 	if _, err := fmt.Fprintf(c.conn, "%s UID FETCH %s (BODY.PEEK[])\r\n", tag, uid); err != nil {
 		return nil, err
 	}
+	const maxIMAPFetchLines = 2000
 	var payload []byte
-	var oversized bool
+	lineCount := 0
 	for {
 		line, err := c.readLine()
 		if err != nil {
@@ -253,28 +267,27 @@ func (c *imapConn) uidFetchBodyPeek(uid string) ([]byte, error) {
 			if !strings.HasPrefix(line, tag+" OK") {
 				return nil, fmt.Errorf("imap fetch failed: %s", line)
 			}
-			if oversized {
-				return nil, fmt.Errorf("imap message uid %s exceeds %d MiB limit", uid, maxIMAPMessageBytes>>20)
-			}
 			return payload, nil
 		}
-		// Detect IMAP literal size `{N}` at end of line and always drain exact N bytes to keep protocol in sync.
+		lineCount++
+		if lineCount > maxIMAPFetchLines {
+			return nil, fmt.Errorf("imap fetch uid %s exceeded %d response lines", uid, maxIMAPFetchLines)
+		}
+		// Detect IMAP literal size `{N}` at end of line. Immediately close connection on oversized literals
+		// instead of hanging up to 45s draining untrusted gigabytes.
 		if open := strings.LastIndex(line, "{"); open >= 0 && strings.HasSuffix(line, "}") {
 			sizeStr := line[open+1 : len(line)-1]
 			if n, err := strconv.Atoi(sizeStr); err == nil && n > 0 {
-				c.bumpDeadline(45 * time.Second)
 				if n > maxIMAPMessageBytes {
-					oversized = true
-					if _, err := io.CopyN(io.Discard, c.r, int64(n)); err != nil {
-						return nil, err
-					}
-				} else {
-					buf := make([]byte, n)
-					if _, err := io.ReadFull(c.r, buf); err != nil {
-						return nil, err
-					}
-					payload = buf
+					_ = c.conn.Close()
+					return nil, fmt.Errorf("imap message uid %s exceeds %d MiB limit", uid, maxIMAPMessageBytes>>20)
 				}
+				c.bumpDeadline(45 * time.Second)
+				buf := make([]byte, n)
+				if _, err := io.ReadFull(c.r, buf); err != nil {
+					return nil, err
+				}
+				payload = buf
 			}
 		}
 	}

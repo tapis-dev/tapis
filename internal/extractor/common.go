@@ -183,8 +183,11 @@ func sanitizePromptHintText(raw string, maxLen int) string {
 		b.WriteRune(r)
 	}
 	clean := strings.TrimSpace(b.String())
-	if maxLen > 0 && len(clean) > maxLen {
-		clean = strings.TrimSpace(clean[:maxLen])
+	if maxLen > 0 {
+		runes := []rune(clean)
+		if len(runes) > maxLen {
+			clean = strings.TrimSpace(string(runes[:maxLen]))
+		}
 	}
 	if len(ScanPromptInjection("hint.txt", "text/plain", nil, clean)) > 0 {
 		return "[redacted suspicious hint]"

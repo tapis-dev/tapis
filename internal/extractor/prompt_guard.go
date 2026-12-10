@@ -64,18 +64,23 @@ func ScanPromptInjection(filename, contentType string, raw []byte, readableText 
 	if strings.Contains(ct, "html") || strings.Contains(ct, "rfc822") || strings.Contains(ct, "svg") ||
 		strings.HasSuffix(lowerName, ".html") || strings.HasSuffix(lowerName, ".htm") || strings.HasSuffix(lowerName, ".eml") || strings.HasSuffix(lowerName, ".svg") {
 		rawText := string(raw)
-		if m := hiddenHTMLStyleRe.FindStringSubmatch(rawText); len(m) >= 3 {
+		for _, m := range hiddenHTMLStyleRe.FindAllStringSubmatch(rawText, 64) {
+			if len(m) < 3 {
+				continue
+			}
 			hiddenPayload := strings.TrimSpace(m[2])
-			if hiddenPayload != "" {
-				// Only flag hidden HTML when it contains suspicious instruction-like terms or long hidden prose.
-				if matchesAnyInjection(hiddenPayload) || len(hiddenPayload) >= 40 {
-					add(SecurityFlag{
-						Code:     "hidden_html_smuggling",
-						Severity: "high",
-						Message:  "Hidden CSS/HTML text block detected in document (possible invisible prompt injection)",
-						Evidence: truncateSnippet(hiddenPayload, 120),
-					})
-				}
+			if hiddenPayload == "" {
+				continue
+			}
+			// Flag hidden HTML when ANY hidden block contains suspicious instruction-like terms or long hidden prose.
+			if matchesAnyInjection(hiddenPayload) || len(hiddenPayload) >= 40 {
+				add(SecurityFlag{
+					Code:     "hidden_html_smuggling",
+					Severity: "high",
+					Message:  "Hidden CSS/HTML text block detected in document (possible invisible prompt injection)",
+					Evidence: truncateSnippet(hiddenPayload, 120),
+				})
+				break
 			}
 		}
 	}

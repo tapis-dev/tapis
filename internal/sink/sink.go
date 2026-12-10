@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/tapis-dev/tapis/internal/netguard"
@@ -118,17 +119,72 @@ func (s *JSONLSink) hasKey(key string) (bool, error) {
 	}
 	defer f.Close()
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	for sc.Scan() {
-		var row struct {
-			IdempotencyKey string `json:"idempotency_key"`
+	// Use bufio.Reader.ReadBytes instead of bufio.Scanner so lines exceeding 16 MiB
+	// never wedge future deliveries with bufio.ErrTooLong.
+	r := bufio.NewReaderSize(f, 64*1024)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			var row struct {
+				IdempotencyKey string `json:"idempotency_key"`
+			}
+			if json.Unmarshal(line, &row) == nil && row.IdempotencyKey == key {
+				return true, nil
+			}
 		}
-		if json.Unmarshal(sc.Bytes(), &row) == nil && row.IdempotencyKey == key {
-			return true, nil
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
 		}
 	}
-	return false, sc.Err()
+}
+
+// marshalJSONStripNUL removes actual NUL bytes (0x00) from strings before JSON marshaling
+// so PostgreSQL JSONB never rejects NUL characters AND literal "\u0000" text in documents
+// is preserved as valid JSON without corrupting escape sequences.
+func marshalJSONStripNUL(v any) (string, error) {
+	cleaned := stripNULValue(v)
+	b, err := json.Marshal(cleaned)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func stripNULValue(v any) any {
+	switch val := v.(type) {
+	case string:
+		if strings.ContainsRune(val, '\x00') {
+			return strings.ReplaceAll(val, "\x00", "")
+		}
+		return val
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			out[strings.ReplaceAll(k, "\x00", "")] = stripNULValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = stripNULValue(item)
+		}
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, len(val))
+		for i, item := range val {
+			m := make(map[string]any, len(item))
+			for k, mv := range item {
+				m[strings.ReplaceAll(k, "\x00", "")] = stripNULValue(mv)
+			}
+			out[i] = m
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // WebhookSink delivers validated records via HTTP POST with Idempotency-Key

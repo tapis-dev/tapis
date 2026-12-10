@@ -2,7 +2,6 @@ package sink
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -184,11 +183,10 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 		}
 	}
 
-	payloadJSON, err := json.Marshal(data)
+	safePayloadJSON, err := marshalJSONStripNUL(data)
 	if err != nil {
 		return plugin.DeliveryResult{SinkType: p.Name(), IdempotencyKey: idempotencyKey}, err
 	}
-	safePayloadJSON := strings.ReplaceAll(string(payloadJSON), `\u0000`, "")
 
 	safeIdemKey := strings.ReplaceAll(idempotencyKey, "\x00", "")
 	insertCols := []string{`"idempotency_key"`, `"pipeline_name"`, `"payload"`}
@@ -225,8 +223,7 @@ func (p *PostgresSink) Deliver(ctx context.Context, idempotencyKey string, data 
 		}
 		items := extractRowMaps(data[p.ChildArrayField])
 		for idx, itemMap := range items {
-			itemJSON, _ := json.Marshal(itemMap)
-			safeItemJSON := strings.ReplaceAll(string(itemJSON), `\u0000`, "")
+			safeItemJSON, _ := marshalJSONStripNUL(itemMap)
 			cCols := []string{qFK, `"line_index"`, `"payload"`}
 			cPlace := []string{"$1", "$2", "$3::jsonb"}
 			cArgs := []any{safeIdemKey, idx, safeItemJSON}

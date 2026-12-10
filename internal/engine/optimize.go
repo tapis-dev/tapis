@@ -508,8 +508,8 @@ func sanitizeInsightNote(raw string) string {
 	}
 	s = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(s)
 	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > 180 {
-		s = strings.TrimSpace(s[:180])
+	if runes := []rune(s); len(runes) > 180 {
+		s = strings.TrimSpace(string(runes[:180]))
 	}
 	if len(extractor.ScanPromptInjection("note.txt", "text/plain", nil, s)) > 0 {
 		return ""

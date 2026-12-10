@@ -72,7 +72,33 @@ func isPrivateOrLocal(addr netip.Addr) bool {
 	return false
 }
 
-// SafeHTTPClient returns an http.Client for self-hosted webhooks and alerts:
+var (
+	sharedSafeTransport = &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return guardedDial(ctx, &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}, network, address, false)
+		},
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   8 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	sharedPublicTransport = &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return guardedDial(ctx, &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}, network, address, true)
+		},
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+)
+
+// SafeHTTPClient returns an http.Client for self-hosted webhooks and alerts backed by a shared
+// pooled http.Transport (preventing per-call FD/goroutine leaks):
 //   - Disables HTTP redirects to prevent credential/payload forwarding to unexpected hosts.
 //   - Blocks cloud-metadata and link-local IP ranges (169.254.0.0/16, fe80::/10).
 //   - Preserves localhost and private RFC1918 LAN targets so self-hosted ERPs & local dev work smoothly.
@@ -80,48 +106,26 @@ func SafeHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return guardedDial(ctx, dialer, network, address, false)
-		},
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          16,
-		IdleConnTimeout:       60 * time.Second,
-		TLSHandshakeTimeout:   8 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-	}
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: tr,
+		Transport: sharedSafeTransport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 }
 
-// PublicHTTPSClient returns a strict http.Client for downloading untrusted third-party
-// CDN media URLs (e.g. Meta WhatsApp media URLs):
+// PublicHTTPSClient returns a strict http.Client backed by a shared pooled http.Transport
+// for downloading untrusted third-party CDN media URLs (e.g. Meta WhatsApp media URLs):
 //   - Blocks loopback, private RFC1918/ULA LAN, and link-local/metadata IPs.
 //   - Disables HTTP redirects.
 func PublicHTTPSClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return guardedDial(ctx, dialer, network, address, true)
-		},
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          8,
-		IdleConnTimeout:       30 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-	}
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: tr,
+		Transport: sharedPublicTransport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
