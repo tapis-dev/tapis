@@ -20,7 +20,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error?.message || "Unexpected rendering error in Tapis Workbench",
+      message: error?.message || "Unexpected rendering error in Tapis Studio",
     };
   }
 

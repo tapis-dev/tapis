@@ -25,13 +25,15 @@ Use the replacement table below for all navigation items, headings, KPI cards, b
 | `Straight-Through (STP)` | `Auto-Approved Rate` | `自动通过率` | `Kadar Lulus Auto` |
 | `Delivered to Sink` / `Sink` | `Synced & Exported` / `Sync & Export History` | `已同步与导出` / `同步与导出记录` | `Disegerak & Dieksport` / `Rekod Segerak & Eksport` |
 | `Idempotent` / `Idempotency` | `Safe Sync` / `No duplicates` | `安全同步` / `防重复写入` | `Segerak Selamat` / `Tiada pendua` |
-| `Few-Shot` / `Flywheel` / `Correction Memory` | `Vendor Learning Rules` / `Auto-Improve` | `供应商纠错记忆` / `越用越准` | `Memori Pembetulan Pembekal` |
-| `Deterministic Guardrail` | `Math & Policy Check` / `Checks Flagged Before Sync` | `金额与规则校验` / `同步前拦截的异常项` | `Semakan Matematik & Polisi` |
-| `Structured Inspector` | `Extracted Fields` | `提取字段明细` | `Medan Diekstrak` |
-| `X-Ray` / `Bounding Box` | `Highlight Fields` | `字段高亮标注` | `Serlahkan Medan` |
-| `Dry-Run` | `Test with Sample` / `Test Preview (Not Saved)` | `用样例试跑` / `试跑预览（不入库）` | `Uji dengan Sampel` / `Pratonton Ujian (Tidak Disimpan)` |
-| `BYOK` / `VLM` | `AI Model` / `Test AI Connection` | `AI 模型` / `测试 AI 连接` | `Model AI` / `Uji Sambungan AI` |
-| `Purge Expired Blobs` / `Blob` | `Delete Expired Files` / `Uploaded Files` | `清理过期文件` / `已上传原件` | `Padam Fail Luput` / `Fail Dimuat Naik` |
+| `Few-Shot` / `Flywheel` / `Correction Memory` | `Vendor Rules` / `Auto-Learning` | `供应商规则` | `Peraturan Pembekal` |
+| `Deterministic Guardrail` | `Math & Policy Check` / `Checks Flagged Before Sync` | `金额与规则校验` / `同步前校验提醒` | `Semakan Matematik & Polisi` |
+| `Structured Inspector` | `Extracted Fields` | `识别结果核对` | `Medan Diekstrak` |
+| `X-Ray` / `Bounding Box` | `Highlight Fields` | `高亮原图位置` | `Serlahkan Medan` |
+| `Dry-Run` | `Test with Sample` / `Test Preview (Not Saved)` | `用样例试跑` / `试跑预览（不写入数据库）` | `Uji Dengan Sampel` / `Pratonton Ujian (Tidak Disimpan)` |
+| `BYOK` / `VLM` | `AI Model` / `Test AI Connection` | `AI 模型` / `测试模型连接` | `Model AI` / `Uji Sambungan AI` |
+| `Purge Expired Blobs` / `Blob` | `Delete Expired Files` / `Uploaded Files` | `清理过期原件` / `已上传原件` | `Padam Fail Tamat Tempoh` / `Fail Dimuat Naik` |
+| `Tamper-Proof` | `Tamper-Evident Audit Log` | `防篡改审计日志` | `Log Audit Kesan Usik` |
+| `Flat CSV` / `自动直通率` / `自动自愈` | `Accounting CSV (Excel)` / `Auto-Approved Rate` / `Auto-Fixed` | `财务表格 (CSV)` / `自动通过率` / `自动修正` | `CSV Perakaunan (Excel)` / `Kadar Lulus Auto` / `Dibetulkan Auto` |
 
 > **Exception**: Developer-scoped technical artifacts such as YAML file contents, API endpoint paths (`/api/v1/webhooks/...`), CLI commands (`tapis up`), and field-key hover tooltips (`title={field}`) intentionally keep exact technical identifiers.
 

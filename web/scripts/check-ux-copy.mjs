@@ -31,6 +31,11 @@ const BANNED_UI_TERMS = [
   { pattern: /\bPurge Expired Blobs\b/i, hint: 'Use "Delete Expired Files" instead.' },
   { pattern: /\bStructured Inspector\b/i, hint: 'Use "Extracted Fields" instead.' },
   { pattern: /\bX-Ray\b/i, hint: 'Use "Highlight Fields" instead.' },
+  { pattern: /\bTamper[- ]Proof\b/i, hint: 'Use "Tamper-Evident" instead (accurate cryptographic audit terminology).' },
+  { pattern: /\bFlat (?:Accounting )?CSV\b/i, hint: 'Use "Accounting CSV" instead.' },
+  { pattern: /扁平会计/, hint: 'Use "财务表格 CSV" instead.' },
+  { pattern: /自动直通率/, hint: 'Use "自动通过率" instead.' },
+  { pattern: /自动自愈/, hint: 'Use "自动修正" instead.' },
 ];
 
 // Terms banned specifically inside i18n user-facing dictionary values.

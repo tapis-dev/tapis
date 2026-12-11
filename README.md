@@ -11,9 +11,9 @@
 
 > **Open-source deterministic AI-to-database sync and guardrail engine. Turn messy PDFs, scans, Office docs, emails, and chat attachments into strictly verified database rows with zero hallucinated writes, prompt-injection defense, tamper-evident SHA-256 audit logs, and 100% data sovereignty.**
 
-*Tapis* (Malay for *"sift"* or *"filter"*) is **not another cloud OCR wrapper**. It sits as a self-hosted, air-gappable **deterministic verification and security boundary** between any multimodal LLM/VLM (28 cloud & local providers) and your production systems of record. Whether you process manufacturing Certificates of Analysis (COA), construction progress claims, insurance claims, customs packing lists, commercial leases, healthcare lab panels, or global tax invoices, Tapis never trusts raw LLM confidence scores alone: it isolates untrusted documents against indirect prompt injection, enforces deterministic math/spec/CEL/webhook rules, auto-repairs validation failures via deterministic error feedback, routes true exceptions into a keyboard-first Visual HITL Review Studio, records every decision in a SHA-256 hash-chained audit ledger, and remembers every human correction to drive up Straight-Through Processing (STP).
+*Tapis* (Malay for *"sift"* or *"filter"*) is **not another cloud OCR wrapper**. It sits as a self-hosted, air-gappable **deterministic verification and security boundary** between any multimodal AI model (28 cloud & local providers, Bring Your Own Key / BYOK) and your production systems of record. Whether you process manufacturing Certificates of Analysis (COA), construction progress claims, insurance claims, customs packing lists, commercial leases, healthcare lab panels, or global tax invoices, Tapis never trusts raw LLM confidence scores alone: it isolates untrusted documents against indirect prompt injection, enforces deterministic math/spec/CEL/webhook rules, auto-repairs validation failures via deterministic error feedback, routes true exceptions into a keyboard-first Visual Human-in-the-Loop (HITL) Review Studio, records every decision in a SHA-256 hash-chained audit ledger, and remembers every human correction to drive up Straight-Through Processing (STP).
 
-![Tapis Visual HITL Review Workbench with X-Ray bounding boxes and deterministic math guardrails](docs/assets/workbench-preview.png)
+![Tapis Studio visual review screen with field highlight overlays and deterministic math checks](docs/assets/workbench-preview.png)
 
 ```text
   [PDF / Scans / XLSX / DOCX / PPTX / EML / HTML / Folder / IMAP / S3 / Chat]
@@ -79,7 +79,7 @@ Standard SaaS ERPs only handle generic invoices inside their own cloud. Tapis is
 | **Keyboard-first Visual HITL Review Studio** | Paid per-seat SaaS | None | None | **Built-in (`EN / 中文 / BM`, X-Ray bbox, 1-click fix)** |
 | **Per-vendor correction memory flywheel** | Locked inside SaaS | None | None | **Local SQLite + portable JSON/Markdown rules** |
 | **Model independence & offline air-gap** | Vendor-locked | API-locked | Manual wiring, no evals | **BYOK (Gemini/Claude/OpenAI/Ollama) + `tapis eval`** |
-| **Interoperable Agent Context (zero cloud login)** | Cloud login gate | No context layer | Proprietary JSON | **MCP (13 tools + `tapis://` resources) + `context` bundles + `SKILL.md`** |
+| **Interoperable Agent Context (zero cloud login)** | Cloud login gate | No context layer | Proprietary JSON | **Model Context Protocol / MCP (13 tools + `tapis://` resources) + `context` bundles + `SKILL.md`** |
 
 ## FAQ: Why Not Just ...?
 
@@ -131,7 +131,7 @@ Run `make bench` (zero API keys required) to reproduce all **24 hard-document sc
 | **Policy Sign-Off Enforced** (`>= SGD 10k` high-value, IMDG hazmat cargo) | `0 / 2` | **`2 / 2` (`100%` held for human review)** |
 | **Regional Normalization Recovery** (Malay/ordinal dates, `MYR (RM)`, 5-sen rounding) | Manual cleanup | **`4 / 4` (`100%` auto-normalized)** |
 | **Clean Straight-Through STP** (zero false positives) | `9 / 9` | **`9 / 9` (`100%` auto-approved)** |
-| **Deterministic Guardrail Latency Overhead** | N/A | **`~42 us` avg / `< 0.1 ms` p95 per doc** |
+| **Deterministic Guardrail Latency Overhead** | N/A | **`~42 us` (~0.04 ms) avg / `< 0.1 ms` p95 per doc** |
 
 ## Why Tapis?
 
