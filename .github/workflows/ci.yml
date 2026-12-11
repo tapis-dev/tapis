@@ -78,6 +78,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm check:copy
+          pnpm check:i18n
           pnpm test
           pnpm build
       - name: Copy built assets, build zero-CGO binary & run all fixtures

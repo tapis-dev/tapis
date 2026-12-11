@@ -3,8 +3,8 @@
  * Automated UX Copy & i18n Guardrail for Tapis Web Workbench.
  *
  * Enforces docs/ux-copy-guidelines.md:
- * 1. Ensures en, zh, and ms locales exist in web/src/i18n.ts with no empty strings.
- * 2. Blocks banned backend/AI jargon in i18n strings and JSX visible text/labels.
+ * 1. Ensures en, zh-CN, and ms locale JSON dictionaries exist in web/src/locales/ with no empty strings.
+ * 2. Blocks banned backend/AI jargon in all locale JSON files and JSX visible text/labels.
  * 3. Blocks raw database status enums (NEEDS_REVIEW, DELIVERY_FAILED, etc.) rendered in UI text.
  */
 
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = path.resolve(__dirname, "../src");
-const I18N_FILE = path.join(SRC_DIR, "i18n.ts");
+const LOCALES_DIR = path.join(SRC_DIR, "locales");
 
 const BANNED_UI_TERMS = [
   { pattern: /\bIdempoten(?:t|cy)\b/i, hint: 'Use "Safe Sync" / "No duplicates" instead.' },
@@ -53,6 +53,24 @@ function walkFiles(dir) {
   return results;
 }
 
+function walkJSONStrings(obj, prefix, onLeaf) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (typeof v === "string") {
+      onLeaf(key, v);
+    } else if (Array.isArray(v)) {
+      v.forEach((item, idx) => {
+        if (typeof item === "string") {
+          onLeaf(`${key}[${idx}]`, item);
+        }
+      });
+    } else if (v && typeof v === "object") {
+      walkJSONStrings(v, key, onLeaf);
+    }
+  }
+}
+
 function stripComments(source) {
   // Replace comments with same number of newlines to preserve line numbers.
   return source
@@ -69,51 +87,48 @@ function lineNumberAt(text, index) {
 }
 
 const errors = [];
+let localeCount = 0;
 
-// 1. Validate web/src/i18n.ts
-if (!fs.existsSync(I18N_FILE)) {
-  errors.push(`Missing required i18n dictionary: ${path.relative(process.cwd(), I18N_FILE)}`);
+// 1. Validate all JSON dictionaries in web/src/locales/
+if (!fs.existsSync(LOCALES_DIR)) {
+  errors.push(`Missing required locales directory: ${path.relative(process.cwd(), LOCALES_DIR)}`);
 } else {
-  const raw = fs.readFileSync(I18N_FILE, "utf8");
-  const clean = stripComments(raw);
+  const localeFiles = fs.readdirSync(LOCALES_DIR).filter((f) => f.endsWith(".json")).sort();
+  localeCount = localeFiles.length;
 
-  for (const locale of ["en", "zh", "ms"]) {
-    const localePattern = new RegExp(`^\\s*${locale}\\s*:\\s*\\{`, "m");
-    if (!localePattern.test(clean)) {
-      errors.push(`web/src/i18n.ts: missing "${locale}" locale definition block in MESSAGES.`);
+  for (const required of ["en.json", "zh-CN.json", "ms.json"]) {
+    if (!localeFiles.includes(required)) {
+      errors.push(`web/src/locales/${required}: missing required locale dictionary.`);
     }
   }
 
-  // Extract string literals inside MESSAGES (after `export const MESSAGES`)
-  const messagesStart = clean.indexOf("export const MESSAGES");
-  if (messagesStart === -1) {
-    errors.push("web/src/i18n.ts: missing `export const MESSAGES`.");
-  } else {
-    const messagesBody = clean.slice(messagesStart);
-    const stringRe = /(["'])((?:\\.|(?!\1)[^\\\n])*)\1/g;
-    let match;
-    while ((match = stringRe.exec(messagesBody)) !== null) {
-      const val = match[2];
-      const absIdx = messagesStart + match.index;
-      const line = lineNumberAt(clean, absIdx);
+  for (const file of localeFiles) {
+    const full = path.join(LOCALES_DIR, file);
+    const rel = `web/src/locales/${file}`;
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(full, "utf8"));
+    } catch (err) {
+      errors.push(`${rel}: invalid JSON (${err.message}).`);
+      continue;
+    }
 
+    walkJSONStrings(parsed, "", (key, val) => {
       if (val.trim() === "") {
-        errors.push(`web/src/i18n.ts:${line}: empty translation string literal is not allowed.`);
-        continue;
+        errors.push(`${rel} (${key}): empty translation string is not allowed.`);
+        return;
       }
-
       for (const rule of [...BANNED_UI_TERMS, ...BANNED_I18N_ONLY_TERMS]) {
         if (rule.pattern.test(val)) {
-          errors.push(`web/src/i18n.ts:${line}: banned UI jargon "${val.match(rule.pattern)[0]}" in "${val}". ${rule.hint}`);
+          errors.push(`${rel} (${key}): banned UI jargon "${val.match(rule.pattern)[0]}" in "${val}". ${rule.hint}`);
         }
       }
-    }
+    });
   }
 }
 
 // 2. Scan all TSX components for hardcoded UI jargon or raw status enums in JSX text/attrs
 for (const file of walkFiles(SRC_DIR)) {
-  if (file === I18N_FILE) continue;
   if (!file.endsWith(".tsx")) continue;
 
   const rel = path.relative(path.resolve(SRC_DIR, ".."), file);
@@ -168,4 +183,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log("[check:copy] OK: 3-locale dictionary verified and 0 banned UI jargon terms found.");
+console.log(`[check:copy] OK: ${localeCount} locale dictionaries verified and 0 banned UI jargon terms found.`);

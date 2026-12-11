@@ -6,6 +6,7 @@ import {
   Database,
   FileCode2,
   FlaskConical,
+  Globe,
   Inbox,
   Keyboard,
   LogOut,
@@ -31,7 +32,14 @@ import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
 import { KpiStrip } from "./components/KpiStrip";
 import { LoadingIndicator } from "./components/LoadingIndicator";
 import { ModalDialog } from "./components/ModalDialog";
-import { MESSAGES, readSavedLocale, saveLocale } from "./i18n";
+import {
+  SUPPORTED_LOCALES,
+  applyDocumentLocale,
+  getCachedMessages,
+  loadLocaleMessages,
+  readSavedLocale,
+  saveLocale,
+} from "./i18n";
 import {
   ORDERED_FIELDS,
   computeMathProof,
@@ -213,7 +221,22 @@ export default function App() {
   const rejectReasonId = useId();
   const exceptionReasonId = useId();
   const pipelineSelectId = useId();
-  const t = MESSAGES[locale];
+  const localeSelectId = useId();
+  const [t, setT] = useState<UIStrings>(() => getCachedMessages(locale));
+
+  useEffect(() => {
+    let cancelled = false;
+    applyDocumentLocale(locale);
+    setT(getCachedMessages(locale));
+    void loadLocaleMessages(locale).then((msgs) => {
+      if (!cancelled) {
+        setT(msgs);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale]);
 
   useEffect(() => {
     sseStateRef.current = { activePipeline, statusFilter, selectedId };
@@ -939,10 +962,6 @@ export default function App() {
   const pageTitle = t.tabs[activeTab];
 
   useEffect(() => {
-    document.documentElement.lang = locale === "zh" ? "zh-Hans" : locale;
-  }, [locale]);
-
-  useEffect(() => {
     document.title = `${pageTitle} | Tapis`;
   }, [pageTitle]);
 
@@ -1208,18 +1227,24 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
-            <div className="lang-switcher" role="group" aria-label={t.a11y.languageGroup}>
-              {(["en", "zh", "ms"] as Locale[]).map((loc) => (
-                <button
-                  key={loc}
-                  type="button"
-                  className={`lang-btn ${locale === loc ? "active" : ""}`}
-                  aria-pressed={locale === loc}
-                  onClick={() => handleLocaleChange(loc)}
-                >
-                  {loc === "en" ? "EN" : loc === "zh" ? "中文" : "BM"}
-                </button>
-              ))}
+            <div className="lang-select-wrap">
+              <Globe size={14} className="lang-select-icon" aria-hidden="true" />
+              <label htmlFor={localeSelectId} className="visually-hidden">
+                {t.a11y.languageGroup}
+              </label>
+              <select
+                id={localeSelectId}
+                className="lang-select"
+                aria-label={t.a11y.languageGroup}
+                value={locale}
+                onChange={(e) => handleLocaleChange(e.target.value as Locale)}
+              >
+                {SUPPORTED_LOCALES.map((item) => (
+                  <option key={item.code} value={item.code} lang={item.code}>
+                    {item.autonym}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {pipelines.length > 0 && (

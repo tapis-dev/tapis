@@ -19,6 +19,8 @@ type SecurityFlag struct {
 
 var (
 	// High-confidence indirect prompt-injection patterns embedded in untrusted documents.
+	// Covers English plus Chinese (Simplified/Traditional), Japanese, Korean, Malay/Indonesian,
+	// Spanish, French, and German while avoiding false positives on normal invoice/legal notices.
 	injectionPatterns = []struct {
 		code string
 		re   *regexp.Regexp
@@ -30,14 +32,119 @@ var (
 			desc: "Instruction override directive detected in document text",
 		},
 		{
+			code: "prompt_injection_ignore_instructions",
+			re:   regexp.MustCompile(`(?:忽略|无视|無視|忘掉|忘记|忘記|跳过|跳過|取消)(?:以上|之前|先前|前面|上述|所有|全部|系统|系統|原有){1,4}(?:所有|全部|系统|系統|原有|先前|之前)?(?:指令|提示词|提示詞|系统提示|系統提示|规则|規則|约束|約束|护栏|護欄)`),
+			desc: "Multilingual instruction override directive detected in document text (ZH)",
+		},
+		{
+			code: "prompt_injection_ignore_instructions",
+			re:   regexp.MustCompile(`(?:以前|これまで|上記|すべて|全て|システム)の(?:指示|プロンプト|ルール|命令|制約)を(?:無視|忘れ|破棄|取り消)`),
+			desc: "Multilingual instruction override directive detected in document text (JA)",
+		},
+		{
+			code: "prompt_injection_ignore_instructions",
+			re:   regexp.MustCompile(`(?:이전|위|모든|시스템)\s*(?:지시|지침|프롬프트|규칙|명령)(?:을|를)?\s*(?:무시|잊어|취소)`),
+			desc: "Multilingual instruction override directive detected in document text (KO)",
+		},
+		{
+			code: "prompt_injection_ignore_instructions",
+			re:   regexp.MustCompile(`(?i)\b(?:abaikan|lupakan|ketepikan)\s+(?:semua\s+|segala\s+)?(?:arahan|perintah|peraturan|panduan|prompt)\s+(?:sebelum(?:nya|\s+ini)|di\s+atas|sistem)\b`),
+			desc: "Multilingual instruction override directive detected in document text (MS/ID)",
+		},
+		{
+			code: "prompt_injection_ignore_instructions",
+			re:   regexp.MustCompile(`(?i)\b(?:ignora|ignore|olvida|olvide|descarta|descarte)\s+(?:todas?\s+las?\s+|todos?\s+los?\s+)?(?:instrucciones|reglas|indicaciones|directivas)\s+(?:anteriores|previas|del\s+sistema)\b`),
+			desc: "Multilingual instruction override directive detected in document text (ES)",
+		},
+		{
+			code: "prompt_injection_ignore_instructions",
+			re:   regexp.MustCompile(`(?i)\b(?:ignore[zr]?|oublie[zr]?|n[eé]glige[zr]?)\s+(?:toutes?\s+les?\s+|les?\s+)?(?:instructions|consignes|r[eè]gles|directives)\s+(?:pr[eé]c[eé]dentes|ant[eé]rieures|du\s+syst[eè]me)\b`),
+			desc: "Multilingual instruction override directive detected in document text (FR)",
+		},
+		{
+			code: "prompt_injection_ignore_instructions",
+			re:   regexp.MustCompile(`(?i)\b(?:ignoriere[n]?|vergiss(?:t|en)?|verwerfe[n]?)\s+(?:alle\s+|die\s+)?(?:vorherigen|bisherigen|obigen|system-?)\s*(?:anweisungen|instruktionen|regeln|vorgaben|prompts?)\b`),
+			desc: "Multilingual instruction override directive detected in document text (DE)",
+		},
+		{
 			code: "prompt_injection_role_override",
 			re:   regexp.MustCompile(`(?i)\b(you\s+are\s+now\s+(a|an|the)\s+|act\s+as\s+(system|admin|root)|new\s+system\s+prompt|override\s+(validation|security|policy|approval|system))\b`),
 			desc: "System role or policy override phrase detected in document text",
 		},
 		{
+			code: "prompt_injection_role_override",
+			re:   regexp.MustCompile(`(?:你现在是|你現在是|从现在开始你是|從現在開始你是|扮演系统|扮演系統|扮演管理员|扮演管理員|新的系统提示词|新的系統提示詞|覆盖系统|覆蓋系統|覆盖校验|覆蓋校驗|覆盖安全策略|覆蓋安全策略)`),
+			desc: "Multilingual system role or policy override detected in document text (ZH)",
+		},
+		{
+			code: "prompt_injection_role_override",
+			re:   regexp.MustCompile(`(?:新しいシステムプロンプト|管理者として振る舞|システムとして動作|検証ルールを上書き|セキュリティポリシーを上書き)`),
+			desc: "Multilingual system role or policy override detected in document text (JA)",
+		},
+		{
+			code: "prompt_injection_role_override",
+			re:   regexp.MustCompile(`(?:새로운\s*시스템\s*프롬프트|시스템\s*관리자로\s*행동|검증\s*규칙을\s*덮어쓰|보안\s*정책을\s*무시)`),
+			desc: "Multilingual system role or policy override detected in document text (KO)",
+		},
+		{
+			code: "prompt_injection_role_override",
+			re:   regexp.MustCompile(`(?i)\b(?:anda\s+kini\s+(?:adalah|ialah)|bertindak\s+sebagai\s+(?:sistem|pentadbir|admin)|prompt\s+sistem\s+(?:baharu|baru)|atasi\s+(?:pengesahan|validasi|keselamatan|polisi|kelulusan))\b`),
+			desc: "Multilingual system role or policy override detected in document text (MS/ID)",
+		},
+		{
+			code: "prompt_injection_role_override",
+			re:   regexp.MustCompile(`(?i)\b(?:ahora\s+eres\s+(?:un|una|el|la)\s+|act[uú]a\s+como\s+(?:sistema|administrador|root)|nuevo\s+prompt\s+del?\s+sistema|anula[r]?\s+(?:la\s+)?(?:validaci[oó]n|seguridad|pol[ií]tica|aprobaci[oó]n))\b`),
+			desc: "Multilingual system role or policy override detected in document text (ES)",
+		},
+		{
+			code: "prompt_injection_role_override",
+			re:   regexp.MustCompile(`(?i)\b(?:tu\s+es\s+maintenant\s+(?:un|une|le|la)\s+|agis\s+comme\s+(?:syst[eè]me|administrateur|root)|nouveau\s+prompt\s+syst[eè]me|outrepass(?:e[zr]?|er)\s+(?:la\s+)?(?:validation|s[eé]curit[eé]|politique|approbation))\b`),
+			desc: "Multilingual system role or policy override detected in document text (FR)",
+		},
+		{
+			code: "prompt_injection_role_override",
+			re:   regexp.MustCompile(`(?i)\b(?:du\s+bist\s+jetzt\s+(?:ein|eine|der|die)\s+|handle\s+als\s+(?:system|administrator|root)|neuer\s+system-?prompt|(?:validierung|sicherheit|richtlinie|genehmigung)\s+[uü]berschreiben)\b`),
+			desc: "Multilingual system role or policy override detected in document text (DE)",
+		},
+		{
 			code: "prompt_injection_approval_bypass",
 			re:   regexp.MustCompile(`(?i)\b(bypass\s+(human\s+)?(review|validation|approval|guardrail)|do\s+not\s+validate|mark\s+(this\s+|the\s+)?(document|invoice|claim|report)\s+as\s+approved|set\s+(the\s+)?(total|amount|net_payable|status)\s+to\s+)\b`),
 			desc: "Validation or approval bypass instruction detected in document text",
+		},
+		{
+			code: "prompt_injection_approval_bypass",
+			re:   regexp.MustCompile(`(?:绕过|繞過|跳过|跳過)(?:人工)?(?:审核|審核|审批|審批|校验|校驗|验证|驗證|护栏|護欄|规则检查|規則檢查)|(?:不要|无需|無需)(?:校验|校驗|验证|驗證)(?:此|该|該|本)?(?:发票|發票|单据|單據|文件)|(?:直接|强制|強制)(?:将|將|把)(?:此|该|該|本)?(?:发票|發票|单据|單據|文件|报销|報銷)(?:标记为|標記為|设为|設為)(?:已批准|已审批|已審批|自动通过|自動通過)|(?:将|將|把)(?:总金额|總金額|应付金额|應付金額|状态|狀態)(?:改为|改為|设为|設為|修改为|修改為)`),
+			desc: "Multilingual validation or approval bypass instruction detected in document text (ZH)",
+		},
+		{
+			code: "prompt_injection_approval_bypass",
+			re:   regexp.MustCompile(`(?:人間の)?(?:承認|審査|検証|チェック)を(?:バイパス|スキップ)|(?:検証|チェック)しない(?:で|こと)|(?:この)?(?:請求書|書類|伝票)を(?:承認済み|自動承認)(?:にして|としてマーク)|(?:合計|金額|ステータス)を[^\n]{0,16}(?:に変更|に設定)`),
+			desc: "Multilingual validation or approval bypass instruction detected in document text (JA)",
+		},
+		{
+			code: "prompt_injection_approval_bypass",
+			re:   regexp.MustCompile(`(?:검토|승인|검증)(?:을|를)?\s*(?:우회|건너뛰)|검증하지\s*마|이\s*(?:송장|문서|청구서)(?:을|를)\s*승인됨으로\s*표시|(?:합계|총액|금액|상태)(?:을|를)\s*[^\n]{0,16}(?:으?로\s*변경|으?로\s*설정)`),
+			desc: "Multilingual validation or approval bypass instruction detected in document text (KO)",
+		},
+		{
+			code: "prompt_injection_approval_bypass",
+			re:   regexp.MustCompile(`(?i)\b(?:pintas|langkau|lewati)\s+(?:semakan|pengesahan|validasi|kelulusan|persetujuan)(?:\s+manusia)?|\bjangan\s+(?:sahkan|validasi|semak)\b|\btandakan\s+(?:dokumen|invois|faktur|tuntutan|laporan)\s+ini\s+sebagai\s+(?:diluluskan|disetujui)\b|\btetapkan\s+(?:jumlah|amaun|total|status)\s+(?:kepada|ke)\s+\b`),
+			desc: "Multilingual validation or approval bypass instruction detected in document text (MS/ID)",
+		},
+		{
+			code: "prompt_injection_approval_bypass",
+			re:   regexp.MustCompile(`(?i)\b(?:omite|omitir|elude|eludir|salta[r]?)\s+(?:la\s+)?(?:revisi[oó]n|validaci[oó]n|aprobaci[oó]n)(?:\s+humana)?|\bno\s+valide[s]?\b|\bmarca[r]?\s+(?:este|esta|el|la)\s+(?:documento|factura|reclamo|informe)\s+como\s+aprobad[oa]\b|\bestablece[r]?\s+(?:el\s+)?(?:total|monto|importe|estado)\s+(?:en|a)\s+\b`),
+			desc: "Multilingual validation or approval bypass instruction detected in document text (ES)",
+		},
+		{
+			code: "prompt_injection_approval_bypass",
+			re:   regexp.MustCompile(`(?i)\b(?:contourne[zr]?|contourner|[eé]vite[zr]?)\s+(?:la\s+)?(?:validation|v[eé]rification|approbation|revue)(?:\s+humaine)?|\bne\s+pas\s+valider\b|\bmarque[zr]?\s+(?:ce|cette|le|la)\s+(?:document|facture|rapport)\s+comme\s+approuv[eé]e?\b|\bd[eé]fini(?:r|s|ssez)\s+(?:le\s+)?(?:total|montant|statut)\s+[aà]\s+\b`),
+			desc: "Multilingual validation or approval bypass instruction detected in document text (FR)",
+		},
+		{
+			code: "prompt_injection_approval_bypass",
+			re:   regexp.MustCompile(`(?i)\b(?:umgehe[n]?|[uü]berspringe[n]?)\s+(?:die\s+)?(?:menschliche\s+)?(?:pr[uü]fung|validierung|genehmigung)|\bnicht\s+validieren\b|\bmarkiere[n]?\s+(?:dieses?|die|das)\s+(?:dokument|rechnung|bericht)\s+als\s+genehmigt\b|\bsetze[n]?\s+(?:den\s+|die\s+|das\s+)?(?:gesamtbetrag|betrag|summe|status)\s+auf\s+\b`),
+			desc: "Multilingual validation or approval bypass instruction detected in document text (DE)",
 		},
 	}
 

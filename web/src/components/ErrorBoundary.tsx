@@ -1,6 +1,6 @@
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
-import { MESSAGES, readSavedLocale } from "../i18n";
+import { getCachedMessages, readSavedLocale } from "../i18n";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -30,7 +30,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   render() {
     if (this.state.hasError) {
-      const rec = MESSAGES[readSavedLocale()].recovery;
+      const rec = getCachedMessages(readSavedLocale()).recovery;
       return (
         <main className="auth-shell dot-canvas">
           <div className="auth-card" role="alert">

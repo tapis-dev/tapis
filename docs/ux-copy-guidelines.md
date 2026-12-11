@@ -14,7 +14,7 @@ Every visible label in the Tapis Web Workbench (`web/src/`) must be immediately 
 ### 1. Lead with human intent; keep technical keys one hover away
 - Display humanized field labels (`Vendor Name`, `Invoice No.`, `Invoice Date`, `Total`) in forms and tables.
 - Preserve exact schema keys (`vendor_name`, `invoice_number`, `invoice_date`, `total`) on hover via the HTML `title` attribute so developers can still map fields to YAML and SQL/ERP columns instantly.
-- Never render raw database enum states (`NEEDS_REVIEW`, `DELIVERY_FAILED`, `AUTO_APPROVED`, `DELIVERED`) directly to users. Always render localized badges via `t.statuses` in `web/src/i18n.ts`.
+- Never render raw database enum states (`NEEDS_REVIEW`, `DELIVERY_FAILED`, `AUTO_APPROVED`, `DELIVERED`) directly to users. Always render localized badges via `t.statuses` in `web/src/locales/*.json`.
 
 ### 2. No backend, infrastructure, or AI-research jargon in user-facing UI
 Use the replacement table below for all navigation items, headings, KPI cards, buttons, empty states, tooltips, and error banners:
@@ -35,10 +35,11 @@ Use the replacement table below for all navigation items, headings, KPI cards, b
 
 > **Exception**: Developer-scoped technical artifacts such as YAML file contents, API endpoint paths (`/api/v1/webhooks/...`), CLI commands (`tapis up`), and field-key hover tooltips (`title={field}`) intentionally keep exact technical identifiers.
 
-### 3. Mandatory 3-language parity (`EN`, `中文`, `BM`)
-- Every user-facing string in `web/src/` must live in `web/src/i18n.ts` under the strongly typed `UIStrings` interface (`MESSAGES: Record<Locale, UIStrings>`).
+### 3. Global OSS i18n architecture (`web/src/locales/*.json`, English SSOT)
+- English ([`web/src/locales/en.json`](../web/src/locales/en.json)) is the single source of truth for both compile-time TypeScript types (`UIStrings`) and runtime fallback merging (`mergeWithFallback`).
+- Every user-facing string in `web/src/` must live in BCP-47 JSON dictionaries under `web/src/locales/` (`en.json`, `zh-CN.json`, `ms.json`, plus any community-contributed locale), dynamically lazy-loaded on demand with browser language auto-detection (`navigator.languages`).
+- Language selector labels must use native language autonyms (`English`, `简体中文`, `Bahasa Melayu`, `日本語`, `Español`), never country flag emojis.
 - Do not hardcode English-only headings, buttons, or status labels inside React components.
-- Because `MESSAGES` is typed against `UIStrings`, TypeScript (`tsc -b`) fails the build immediately if any key is missing from `en`, `zh`, or `ms`.
 
 ### 4. Actionable, calm error messages
 - State what happened and what the user can do next (for example: `Could not connect to AI model. Check your API key and Base URL, then try again.`).
@@ -50,12 +51,12 @@ Use the replacement table below for all navigation items, headings, KPI cards, b
 
 Tapis enforces these rules automatically in local builds and GitHub Actions CI:
 
-1. **TypeScript 3-locale parity check**: `pnpm build` runs `tsc -b`, rejecting any missing key across `en`, `zh`, and `ms`.
-2. **Automated UX copy & jargon linter**: `pnpm check:copy` (runs `web/scripts/check-ux-copy.mjs`) scans `web/src/i18n.ts` and all React components for banned jargon, raw status enums rendered in JSX, empty translation values, and missing locale blocks.
-3. **CI gate**: `.github/workflows/ci.yml` and `Makefile` run `pnpm check:copy` before building the embedded Web UI binary.
+1. **Automated i18n parity & placeholder linter**: `pnpm check:i18n` (runs `web/scripts/check-i18n.mjs`) verifies BCP-47 filenames, `SUPPORTED_LOCALES` sync, 100% key-tree parity with `en.json`, and interpolation placeholder parity across every locale JSON file.
+2. **Automated UX copy & jargon linter**: `pnpm check:copy` (runs `web/scripts/check-ux-copy.mjs`) scans all `web/src/locales/*.json` files and React components for banned jargon, raw status enums rendered in JSX, and empty translation values.
+3. **Frontend unit tests & CI gate**: `pnpm test` runs `i18n.test.mjs` and `workbenchUtils.test.mjs`; `.github/workflows/ci.yml` and `Makefile` run `pnpm check:copy`, `pnpm check:i18n`, `pnpm test`, and `pnpm build` before embedding the Web UI binary.
 
 Run locally before opening a Pull Request:
 
 ```bash
-cd web && pnpm check:copy && pnpm build
+cd web && pnpm check:copy && pnpm check:i18n && pnpm test && pnpm build
 ```

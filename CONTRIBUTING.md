@@ -43,7 +43,7 @@ To keep Tapis clean, fast, and universally useful:
 2. **Deterministic validation first**: Never rely solely on an LLM's self-reported confidence score when a mathematical or structural invariant can be checked deterministically.
 3. **Zero-CGO single binary**: Keep `go build ./cmd/tapis` working without C toolchains (`CGO_ENABLED=0`).
 4. **Tests required**: Every bug fix or new validator/sink must include table-driven unit tests passing under `go test -race ./...`.
-5. **Dual-audience plain-language UI**: All user-facing copy in `web/src/` must follow [docs/ux-copy-guidelines.md](docs/ux-copy-guidelines.md) (no backend or AI jargon on reviewer screens, humanized field labels with raw keys on hover, and 100% `EN / 中文 / BM` parity in `web/src/i18n.ts`).
+5. **Dual-audience plain-language UI**: All user-facing copy in `web/src/` must follow [docs/ux-copy-guidelines.md](docs/ux-copy-guidelines.md) (no backend or AI jargon on reviewer screens, humanized field labels with raw keys on hover, and 100% BCP-47 key parity against `web/src/locales/en.json`).
 
 ## Contributing a Country or Industry Workflow Template (Zero Go/TS Edits!)
 
@@ -54,11 +54,23 @@ Adding a new regional or industry template requires **zero changes to Go or fron
 3. Add a matching pass/fail verification fixture under `templates/fixtures/<region-or-industry>/<slug>.json` referencing `"template_id": "<region-or-industry>/<slug>"`.
 4. Run `go test -race ./templates/...` and `make test-fixtures`: both the Go template registry (including JSON Schema parity) and the Studio Template Gallery auto-discover your template, region, and industry automatically!
 
+## Contributing a Studio UI Translation (BCP-47 JSON)
+
+English ([`web/src/locales/en.json`](web/src/locales/en.json)) is the single source of truth for Tapis Studio UI strings, API errors, CLI help, and technical docs. Community UI translations follow standard open-source i18n conventions:
+
+1. Copy `web/src/locales/en.json` to `web/src/locales/<bcp47>.json` (for example `ja.json`, `ko.json`, `id.json`, `th.json`, `es.json`, `de.json`, `fr.json`, or `zh-TW.json`).
+2. Translate all string values while keeping JSON keys and any interpolation placeholders (such as `{count}` or `{name}`) untouched. Avoid backend/AI jargon per [docs/ux-copy-guidelines.md](docs/ux-copy-guidelines.md).
+3. Register the new locale in `SUPPORTED_LOCALES` (using the native language autonym such as `"日本語"` or `"Español"`, never country flag emojis) inside `web/src/lib/i18nCore.ts`, add its dynamic `import()` entry to `LOCALE_LOADERS` in `web/src/i18n.ts`, and add its BCP-47 prefix rule in `normalizeLocaleTag`.
+4. Verify 100% key parity, placeholder parity, and zero banned jargon before opening your PR:
+   ```bash
+   cd web && pnpm check:copy && pnpm check:i18n && pnpm test && pnpm build
+   ```
+
 ## Pull Request Workflow
 
 1. Fork the repo and create a descriptive branch (`feat/postgres-sink`, `fix/subtotal-tolerance`).
 2. Keep commits focused and well-scoped.
-3. Run `cd web && pnpm check:copy` (when editing `web/`) and `make check` (`go vet ./...`, `go test -race ./...`, and web typecheck/build).
+3. Run `cd web && pnpm check:copy && pnpm check:i18n && pnpm test` (when editing `web/`) and `make check` (`go vet ./...`, `go test -race ./...`, and web typecheck/build).
 4. Open a Pull Request using the PR template and link any related issue.
 
 ## Challenging Tapis with Messy Documents
