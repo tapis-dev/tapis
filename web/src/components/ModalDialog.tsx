@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
+import { X } from "lucide-react";
 
 interface ModalDialogProps {
   open: boolean;
@@ -69,9 +70,20 @@ export function ModalDialog({
       }}
     >
       <div className="modal-dialog-inner">
-        <h2 id={titleId} className="modal-dialog-title">
-          {title}
-        </h2>
+        <div className="modal-dialog-header">
+          <h2 id={titleId} className="modal-dialog-title">
+            {title}
+          </h2>
+          <button
+            type="button"
+            className="modal-close-btn"
+            aria-label="Close"
+            disabled={busy}
+            onClick={onClose}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
         {children}
       </div>
     </dialog>

@@ -17,7 +17,7 @@ export function LoadingIndicator({ message, t }: LoadingIndicatorProps) {
         <div className="loading-strip-copy">
           <strong>{message}</strong>
           <span className="loading-strip-tip">
-            <Lightbulb size={13} aria-hidden="true" />
+            <Lightbulb size={14} aria-hidden="true" />
             <span>{t.tips[tipIdx % t.tips.length]}</span>
           </span>
         </div>
@@ -27,7 +27,7 @@ export function LoadingIndicator({ message, t }: LoadingIndicatorProps) {
         className="btn btn-sm"
         onClick={() => setTipIdx((i) => (i + 1) % t.tips.length)}
       >
-        <RefreshCw size={11} aria-hidden="true" />
+        <RefreshCw size={12} aria-hidden="true" />
         {t.nextTip}
       </button>
     </div>

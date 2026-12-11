@@ -52,7 +52,7 @@ export function DocumentQueuePanel({
         </div>
         <div className="queue-search-row">
           <div className="queue-search-wrap">
-            <Search size={13} className="queue-search-icon" aria-hidden="true" />
+            <Search size={14} className="queue-search-icon" aria-hidden="true" />
             <input
               type="search"
               dir="auto"
@@ -105,7 +105,7 @@ export function DocumentQueuePanel({
                 <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
                   {isQuarantined && (
                     <span className="badge badge-danger" title={t.quarantinedBadge}>
-                      <ShieldAlert size={11} aria-hidden="true" />
+                      <ShieldAlert size={12} aria-hidden="true" />
                       {t.quarantinedBadge}
                     </span>
                   )}

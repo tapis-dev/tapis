@@ -393,7 +393,7 @@ export function PipelinesView({
               disabled={!canManage}
               onClick={() => requestEditorAction({ type: "new" })}
             >
-              <Plus size={13} aria-hidden="true" />
+              <Plus size={14} aria-hidden="true" />
               {t.newTemplate}
             </button>
           </h2>
@@ -436,12 +436,12 @@ export function PipelinesView({
           <section className="panel-card" aria-label={t.galleryTitle}>
             <div className="panel-heading">
               <h2>
-                <Globe2 size={17} aria-hidden="true" />
+                <Globe2 size={16} aria-hidden="true" />
                 {t.galleryTitle} ({visibleTemplates.length})
               </h2>
               <div className="toolbar-group template-filter-bar">
                 <div className="queue-search-wrap template-search-wrap">
-                  <Search size={13} className="queue-search-icon" aria-hidden="true" />
+                  <Search size={14} className="queue-search-icon" aria-hidden="true" />
                   <input
                     type="search"
                     dir="auto"
@@ -521,9 +521,11 @@ export function PipelinesView({
                       <h3 className="template-card-title" dir="auto">{tmpl.title}</h3>
                       <p className="template-card-desc" dir="auto">{tmpl.description}</p>
                       <div className="template-card-foot">
-                        <span className="mono" style={{ fontSize: "0.7rem", color: "var(--ink-muted)" }}>
-                          {tmpl.rule_count} {t.rulesSuffix}
-                          {tmpl.trigger_count > 0 ? ` | ${tmpl.trigger_count} ${t.policySuffix}` : ""}
+                        <span className="mono" style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>
+                          {tmpl.rule_count} {tmpl.rule_count === 1 && t.rulesSuffix === "checks" ? "check" : t.rulesSuffix}
+                          {tmpl.trigger_count > 0
+                            ? ` | ${tmpl.trigger_count} ${tmpl.trigger_count === 1 && t.policySuffix === "review triggers" ? "review trigger" : t.policySuffix}`
+                            : ""}
                         </span>
                         <button
                           type="button"
@@ -531,7 +533,7 @@ export function PipelinesView({
                           disabled={!canManage}
                           onClick={() => handleLoadTemplate(tmpl)}
                         >
-                          <Sparkles size={12} aria-hidden="true" />
+                          <Sparkles size={14} aria-hidden="true" />
                           {t.loadTemplate}
                         </button>
                       </div>
@@ -546,7 +548,7 @@ export function PipelinesView({
         <section className="panel-card" aria-label={t.studioTitle}>
           <div className="panel-heading">
             <h2>
-              <FileCode2 size={17} aria-hidden="true" />
+              <FileCode2 size={16} aria-hidden="true" />
               {t.studioTitle}
               {isDirty && canManage && (
                 <span className="badge badge-warn" style={{ marginLeft: "0.45rem" }}>
@@ -577,7 +579,7 @@ export function PipelinesView({
                     setDraftModalOpen(true);
                   }}
                 >
-                  <Sparkles size={13} aria-hidden="true" />
+                  <Sparkles size={14} aria-hidden="true" />
                   {t.draftBtn}
                 </button>
               )}
@@ -587,7 +589,7 @@ export function PipelinesView({
                 disabled={!canManage || testing || saving || deleting}
                 onClick={() => void handlePreviewTest()}
               >
-                <FlaskConical size={13} aria-hidden="true" />
+                <FlaskConical size={14} aria-hidden="true" />
                 {testing ? t.testing : t.testSample}
               </button>
               <button
@@ -596,7 +598,7 @@ export function PipelinesView({
                 disabled={!canManage || testing || saving || deleting}
                 onClick={() => testFileInputRef.current?.click()}
               >
-                <Upload size={13} aria-hidden="true" />
+                <Upload size={14} aria-hidden="true" />
                 {t.testFile}
               </button>
               {canManage && selectedName !== "__new__" && pipelines.length > 1 && (
@@ -606,7 +608,7 @@ export function PipelinesView({
                   disabled={saving || deleting}
                   onClick={() => setConfirmDeleteName(selectedName)}
                 >
-                  <Trash2 size={13} aria-hidden="true" />
+                  <Trash2 size={14} aria-hidden="true" />
                   {t.deleteBtn}
                 </button>
               )}
@@ -673,7 +675,7 @@ export function PipelinesView({
                 </div>
               )}
               <pre
-                className="mono"
+                className="mono dark-code-scroll"
                 style={{
                   margin: 0,
                   padding: "0.75rem",
@@ -694,7 +696,7 @@ export function PipelinesView({
             <label htmlFor={editorId}>{t.editorLabel}</label>
             <textarea
               id={editorId}
-              className="mono"
+              className="mono dark-code-scroll"
               rows={24}
               spellCheck={false}
               aria-invalid={Boolean(yamlErr) || undefined}
@@ -781,7 +783,7 @@ export function PipelinesView({
               disabled={drafting}
               onClick={() => draftFileInputRef.current?.click()}
             >
-              <Upload size={13} aria-hidden="true" />
+              <Upload size={14} aria-hidden="true" />
               {t.draftFileChoose}
             </button>
             {draftFile && (
@@ -832,7 +834,7 @@ export function PipelinesView({
             disabled={drafting}
             onClick={() => void handleGenerateDraft()}
           >
-            <Sparkles size={13} aria-hidden="true" />
+            <Sparkles size={14} aria-hidden="true" />
             {drafting ? t.draftGenerating : t.draftGenerateBtn}
           </button>
         </div>
@@ -863,7 +865,7 @@ export function PipelinesView({
             disabled={deleting}
             onClick={() => void handleConfirmDelete()}
           >
-            <Trash2 size={13} aria-hidden="true" />
+            <Trash2 size={14} aria-hidden="true" />
             {t.confirmDeleteBtn}
           </button>
         </div>

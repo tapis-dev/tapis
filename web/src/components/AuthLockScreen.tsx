@@ -81,7 +81,7 @@ export function AuthLockScreen({
           />
         </div>
         <button type="submit" className="btn btn-neon" disabled={authBusy}>
-          <Lock size={15} aria-hidden="true" />
+          <Lock size={14} aria-hidden="true" />
           {authBusy ? t.verifying : t.unlockBtn}
         </button>
       </form>

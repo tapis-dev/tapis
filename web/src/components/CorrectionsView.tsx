@@ -20,7 +20,7 @@ export function CorrectionsView({ corrections, deleting, canOperate = true, t, o
       <div className="panel-card">
         <div className="panel-heading">
           <h2>
-            <Brain size={17} aria-hidden="true" />
+            <Brain size={16} aria-hidden="true" />
             {t.title} ({corrections.length})
           </h2>
           <span className="badge badge-ink">{t.badge}</span>
@@ -39,7 +39,7 @@ export function CorrectionsView({ corrections, deleting, canOperate = true, t, o
                     disabled={!canOperate || deleting}
                     onClick={() => onRequestDelete(c)}
                   >
-                    <Trash2 size={13} aria-hidden="true" />
+                    <Trash2 size={14} aria-hidden="true" />
                     {t.deleteBtn}
                   </button>
                 </div>

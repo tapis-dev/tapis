@@ -294,13 +294,13 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
       <div className="panel-card">
         <div className="panel-heading">
           <h2>
-            <SlidersHorizontal size={17} aria-hidden="true" />
+            <SlidersHorizontal size={16} aria-hidden="true" />
             {t.title}
           </h2>
           <div className="toolbar-group">
             {settings?.keys_encrypted_at_rest && (
               <span className="badge badge-neon">
-                <Lock size={11} aria-hidden="true" />
+                <Lock size={12} aria-hidden="true" />
                 {t.encryptedBadge}
               </span>
             )}
@@ -316,7 +316,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
               disabled={busy || Boolean(loadError)}
               onClick={() => setPurgeModalOpen(true)}
             >
-              <Trash2 size={13} aria-hidden="true" />
+              <Trash2 size={14} aria-hidden="true" />
               {t.deleteExpired}
             </button>
             <button
@@ -325,7 +325,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
               disabled={busy || Boolean(loadError)}
               onClick={() => void handleTest()}
             >
-              <PlugZap size={13} aria-hidden="true" />
+              <PlugZap size={14} aria-hidden="true" />
               {t.testAI}
             </button>
           </div>
@@ -354,7 +354,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
             <div className="field-grid settings-grid">
               <div className="field-card">
                 <label htmlFor={ids.prov} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-                  <ProviderLogo provider={activeProviderSpec?.id ?? defaultProvider} size={15} />
+                  <ProviderLogo provider={activeProviderSpec?.id ?? defaultProvider} size={16} />
                   {t.defaultModelLabel}
                 </label>
                 <select
@@ -419,10 +419,11 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                     <button
                       type="button"
                       className="btn btn-sm btn-ghost"
+                      style={{ whiteSpace: "nowrap", flexShrink: 0 }}
                       disabled={fetchingModels || busy}
                       onClick={() => void handleFetchLiveModels()}
                     >
-                      <RefreshCw size={11} aria-hidden="true" />
+                      <RefreshCw size={12} aria-hidden="true" />
                       {fetchingModels ? t.fetchingModels : t.fetchModelsBtn}
                     </button>
                   )}
@@ -431,7 +432,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                   id={ids.model}
                   type="text"
                   list={`${ids.model}-list`}
-                  placeholder={activeProviderSpec?.default_model || "gemini-3.8-flash / claude-sonnet-5-5 / gpt-6.2-sol"}
+                  placeholder={activeProviderSpec?.default_model || "e.g. gemini-3.8-flash"}
                   value={apiModel}
                   onChange={(e) => setApiModel(e.target.value)}
                 />
@@ -455,6 +456,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                   <button
                     type="button"
                     className={`btn btn-sm ${fallbackModel.trim().toLowerCase() === "none" ? "btn-ink" : "btn-ghost"}`}
+                    style={{ whiteSpace: "nowrap", flexShrink: 0 }}
                     onClick={() => setFallbackModel(fallbackModel.trim().toLowerCase() === "none" ? "" : "none")}
                   >
                     {t.disableFallbackBtn}
@@ -584,7 +586,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                     <ProviderLogo provider="gemini" size={14} />
                     {t.geminiKeyLabel}
                   </label>
-                  {settings?.has_gemini_key && <span className="badge badge-neon"><CheckCircle2 size={10} aria-hidden="true" /> {t.keySetBadge}</span>}
+                  {settings?.has_gemini_key && <span className="badge badge-neon"><CheckCircle2 size={12} aria-hidden="true" /> {t.keySetBadge}</span>}
                 </div>
                 <PasswordInput
                   id={ids.gem}
@@ -603,7 +605,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                     <ProviderLogo provider="anthropic" size={14} />
                     {t.anthropicKeyLabel}
                   </label>
-                  {settings?.has_anthropic_key && <span className="badge badge-neon"><CheckCircle2 size={10} aria-hidden="true" /> {t.keySetBadge}</span>}
+                  {settings?.has_anthropic_key && <span className="badge badge-neon"><CheckCircle2 size={12} aria-hidden="true" /> {t.keySetBadge}</span>}
                 </div>
                 <PasswordInput
                   id={ids.ant}
@@ -629,7 +631,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
                     />
                     {t.openaiKeyLabel}
                   </label>
-                  {settings?.has_api_key && <span className="badge badge-neon"><CheckCircle2 size={10} aria-hidden="true" /> {t.keySetBadge}</span>}
+                  {settings?.has_api_key && <span className="badge badge-neon"><CheckCircle2 size={12} aria-hidden="true" /> {t.keySetBadge}</span>}
                 </div>
                 <PasswordInput
                   id={ids.key}
@@ -770,7 +772,7 @@ export function SettingsView({ activePipeline, t, a11y, onNotify }: SettingsView
             disabled={busy}
             onClick={() => void handleConfirmDeleteExpired()}
           >
-            <Trash2 size={13} aria-hidden="true" />
+            <Trash2 size={14} aria-hidden="true" />
             {t.confirmPurgeBtn}
           </button>
         </div>

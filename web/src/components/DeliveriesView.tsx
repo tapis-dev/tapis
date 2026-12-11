@@ -71,16 +71,20 @@ export function DeliveriesView({
       <div className="panel-card">
         <div className="panel-heading">
           <h2>
-            <Database size={17} aria-hidden="true" />
+            <Database size={16} aria-hidden="true" />
             {t.title} ({deliveries.length})
           </h2>
           <div className="toolbar-group">
             <button type="button" className="btn btn-sm" onClick={() => onExportDownload("jsonl")}>
-              <Download size={13} aria-hidden="true" />
+              <Download size={14} aria-hidden="true" />
               {t.exportJsonl}
             </button>
-            <button type="button" className="btn btn-sm btn-neon" onClick={() => onExportDownload("csv_flat")}>
-              <Download size={13} aria-hidden="true" />
+            <button
+              type="button"
+              className={`btn btn-sm ${deliveries.length > 0 ? "btn-neon" : ""}`}
+              onClick={() => onExportDownload("csv_flat")}
+            >
+              <Download size={14} aria-hidden="true" />
               {t.exportCsv}
             </button>
           </div>
@@ -150,13 +154,13 @@ export function DeliveriesView({
       </div>
 
       {canViewAudit && (
-        <div className="panel-card" style={{ marginTop: "1rem" }}>
+        <div className="panel-card">
           <div className="panel-heading">
             <h2>
               {auditReport && !auditReport.valid ? (
-                <ShieldAlert size={17} aria-hidden="true" />
+                <ShieldAlert size={16} aria-hidden="true" />
               ) : (
-                <ShieldCheck size={17} aria-hidden="true" />
+                <ShieldCheck size={16} aria-hidden="true" />
               )}
               {t.auditTitle}
               {auditReport && (
@@ -188,7 +192,7 @@ export function DeliveriesView({
             </div>
           </div>
           {auditReport && !auditReport.valid && auditReport.failure_reason && (
-            <div role="alert" className="validation-banner" style={{ margin: "0.75rem 1rem 0" }}>
+            <div role="alert" className="validation-banner" style={{ margin: "0 0 0.75rem" }}>
               <strong>{auditReport.failure_reason}</strong>
             </div>
           )}

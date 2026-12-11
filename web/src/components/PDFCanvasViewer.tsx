@@ -104,7 +104,11 @@ export function PDFCanvasViewer({
       `[data-bbox-field="${CSS.escape(activeField)}"]`
     );
     if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+      const behavior: ScrollBehavior =
+        typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+          ? "auto"
+          : "smooth";
+      el.scrollIntoView({ behavior, block: "nearest", inline: "nearest" });
     }
   }, [activeField, pageNum]);
 

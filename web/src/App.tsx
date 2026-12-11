@@ -32,6 +32,7 @@ import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
 import { KpiStrip } from "./components/KpiStrip";
 import { LoadingIndicator } from "./components/LoadingIndicator";
 import { ModalDialog } from "./components/ModalDialog";
+import { TapisBrandMark } from "./components/TapisBrandMark";
 import {
   SUPPORTED_LOCALES,
   applyDocumentLocale,
@@ -88,12 +89,24 @@ type PendingNavAction =
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
-function TapisMark() {
+function scrollBehavior(): ScrollBehavior {
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    return "auto";
+  }
+  return "smooth";
+}
+
+function TapisMark({ variant = "rail" }: { variant?: "rail" | "hero" }) {
+  if (variant === "hero") {
+    return (
+      <div className="brand-mark-hero" aria-hidden="true">
+        <TapisBrandMark size={28} />
+      </div>
+    );
+  }
   return (
     <div className="brand-mark" aria-hidden="true">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-        <path d="M4 6H20M6.5 12H17.5M10 18H14" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-      </svg>
+      <TapisBrandMark size={20} />
     </div>
   );
 }
@@ -112,14 +125,14 @@ function DocStatusBadge({
     case "APPROVED_HUMAN":
       return (
         <span className="badge badge-neon">
-          <CheckCircle2 size={11} aria-hidden="true" />
+          <CheckCircle2 size={12} aria-hidden="true" />
           {label}
         </span>
       );
     case "NEEDS_REVIEW":
       return (
         <span className="badge badge-warn">
-          <Clock size={11} aria-hidden="true" />
+          <Clock size={12} aria-hidden="true" />
           {label}
         </span>
       );
@@ -127,7 +140,7 @@ function DocStatusBadge({
     case "DELIVERY_FAILED":
       return (
         <span className="badge badge-danger">
-          <XCircle size={11} aria-hidden="true" />
+          <XCircle size={12} aria-hidden="true" />
           {label}
         </span>
       );
@@ -237,6 +250,10 @@ export default function App() {
       cancelled = true;
     };
   }, [locale]);
+
+  useEffect(() => {
+    setStatusMsg("");
+  }, [activeTab]);
 
   useEffect(() => {
     sseStateRef.current = { activePipeline, statusFilter, selectedId };
@@ -361,7 +378,7 @@ export default function App() {
       setStatusFilter(nextFilter);
       await fetchOverview(targetDoc.pipeline_name, nextFilter, targetDoc.id);
       if (window.innerWidth <= 980) {
-        window.setTimeout(() => inspectorRef.current?.scrollIntoView({ behavior: "smooth" }), 200);
+        window.setTimeout(() => inspectorRef.current?.scrollIntoView({ behavior: scrollBehavior() }), 200);
       }
     })();
   }, [authChecked, authRequired, authenticated, fetchOverview]);
@@ -1094,8 +1111,9 @@ export default function App() {
 
       {/* Left Obsidian Vertical Icon Rail */}
       <aside className="rail">
-        <nav className="rail-nav" aria-label={t.a11y.primaryNav}>
+        <div className="rail-nav">
           <TapisMark />
+          <nav className="rail-nav" aria-label={t.a11y.primaryNav}>
           <button
             type="button"
             className={`rail-btn ${activeTab === "workbench" ? "active" : ""}`}
@@ -1176,6 +1194,7 @@ export default function App() {
             <SlidersHorizontal size={20} aria-hidden="true" />
           </button>
         </nav>
+        </div>
 
         <div className="rail-bottom">
           <button
@@ -1185,7 +1204,7 @@ export default function App() {
             title={t.shortcuts.btnLabel}
             onClick={() => setShortcutsOpen(true)}
           >
-            <Keyboard size={18} aria-hidden="true" />
+            <Keyboard size={20} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -1194,7 +1213,7 @@ export default function App() {
             title={t.topbar.refresh}
             onClick={() => void fetchOverview(activePipeline, statusFilter, selectedId)}
           >
-            <RefreshCw size={18} aria-hidden="true" />
+            <RefreshCw size={20} aria-hidden="true" />
           </button>
           {authRequired && (
             <button
@@ -1204,7 +1223,7 @@ export default function App() {
               title={t.topbar.lock}
               onClick={() => void handleAuthLogout()}
             >
-              <LogOut size={18} aria-hidden="true" />
+              <LogOut size={20} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -1295,7 +1314,7 @@ export default function App() {
               disabled={busy}
               onClick={() => fileInputRef.current?.click()}
             >
-              <Upload size={15} aria-hidden="true" />
+              <Upload size={14} aria-hidden="true" />
               {t.topbar.uploadFiles}
             </button>
             <button
@@ -1304,7 +1323,7 @@ export default function App() {
               disabled={busy}
               onClick={() => void handleLoadSample()}
             >
-              <Sparkles size={15} aria-hidden="true" />
+              <Sparkles size={14} aria-hidden="true" />
               {t.topbar.loadSample}
             </button>
           </div>
@@ -1360,7 +1379,7 @@ export default function App() {
             <section ref={inspectorRef} aria-label={t.a11y.documentInspector} style={{ minWidth: 0 }}>
               {!detail ? (
                 <div className="panel-card hero-card">
-                  <TapisMark />
+                  <TapisMark variant="hero" />
                   <h2>{t.hero.title}</h2>
                   <p>{activePipelineObj?.description || t.hero.defaultDesc}</p>
                   <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", justifyContent: "center" }}>
@@ -1370,7 +1389,7 @@ export default function App() {
                       disabled={busy}
                       onClick={() => void handleLoadSample()}
                     >
-                      <Sparkles size={15} aria-hidden="true" />
+                      <Sparkles size={14} aria-hidden="true" />
                       {t.hero.runSample} ({activePipeline})
                     </button>
                     <button
@@ -1379,7 +1398,7 @@ export default function App() {
                       disabled={busy}
                       onClick={() => fileInputRef.current?.click()}
                     >
-                      <Upload size={15} aria-hidden="true" />
+                      <Upload size={14} aria-hidden="true" />
                       {t.hero.uploadLocal}
                     </button>
                   </div>
@@ -1492,7 +1511,7 @@ export default function App() {
                               setActiveField(field);
                               const el = document.getElementById(`field-${field}`);
                               el?.focus();
-                              el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                              el?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
                             }}
                           />
                         </Suspense>
@@ -1533,7 +1552,7 @@ export default function App() {
                                   setActiveField(field);
                                   const el = document.getElementById(`field-${field}`);
                                   el?.focus();
-                                  el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                  el?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
                                 }}
                               >
                                 <span className="bbox-tag" aria-hidden="true">{displayLabel}</span>
@@ -1603,7 +1622,7 @@ export default function App() {
                           disabled={busy || (authRequired && authRole === "clerk")}
                           onClick={() => void handleReextract()}
                         >
-                          <RefreshCw size={13} aria-hidden="true" />
+                          <RefreshCw size={14} aria-hidden="true" />
                           {t.inspector.rescan}
                         </button>
                       </div>
@@ -1626,7 +1645,11 @@ export default function App() {
 
                       {(() => {
                         const securityErrors = validationErrors.filter((err) => err.rule === "prompt_injection_guard");
-                        const regularErrors = validationErrors.filter((err) => err.rule !== "prompt_injection_guard");
+                        const regularErrors = validationErrors.filter(
+                          (err) =>
+                            err.rule !== "prompt_injection_guard" &&
+                            !(mathProof && !mathProof.matched && err.rule === mathProof.ruleName)
+                        );
                         const secFlagsRaw =
                           detail.extraction?.data?._security_flags ?? detail.document.final_data?._security_flags;
                         const hasSecurityHold =
@@ -1638,8 +1661,8 @@ export default function App() {
                                 role="alert"
                                 className="validation-banner"
                                 style={{
-                                  borderColor: "var(--danger, #c62828)",
-                                  background: "rgba(198, 40, 40, 0.08)",
+                                  borderColor: "var(--danger-border)",
+                                  background: "var(--danger-bg)",
                                 }}
                               >
                                 <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
@@ -1661,7 +1684,7 @@ export default function App() {
                             {regularErrors.length > 0 && (
                               <div role="alert" className="validation-banner">
                                 <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-                                  <ShieldAlert size={15} aria-hidden="true" />
+                                  <ShieldAlert size={16} aria-hidden="true" />
                                   {t.inspector.checksFlagged} ({regularErrors.length})
                                 </strong>
                                 <ul>
@@ -1931,7 +1954,7 @@ export default function App() {
                                 disabled={isReadOnly}
                                 onClick={() => addArrayRow(arrField, arrSpec.items)}
                               >
-                                <Plus size={13} aria-hidden="true" />
+                                <Plus size={14} aria-hidden="true" />
                                 {t.inspector.addRow}
                               </button>
                             </div>
@@ -2022,7 +2045,7 @@ export default function App() {
                                           aria-label={`${t.a11y.removeRowPrefix} ${idx + 1} (${humanizeField(arrField)})`}
                                           onClick={() => removeArrayRow(arrField, idx)}
                                         >
-                                          <Trash2 size={13} aria-hidden="true" />
+                                          <Trash2 size={14} aria-hidden="true" />
                                         </button>
                                       </td>
                                     </tr>
@@ -2093,7 +2116,7 @@ export default function App() {
                               setRejectModalOpen(true);
                             }}
                           >
-                            <XCircle size={15} aria-hidden="true" />
+                            <XCircle size={14} aria-hidden="true" />
                             {t.inspector.reject}
                           </button>
                           <button
@@ -2101,7 +2124,7 @@ export default function App() {
                             className="btn btn-neon"
                             disabled={busy || detail.document.status === "DELIVERED"}
                           >
-                            <CheckCircle2 size={15} aria-hidden="true" />
+                            <CheckCircle2 size={14} aria-hidden="true" />
                             {t.inspector.approveSync}
                           </button>
                         </div>
@@ -2121,7 +2144,7 @@ export default function App() {
             onRequestDelete={setDeleteCorrectionTarget}
           />
         ) : activeTab === "pipelines" ? (
-          <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.pipelines} t={t.loading} /></main>}>
+          <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main" aria-busy="true" />}>
             <PipelinesView
               pipelines={pipelines}
               activePipeline={activePipeline}
@@ -2136,7 +2159,7 @@ export default function App() {
             />
           </Suspense>
         ) : activeTab === "evals" ? (
-          <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.evals} t={t.loading} /></main>}>
+          <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main" aria-busy="true" />}>
             <EvalView
               activePipeline={activePipeline}
               canManage={!authRequired || authRole === "admin"}
@@ -2153,7 +2176,7 @@ export default function App() {
             />
           </Suspense>
         ) : activeTab === "settings" ? (
-          <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main"><LoadingIndicator message={t.tabs.settings} t={t.loading} /></main>}>
+          <Suspense fallback={<main id="main-workspace" tabIndex={-1} className="page-main" aria-busy="true" />}>
             <SettingsView activePipeline={activePipeline} t={t.settings} a11y={t.a11y} onNotify={notify} />
           </Suspense>
         ) : (
@@ -2278,7 +2301,7 @@ export default function App() {
             disabled={deletingCorrection}
             onClick={() => void handleConfirmDeleteCorrection()}
           >
-            <Trash2 size={13} aria-hidden="true" />
+            <Trash2 size={14} aria-hidden="true" />
             {t.memory.confirmDeleteBtn}
           </button>
         </div>

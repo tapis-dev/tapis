@@ -15,7 +15,7 @@ export function KpiStrip({ metrics, t, ariaLabel }: KpiStripProps) {
         <div className="kpi-head">
           <span>{t.autoRate}</span>
           <span className="kpi-icon-well">
-            <Zap size={15} aria-hidden="true" />
+            <Zap size={16} aria-hidden="true" />
           </span>
         </div>
         <div className="kpi-value">{Math.round(metrics.stp_rate * 100)}%</div>
@@ -28,7 +28,7 @@ export function KpiStrip({ metrics, t, ariaLabel }: KpiStripProps) {
         <div className="kpi-head">
           <span>{t.needsReview}</span>
           <span className="kpi-icon-well">
-            <AlertTriangle size={15} aria-hidden="true" />
+            <AlertTriangle size={16} aria-hidden="true" />
           </span>
         </div>
         <div className="kpi-value">{metrics.needs_review}</div>
@@ -39,7 +39,7 @@ export function KpiStrip({ metrics, t, ariaLabel }: KpiStripProps) {
         <div className="kpi-head">
           <span>{t.synced}</span>
           <span className="kpi-icon-well">
-            <FileCheck2 size={15} aria-hidden="true" />
+            <FileCheck2 size={16} aria-hidden="true" />
           </span>
         </div>
         <div className="kpi-value">{metrics.delivered}</div>
@@ -53,7 +53,7 @@ export function KpiStrip({ metrics, t, ariaLabel }: KpiStripProps) {
         <div className="kpi-head">
           <span>{t.learningRules}</span>
           <span className="kpi-icon-well">
-            <Activity size={15} aria-hidden="true" />
+            <Activity size={16} aria-hidden="true" />
           </span>
         </div>
         <div className="kpi-value">{metrics.total_corrections}</div>

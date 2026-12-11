@@ -42,9 +42,9 @@ export function OpenAIMark({ size = 16 }: LogoProps) {
 
 export function AzureMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <path d="M13.2 3.5L5.2 19h4.6l4.6-9.5-1.2-6Z" fill="#0078D4" />
-      <path d="M13.8 4.8L19.8 19H9.5l5.4-2.8-2.3-4.6 1.2-6.8Z" fill="#50E6FF" />
+      <path d="M13.8 4.8L19.8 19H9.5l5.4-2.8-2.3-4.6 1.2-6.8Z" fill="#0284C7" />
     </svg>
   );
 }
@@ -80,17 +80,17 @@ export function MetaMark({ size = 16 }: LogoProps) {
 
 export function MistralMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="3" y="4" width="3.5" height="3.2" fill="#FFD800" />
-      <rect x="17.5" y="4" width="3.5" height="3.2" fill="#FFD800" />
-      <rect x="3" y="7.2" width="7" height="3.2" fill="#FFAF00" />
-      <rect x="14" y="7.2" width="7" height="3.2" fill="#FFAF00" />
-      <rect x="3" y="10.4" width="18" height="3.2" fill="#FF8205" />
-      <rect x="3" y="13.6" width="3.5" height="3.2" fill="#FA500F" />
-      <rect x="10.25" y="13.6" width="3.5" height="3.2" fill="#FA500F" />
-      <rect x="17.5" y="13.6" width="3.5" height="3.2" fill="#FA500F" />
-      <rect x="3" y="16.8" width="6" height="3.2" fill="#E10500" />
-      <rect x="15" y="16.8" width="6" height="3.2" fill="#E10500" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <rect x="3" y="4" width="4" height="3.5" fill="#D97706" />
+      <rect x="17" y="4" width="4" height="3.5" fill="#D97706" />
+      <rect x="3" y="7.5" width="7.5" height="3.5" fill="#EA580C" />
+      <rect x="13.5" y="7.5" width="7.5" height="3.5" fill="#EA580C" />
+      <rect x="3" y="11" width="18" height="3.5" fill="#DC2626" />
+      <rect x="3" y="14.5" width="4" height="3.5" fill="#B91C1C" />
+      <rect x="10" y="14.5" width="4" height="3.5" fill="#B91C1C" />
+      <rect x="17" y="14.5" width="4" height="3.5" fill="#B91C1C" />
+      <rect x="3" y="18" width="6.5" height="3" fill="#991B1B" />
+      <rect x="14.5" y="18" width="6.5" height="3" fill="#991B1B" />
     </svg>
   );
 }
@@ -126,28 +126,28 @@ export function ZhipuMark({ size = 16 }: LogoProps) {
 
 export function MoonshotMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <path
         d="M15.8 4.6a7.8 7.8 0 1 0 3.6 13.9 6.6 6.6 0 0 1-8.7-9.1 6.7 6.7 0 0 1 5.1-4.8Z"
-        fill="#0EA5E9"
+        fill="#0284C7"
       />
-      <circle cx="17.8" cy="7.2" r="2" fill="#0284C7" />
+      <circle cx="17.8" cy="7.2" r="2.1" fill="#0369A1" />
     </svg>
   );
 }
 
 export function VolcengineMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <path d="M3.5 18.5L10.5 5.5l4.2 7.5-3.2 5.5H3.5Z" fill="#1664FF" />
-      <path d="M11.5 18.5l4.5-8 4.5 8h-9Z" fill="#00C4FF" />
+      <path d="M11.5 18.5l4.5-8 4.5 8h-9Z" fill="#0284C7" />
     </svg>
   );
 }
 
 export function MiniMaxMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <path
         d="M3.5 16.5V8.5l4.2 5.2L12 8.5l4.3 5.2 4.2-5.2v8"
         stroke="#E11D48"
@@ -155,28 +155,28 @@ export function MiniMaxMark({ size = 16 }: LogoProps) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="12" cy="5.2" r="1.6" fill="#FB7185" />
+      <circle cx="12" cy="5.2" r="1.8" fill="#BE123C" />
     </svg>
   );
 }
 
 export function CohereMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="3.5" y="5" width="11.5" height="6.2" rx="3.1" fill="#39594D" />
-      <rect x="9" y="12.8" width="11.5" height="6.2" rx="3.1" fill="#D18EE2" />
-      <circle cx="18.2" cy="8.1" r="2.6" fill="#FF7759" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <rect x="3.5" y="5" width="11.5" height="6.2" rx="3.1" fill="#2F6F5E" />
+      <rect x="9" y="12.8" width="11.5" height="6.2" rx="3.1" fill="#9333EA" />
+      <circle cx="18.2" cy="8.1" r="2.6" fill="#DC2626" />
     </svg>
   );
 }
 
 export function HuggingFaceMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <circle cx="12" cy="12" r="8.8" fill="#FFD21E" stroke="#18181B" strokeWidth="1.5" />
-      <circle cx="9.2" cy="10.2" r="1.2" fill="#18181B" />
-      <circle cx="14.8" cy="10.2" r="1.2" fill="#18181B" />
-      <path d="M8.5 14c1 1.6 2.2 2.2 3.5 2.2s2.5-.6 3.5-2.2" stroke="#18181B" strokeWidth="1.7" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <circle cx="12" cy="12" r="8.8" fill="#F59E0B" stroke="#18181B" strokeWidth="1.9" />
+      <circle cx="9.2" cy="10.2" r="1.35" fill="#18181B" />
+      <circle cx="14.8" cy="10.2" r="1.35" fill="#18181B" />
+      <path d="M8.5 14c1 1.6 2.2 2.2 3.5 2.2s2.5-.6 3.5-2.2" stroke="#18181B" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   );
 }
@@ -220,9 +220,9 @@ export function GroqMark({ size = 16 }: LogoProps) {
 
 export function TogetherMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <circle cx="9" cy="12" r="5.2" stroke="#0F6FFF" strokeWidth="2.2" />
-      <circle cx="15" cy="12" r="5.2" stroke="#38BDF8" strokeWidth="2.2" />
+      <circle cx="15" cy="12" r="5.2" stroke="#0284C7" strokeWidth="2.2" />
     </svg>
   );
 }
@@ -256,16 +256,16 @@ export function SiliconFlowMark({ size = 16 }: LogoProps) {
 
 export function NvidiaMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <path
         d="M2.8 12.2C5.2 7.8 9 6 13.2 6c4.2 0 7.1 2.3 8 6-1.5 3.8-4.7 6-9 6-3.7 0-6.8-1.9-9.4-5.8Z"
-        stroke="#76B900"
-        strokeWidth="2"
+        stroke="#4D8B00"
+        strokeWidth="2.1"
         strokeLinejoin="round"
       />
       <path
         d="M8.5 12.2c1-1.9 2.7-2.8 4.8-2.6 1.8.2 3.2 1.3 3.7 2.8-.9 1.6-2.4 2.5-4.4 2.5-1.6 0-3-.9-4.1-2.7Z"
-        fill="#76B900"
+        fill="#4D8B00"
       />
     </svg>
   );
@@ -273,28 +273,28 @@ export function NvidiaMark({ size = 16 }: LogoProps) {
 
 export function OllamaMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <path
         d="M8 9.2V5.5c0-1 .8-1.5 1.5-1.5s1.5.7 1.5 1.8v2.4h2V5.8c0-1.1.8-1.8 1.5-1.8S16 4.5 16 5.5v3.7a5.6 5.6 0 0 1 2 4.3c0 3.4-2.7 6-6 6s-6-2.6-6-6a5.6 5.6 0 0 1 2-4.3Z"
         stroke="currentColor"
-        strokeWidth="1.9"
+        strokeWidth="2"
         strokeLinejoin="round"
       />
-      <circle cx="10" cy="12.5" r="1" fill="currentColor" />
-      <circle cx="14" cy="12.5" r="1" fill="currentColor" />
-      <path d="M10.8 15.2c.7.6 1.7.6 2.4 0" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx="9.8" cy="12.5" r="1.35" fill="currentColor" />
+      <circle cx="14.2" cy="12.5" r="1.35" fill="currentColor" />
+      <path d="M10.6 15.4c.8.6 2 .6 2.8 0" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   );
 }
 
 export function LMStudioMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="16" rx="3.5" fill="#4F46E5" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <rect x="3" y="4" width="18" height="16" rx="3.5" fill="#4338CA" />
       <path
-        d="M7.5 9v6h3.2M13 15V9l2.2 3.2L17.4 9v6"
+        d="M7.2 8.8v6.4h3.2M12.8 15.2V8.8l2.2 3.3 2.2-3.3v6.4"
         stroke="#FFFFFF"
-        strokeWidth="1.9"
+        strokeWidth="2.1"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -304,36 +304,36 @@ export function LMStudioMark({ size = 16 }: LogoProps) {
 
 export function VLLMMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <path d="M4.5 5.5L11.2 19l2.2-4.5L9.2 5.5H4.5Z" fill="#0284C7" />
-      <path d="M13.5 5.5L11.2 11h4l-3.8 8L19.5 9.2h-4l2.8-3.7h-4.8Z" fill="#F59E0B" />
+      <path d="M13.5 5.5L11.2 11h4l-3.8 8L19.5 9.2h-4l2.8-3.7h-4.8Z" fill="#D97706" />
     </svg>
   );
 }
 
 export function LlamaCppMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="4" y="4" width="16" height="16" rx="3.5" stroke="#0D9488" strokeWidth="2.1" />
-      <path d="M8.2 12h4.2M10.3 9.9v4.2M14.2 12h3.4M15.9 10.3v3.4" stroke="#0D9488" strokeWidth="2" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <rect x="3.5" y="4" width="17" height="16" rx="3.5" stroke="#0F766E" strokeWidth="2.1" />
+      <path d="M7.2 12h4.2M9.3 9.9v4.2M13.2 12h4.2M15.3 9.9v4.2" stroke="#0F766E" strokeWidth="2.1" strokeLinecap="round" />
     </svg>
   );
 }
 
 export function LiteLLMMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M4 17.5h16" stroke="#F97316" strokeWidth="2.1" strokeLinecap="round" />
-      <path d="M6 17.5V12a6 6 0 0 1 12 0v5.5" stroke="#F97316" strokeWidth="2.1" strokeLinecap="round" />
-      <path d="M12 6v11.5" stroke="#FB923C" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="12" cy="5.5" r="2" fill="#F97316" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path d="M4 17.5h16" stroke="#C2410C" strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M6 17.5V12a6 6 0 0 1 12 0v5.5" stroke="#C2410C" strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M12 6v11.5" stroke="#EA580C" strokeWidth="2.1" strokeLinecap="round" />
+      <circle cx="12" cy="5.5" r="2.1" fill="#C2410C" />
     </svg>
   );
 }
 
 export function CustomCompatMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <path
         d="M8.5 7.5v3.5m7-3.5v3.5M6.5 11h11v1.5a5.5 5.5 0 0 1-11 0V11ZM12 18v3"
         stroke="currentColor"
@@ -347,15 +347,15 @@ export function CustomCompatMark({ size = 16 }: LogoProps) {
 
 export function DemoMark({ size = 16 }: LogoProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
       <path
         d="M12 2.8L19.5 6v5.8c0 4.6-3.2 8.2-7.5 9.4-4.3-1.2-7.5-4.8-7.5-9.4V6L12 2.8Z"
-        fill="#16A34A"
+        fill="#0A120C"
       />
       <path
         d="M8.8 12.2l2.2 2.2 4.4-4.6"
         stroke="#52FF00"
-        strokeWidth="2.3"
+        strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
       />

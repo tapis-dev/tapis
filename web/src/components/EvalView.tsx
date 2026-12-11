@@ -161,7 +161,7 @@ export function EvalView({ activePipeline, canManage = true, canRunEval = true, 
       <div className="panel-card">
         <div className="panel-heading">
           <h2>
-            <FlaskConical size={17} aria-hidden="true" />
+            <FlaskConical size={16} aria-hidden="true" />
             {t.title} ({activePipeline})
           </h2>
           <span className="badge badge-ink">{t.badge}</span>
@@ -260,7 +260,7 @@ export function EvalView({ activePipeline, canManage = true, canRunEval = true, 
           <section className="field-card" style={{ marginBottom: "1rem", padding: "0.85rem 1rem" }}>
             <div className="panel-heading" style={{ marginBottom: "0.55rem" }}>
               <h3 style={{ margin: 0, fontSize: "0.9rem", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
-                <AlertTriangle size={15} aria-hidden="true" />
+                <AlertTriangle size={16} aria-hidden="true" />
                 {t.insightsTitle}
               </h3>
               <span className="badge badge-neutral">{t.insightsBadge}</span>
@@ -271,9 +271,9 @@ export function EvalView({ activePipeline, canManage = true, canRunEval = true, 
                   key={ins.field}
                   style={{
                     padding: "0.55rem 0.7rem",
-                    borderRadius: "var(--radius-sm, 6px)",
+                    borderRadius: "var(--radius-sm)",
                     background: "var(--surface-subtle)",
-                    border: "1px solid var(--border)",
+                    border: "1px solid var(--border-subtle)",
                     display: "flex",
                     flexDirection: "column",
                     gap: "0.3rem",
@@ -286,7 +286,7 @@ export function EvalView({ activePipeline, canManage = true, canRunEval = true, 
                   <div style={{ fontSize: "0.76rem", color: "var(--ink-muted)" }}>
                     {ins.correction_count} {t.insightsFixesUnit} / {ins.distinct_vendors} {t.insightsVendorsUnit}
                   </div>
-                  <div style={{ fontSize: "0.75rem", color: "var(--ink-soft)" }}>{ins.suggested_action}</div>
+                  <div style={{ fontSize: "0.75rem", color: "var(--ink-secondary)" }}>{ins.suggested_action}</div>
                 </div>
               ))}
             </div>
@@ -299,18 +299,18 @@ export function EvalView({ activePipeline, canManage = true, canRunEval = true, 
             style={{
               marginBottom: "1rem",
               padding: "0.95rem 1.05rem",
-              border: "1px solid var(--accent-border, var(--border))",
+              border: "1px solid var(--neon-border)",
               background: "var(--surface-subtle)",
             }}
           >
             <div className="panel-heading" style={{ marginBottom: "0.55rem" }}>
               <h3 style={{ margin: 0, fontSize: "0.92rem", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
-                <Sparkles size={15} aria-hidden="true" />
+                <Sparkles size={16} aria-hidden="true" />
                 {t.proposalTitle}
               </h3>
               <span className="badge badge-warn">{t.proposalReviewBadge}</span>
             </div>
-            <p style={{ margin: "0 0 0.55rem", fontSize: "0.82rem", color: "var(--ink-soft)" }}>
+            <p style={{ margin: "0 0 0.55rem", fontSize: "0.82rem", color: "var(--ink-secondary)" }}>
               {proposal.rationale}
             </p>
             {proposal.targeted_fields && proposal.targeted_fields.length > 0 && (
@@ -326,7 +326,7 @@ export function EvalView({ activePipeline, canManage = true, canRunEval = true, 
                 <div style={{ fontSize: "0.74rem", fontWeight: 600, marginBottom: "0.3rem", color: "var(--ink-muted)" }}>
                   {t.proposalBeforeLabel}
                 </div>
-                <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: "0.76rem", fontFamily: "inherit", color: "var(--ink-soft)" }}>
+                <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: "0.76rem", fontFamily: "inherit", color: "var(--ink-secondary)" }}>
                   {proposal.current_instructions || t.proposalEmpty}
                 </pre>
               </div>
@@ -400,7 +400,7 @@ export function EvalView({ activePipeline, canManage = true, canRunEval = true, 
                       <td className="mono">{r.sample_count}</td>
                       <td>
                         <span className={`badge ${r.field_accuracy >= 0.95 ? "badge-neon" : "badge-warn"}`}>
-                          {r.field_accuracy >= 0.95 ? <CheckCircle2 size={11} aria-hidden="true" /> : <XCircle size={11} aria-hidden="true" />}
+                          {r.field_accuracy >= 0.95 ? <CheckCircle2 size={12} aria-hidden="true" /> : <XCircle size={12} aria-hidden="true" />}
                           {(r.field_accuracy * 100).toFixed(1)}%
                         </span>
                       </td>
@@ -419,7 +419,7 @@ export function EvalView({ activePipeline, canManage = true, canRunEval = true, 
                             aria-expanded={expanded}
                             onClick={() => setExpandedRunId(expanded ? null : r.id)}
                           >
-                            {expanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+                            {expanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
                             {expanded ? t.hideDetailsBtn : t.detailsBtn}
                           </button>
                         )}
