@@ -10,7 +10,7 @@ require (
 	github.com/microsoft/go-mssqldb v1.12.0
 	github.com/pdfcpu/pdfcpu v0.16.4
 	golang.org/x/image v0.47.0
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
