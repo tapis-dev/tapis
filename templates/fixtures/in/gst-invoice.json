@@ -1,0 +1,275 @@
+{
+  "template_id": "in/gst-invoice",
+  "cases": [
+    {
+      "name": "valid_intra_state_cgst_sgst_dmy_date",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "₹",
+        "taxable_value": "₹ 1,23,456.00",
+        "cgst_amount": "₹ 11,111.04",
+        "sgst_amount": "₹ 11,111.04",
+        "igst_amount": "0",
+        "grand_total": "₹ 1,45,678.00",
+        "buyer_name": "Demo Stores",
+        "buyer_gstin": "27 LMNOP 4321Q1Z4",
+        "round_off": "-0.08",
+        "line_items": [
+          {
+            "hsn_sac": "8471",
+            "description": "Sample item",
+            "qty": "10",
+            "unit_price": "12,345.60",
+            "amount": "1,23,456.00"
+          }
+        ]
+      },
+      "expect_pass": true,
+      "expect_review_trigger": false,
+      "expect_normalized": {
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "buyer_gstin": "27LMNOP4321Q1Z4",
+        "invoice_date": "2026-12-05",
+        "currency": "INR",
+        "taxable_value": 123456.0,
+        "round_off": -0.08,
+        "grand_total": 145678.0
+      }
+    },
+    {
+      "name": "valid_inter_state_igst_only",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "10,000.00",
+        "igst_amount": "1,800.00",
+        "grand_total": "11,800.00",
+        "buyer_gstin": "29PQRST5678K1ZY"
+      },
+      "expect_pass": true,
+      "expect_review_trigger": false
+    },
+    {
+      "name": "valid_b2c_without_buyer_gstin",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "10,000.00",
+        "cgst_amount": "900.00",
+        "sgst_amount": "900.00",
+        "igst_amount": "0",
+        "grand_total": "11,800.00"
+      },
+      "expect_pass": true,
+      "expect_review_trigger": false
+    },
+    {
+      "name": "valid_mixed_rate_lines_with_cess",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "3,000.00",
+        "cgst_amount": "205.00",
+        "sgst_amount": "205.00",
+        "igst_amount": "0",
+        "grand_total": "3,530.00",
+        "cess_amount": "120.00",
+        "line_items": [
+          {
+            "hsn_sac": "8471",
+            "description": "Sample item",
+            "qty": "1",
+            "unit_price": "1,000.00",
+            "amount": "1,000.00"
+          },
+          {
+            "hsn_sac": "8471",
+            "description": "Sample item",
+            "qty": "1",
+            "unit_price": "2,000.00",
+            "amount": "2,000.00"
+          }
+        ]
+      },
+      "expect_pass": true,
+      "expect_review_trigger": false
+    },
+    {
+      "name": "high_value_lakh_format_triggers_policy_review",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "₹ 12,34,567.89",
+        "cgst_amount": "0",
+        "sgst_amount": "0",
+        "igst_amount": "₹ 2,22,222.22",
+        "grand_total": "₹ 14,56,790.11",
+        "buyer_gstin": "29PQRST5678K1ZY"
+      },
+      "expect_pass": true,
+      "expect_review_trigger": true,
+      "expect_normalized": {
+        "taxable_value": 1234567.89,
+        "grand_total": 1456790.11
+      }
+    },
+    {
+      "name": "tampered_seller_gstin_check_digit",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z1",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "10,000.00",
+        "cgst_amount": "900.00",
+        "sgst_amount": "900.00",
+        "igst_amount": "0",
+        "grand_total": "11,800.00"
+      },
+      "expect_pass": false,
+      "expect_rules": [
+        "in_seller_gstin_checksum"
+      ]
+    },
+    {
+      "name": "malformed_seller_gstin",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "10,000.00",
+        "cgst_amount": "900.00",
+        "sgst_amount": "900.00",
+        "igst_amount": "0",
+        "grand_total": "11,800.00"
+      },
+      "expect_pass": false,
+      "expect_rules": [
+        "in_seller_gstin_format"
+      ]
+    },
+    {
+      "name": "tampered_buyer_gstin_check_digit",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "10,000.00",
+        "cgst_amount": "900.00",
+        "sgst_amount": "900.00",
+        "igst_amount": "0",
+        "grand_total": "11,800.00",
+        "buyer_gstin": "29PQRST5678K1ZZ"
+      },
+      "expect_pass": false,
+      "expect_rules": [
+        "in_buyer_gstin_checksum"
+      ]
+    },
+    {
+      "name": "printed_total_90_rupees_too_high",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "5,000.00",
+        "cgst_amount": "450.00",
+        "sgst_amount": "450.00",
+        "igst_amount": "0",
+        "grand_total": "5,990.00"
+      },
+      "expect_pass": false,
+      "expect_rules": [
+        "in_grand_total_math"
+      ]
+    },
+    {
+      "name": "cgst_and_sgst_not_equal",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "10,000.00",
+        "cgst_amount": "1,000.00",
+        "sgst_amount": "800.00",
+        "igst_amount": "0",
+        "grand_total": "11,800.00"
+      },
+      "expect_pass": false,
+      "expect_rules": [
+        "in_cgst_equals_sgst"
+      ]
+    },
+    {
+      "name": "igst_charged_with_cgst_and_sgst",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "10,000.00",
+        "cgst_amount": "900.00",
+        "sgst_amount": "900.00",
+        "igst_amount": "1,800.00",
+        "grand_total": "13,600.00"
+      },
+      "expect_pass": false,
+      "expect_rules": [
+        "in_igst_or_cgst_sgst"
+      ]
+    },
+    {
+      "name": "line_items_do_not_match_taxable_value",
+      "data": {
+        "seller_name": "Sample Traders Pvt Ltd",
+        "seller_gstin": "27ABCDE1234F1Z0",
+        "invoice_number": "ST/26-27/0101",
+        "invoice_date": "05/12/2026",
+        "currency": "INR",
+        "taxable_value": "10,000.00",
+        "cgst_amount": "900.00",
+        "sgst_amount": "900.00",
+        "igst_amount": "0",
+        "grand_total": "11,800.00",
+        "line_items": [
+          {
+            "hsn_sac": "8471",
+            "description": "Sample item",
+            "qty": "1",
+            "unit_price": "9,500.00",
+            "amount": "9,500.00"
+          }
+        ]
+      },
+      "expect_pass": false,
+      "expect_rules": [
+        "in_line_items_sum"
+      ]
+    }
+  ]
+}

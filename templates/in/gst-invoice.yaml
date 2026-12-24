@@ -1,0 +1,160 @@
+# yaml-language-server: $schema=../../schemas/pipeline.schema.json
+pipeline: in_gst_invoice
+version: 1
+description: "India GST Tax Invoice with 15-character GSTIN Mod-36 check digit, CGST/SGST/UTGST or IGST split rules, lakh/crore number formats, DD/MM/YYYY dates, and grand total reconciliation."
+
+meta:
+  title: "India GST Tax Invoice"
+  region: "IN"
+  industry: "finance"
+  tags: ["invoice", "gst", "gstin", "cgst", "sgst", "igst", "india"]
+  languages: ["en", "hi"]
+  author: "tapis-community"
+
+source:
+  type: upload
+  accept: [".pdf", ".png", ".jpg", ".jpeg", ".webp"]
+
+extractor:
+  provider: auto # Uses your Studio Settings / .env model choice (or set model, fallback_model, reasoning_effort here)
+  use_vendor_memory: true
+  memory_key_field: seller_name
+  instructions: |
+    Extract India GST tax invoice fields.
+    Capture seller_gstin (15 characters), buyer_gstin when printed (blank for B2C bills), invoice_number,
+    invoice_date (printed as DD/MM/YYYY), taxable_value (total before tax and after discount), cgst_amount,
+    sgst_amount (use this field for UTGST too), igst_amount, cess_amount, round_off (negative when the bill
+    is rounded down), grand_total, and line_items with HSN/SAC codes. The line item amount is the taxable
+    amount before GST. Copy the printed grand total exactly. Do not correct it when the arithmetic is wrong.
+
+schema:
+  seller_name:
+    type: string
+    required: true
+    normalize: [nfkc, trim]
+  seller_gstin:
+    type: string
+    required: true
+    description: "15-character GSTIN (state code + PAN + entity code + Z + check character)"
+    normalize: [strip_non_alnum, uppercase]
+  buyer_name:
+    type: string
+    required: false
+    normalize: [nfkc, trim]
+  buyer_gstin:
+    type: string
+    required: false
+    description: "Blank for unregistered (B2C) buyers"
+    normalize: [strip_non_alnum, uppercase]
+  invoice_number:
+    type: string
+    required: true
+    normalize: [trim, uppercase]
+  invoice_date:
+    type: date
+    required: true
+    description: "Indian invoices print day first (05/12/2026 is 5 December 2026)"
+    normalize: [date_dmy_to_iso]
+  currency:
+    type: string
+    required: true
+    default: "INR"
+    enum: ["INR", "USD", "EUR", "GBP", "AED"]
+    normalize: [currency_code]
+  taxable_value:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  cgst_amount:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+  sgst_amount:
+    type: number
+    default: 0
+    description: "SGST, or UTGST in a union territory"
+    normalize: [number_clean, round2]
+  igst_amount:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+  cess_amount:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+  round_off:
+    type: number
+    default: 0
+    normalize: [number_clean, round2]
+  grand_total:
+    type: number
+    required: true
+    normalize: [number_clean, round2]
+  line_items:
+    type: array
+    items:
+      hsn_sac: { type: string, normalize: [digits_only] }
+      description: { type: string, normalize: [trim] }
+      qty: { type: number, normalize: [number_clean] }
+      unit_price: { type: number, normalize: [number_clean] }
+      amount: { type: number, normalize: [number_clean, round2] }
+
+validators:
+  - name: in_seller_gstin_format
+    type: regex
+    field: seller_gstin
+    pattern: "^(0[1-9]|[12][0-9]|3[0-8]|97)[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
+    message: "Seller GSTIN must be 15 characters: state code, PAN, entity code, Z, check character"
+
+  - name: in_seller_gstin_checksum
+    type: expr
+    field: seller_gstin
+    expr: 'size(get_str(doc, "seller_gstin")) == 15 && luhn_mod_n(get_str(doc, "seller_gstin"), "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")'
+    message: "Seller GSTIN failed the Mod-36 check digit"
+
+  - name: in_buyer_gstin_checksum
+    type: expr
+    field: buyer_gstin
+    expr: 'get_str(doc, "buyer_gstin") == "" || (size(get_str(doc, "buyer_gstin")) == 15 && luhn_mod_n(get_str(doc, "buyer_gstin"), "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"))'
+    message: "Buyer GSTIN, when printed, must be 15 characters and pass the Mod-36 check digit"
+
+  - name: in_cgst_equals_sgst
+    type: expr
+    field: sgst_amount
+    expr: 'get_num(doc, "cgst_amount") - get_num(doc, "sgst_amount") <= 0.02 && get_num(doc, "sgst_amount") - get_num(doc, "cgst_amount") <= 0.02'
+    message: "CGST and SGST/UTGST must be equal"
+
+  - name: in_igst_or_cgst_sgst
+    type: expr
+    field: igst_amount
+    expr: 'get_num(doc, "igst_amount") == 0.0 || (get_num(doc, "cgst_amount") == 0.0 && get_num(doc, "sgst_amount") == 0.0)'
+    message: "An invoice carries either IGST or CGST + SGST, not both"
+
+  - name: in_line_items_sum
+    type: sum_match
+    array_field: line_items
+    item_field: amount
+    target_field: taxable_value
+    tolerance: 0.05
+    message: "Line item taxable amounts must equal the taxable value"
+
+  - name: in_grand_total_math
+    type: add_match
+    left_fields: [taxable_value, cgst_amount, sgst_amount, igst_amount, cess_amount, round_off]
+    target_field: grand_total
+    tolerance: 0.02
+    message: "Taxable value + CGST + SGST + IGST + cess + round off must equal the grand total"
+
+routing:
+  min_confidence: 0.90
+  on_duplicate: review_queue
+  match_keywords: ["GSTIN", "Tax Invoice", "CGST", "SGST", "IGST", "HSN", "Place of Supply", "कर चालान"]
+  require_review_if:
+    - field: grand_total
+      expr: '(get_str(doc, "currency") == "INR" && get_num(doc, "grand_total") >= 500000.0) || (get_str(doc, "currency") != "INR" && get_num(doc, "grand_total") >= 10000.0)'
+      message: "Invoices >= 5,00,000 INR (or >= 10,000 in other currencies) require finance approval"
+
+sink:
+  type: csv_flat
+  path: ./data/in_gst_invoice.csv
+  idempotency_key: "{{ seller_gstin }}::{{ invoice_number }}"
